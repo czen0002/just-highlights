@@ -1,0 +1,555 @@
+import Combine
+import Foundation
+import os
+import Testing
+@testable import CoreModel
+@testable import Storage
+@testable import CaptureEngine
+@testable import CaptureCoordinator
+
+// MARK: - Test Doubles
+
+private final class StubAccessibilityClient: AccessibilityClient, Sendable {
+    private let trusted: Bool
+
+    init(trusted: Bool) {
+        self.trusted = trusted
+    }
+
+    func isTrusted() -> Bool { trusted }
+    func requestTrustPrompt() -> Bool { trusted }
+    func focusedSelectedText(pid: pid_t) -> String? { nil }
+    func focusedWindowTitle(pid: pid_t) -> String? { nil }
+    func focusedWindowDocumentPath(pid: pid_t) -> String? { nil }
+    func firefoxAddressBarURL(pid: pid_t) -> String? { nil }
+}
+
+private final class StubFrontmostAppProvider: FrontmostAppProviding, Sendable {
+    private let appLock: OSAllocatedUnfairLock<FrontmostAppInfo?>
+
+    init(app: FrontmostAppInfo?) {
+        self.appLock = OSAllocatedUnfairLock(initialState: app)
+    }
+
+    func setApp(_ app: FrontmostAppInfo?) {
+        appLock.withLock { $0 = app }
+    }
+
+    func currentFrontmostApp() -> FrontmostAppInfo? {
+        appLock.withLock { $0 }
+    }
+}
+
+private final class SpyTextExtractor: TextExtracting, Sendable {
+    private struct State {
+        var text: String?
+        var callCount: Int = 0
+    }
+
+    private let state: OSAllocatedUnfairLock<State>
+
+    init(text: String?) {
+        self.state = OSAllocatedUnfairLock(initialState: State(text: text))
+    }
+
+    var callCount: Int {
+        state.withLock { $0.callCount }
+    }
+
+    func setText(_ text: String?) {
+        state.withLock { $0.text = text }
+    }
+
+    func extractSelectedText(pid: pid_t) async -> String? {
+        state.withLock {
+            $0.callCount += 1
+            return $0.text
+        }
+    }
+}
+
+private final class StubSourceResolver: SourceResolving, Sendable {
+    private let sourceLock: OSAllocatedUnfairLock<CapturedSource>
+
+    init(source: CapturedSource) {
+        self.sourceLock = OSAllocatedUnfairLock(initialState: source)
+    }
+
+    func setSource(_ source: CapturedSource) {
+        sourceLock.withLock { $0 = source }
+    }
+
+    func resolve(app: FrontmostAppInfo) -> CapturedSource {
+        sourceLock.withLock { $0 }
+    }
+}
+
+private final class StubSettings: CaptureSettingsProviding, Sendable {
+    private let cleanPDFLock: OSAllocatedUnfairLock<Bool>
+
+    init(cleanPDFLineBreaks: Bool) {
+        self.cleanPDFLock = OSAllocatedUnfairLock(initialState: cleanPDFLineBreaks)
+    }
+
+    var cleanPDFLineBreaks: Bool {
+        cleanPDFLock.withLock { $0 }
+    }
+
+    func setCleanPDFLineBreaks(_ value: Bool) {
+        cleanPDFLock.withLock { $0 = value }
+    }
+}
+
+private enum MockRepositoryError: LocalizedError {
+    case diskFull
+
+    var errorDescription: String? {
+        switch self {
+        case .diskFull:
+            return "Simulated disk full error"
+        }
+    }
+}
+
+private final class FailingSaveRepository: HighlightRepository, Sendable {
+    private let inner: any HighlightRepository
+    private let shouldFailSave: OSAllocatedUnfairLock<Bool>
+
+    init(inner: any HighlightRepository, shouldFailSave: Bool = true) {
+        self.inner = inner
+        self.shouldFailSave = OSAllocatedUnfairLock(initialState: shouldFailSave)
+    }
+
+    func setShouldFailSave(_ fail: Bool) {
+        shouldFailSave.withLock { $0 = fail }
+    }
+
+    func saveCaptured(_ payload: CapturedPayload, note: String, tagNames: [String]) throws -> HighlightDetail {
+        if shouldFailSave.withLock({ $0 }) {
+            throw MockRepositoryError.diskFull
+        }
+        return try inner.saveCaptured(payload, note: note, tagNames: tagNames)
+    }
+
+    func fetchHighlights(filter: HighlightFilter, searchQuery: String) throws -> [HighlightDetail] {
+        try inner.fetchHighlights(filter: filter, searchQuery: searchQuery)
+    }
+
+    func fetchHighlight(id: UUID) throws -> HighlightDetail? {
+        try inner.fetchHighlight(id: id)
+    }
+
+    func fetchRecentHighlights(limit: Int) throws -> [HighlightDetail] {
+        try inner.fetchRecentHighlights(limit: limit)
+    }
+
+    func updateHighlight(id: UUID, quote: String, note: String, tagNames: [String]) throws -> HighlightDetail {
+        try inner.updateHighlight(id: id, quote: quote, note: note, tagNames: tagNames)
+    }
+
+    func deleteHighlight(id: UUID) throws {
+        try inner.deleteHighlight(id: id)
+    }
+
+    func fetchSourceSummaries() throws -> [SourceSummary] {
+        try inner.fetchSourceSummaries()
+    }
+
+    func fetchTagSummaries() throws -> [TagSummary] {
+        try inner.fetchTagSummaries()
+    }
+
+    func fetchCounts() throws -> (all: Int, unannotated: Int) {
+        try inner.fetchCounts()
+    }
+
+    func renameSource(id: UUID, newTitle: String) throws {
+        try inner.renameSource(id: id, newTitle: newTitle)
+    }
+
+    func updateSourceMetadata(id: UUID, title: String, url: String?, filePath: String?) throws {
+        try inner.updateSourceMetadata(id: id, title: title, url: url, filePath: filePath)
+    }
+
+    func mergeSources(from sourceID: UUID, into targetSourceID: UUID) throws {
+        try inner.mergeSources(from: sourceID, into: targetSourceID)
+    }
+
+    func deleteSource(id: UUID) throws {
+        try inner.deleteSource(id: id)
+    }
+
+    func mergeHighlightsDrag(targetID: UUID, droppedID: UUID) throws -> (merged: HighlightDetail, snapshot: HighlightMergeSnapshot) {
+        try inner.mergeHighlightsDrag(targetID: targetID, droppedID: droppedID)
+    }
+
+    func mergeHighlightsSelection(ids: [UUID]) throws -> (merged: HighlightDetail, snapshot: HighlightMergeSnapshot) {
+        try inner.mergeHighlightsSelection(ids: ids)
+    }
+
+    func restoreMergeSnapshot(_ snapshot: HighlightMergeSnapshot) throws -> [HighlightDetail] {
+        try inner.restoreMergeSnapshot(snapshot)
+    }
+}
+
+private final class TestClock: Sendable {
+    private let currentDate: OSAllocatedUnfairLock<Date>
+
+    init(start: Date = Date(timeIntervalSince1970: 1_700_000_000)) {
+        self.currentDate = OSAllocatedUnfairLock(initialState: start)
+    }
+
+    func now() -> Date {
+        currentDate.withLock { $0 }
+    }
+
+    func advance(by seconds: TimeInterval) {
+        currentDate.withLock { $0 = $0.addingTimeInterval(seconds) }
+    }
+}
+
+private final class TestCaptureEnv {
+    let dbManager: DatabaseManager
+    let repo: any HighlightRepository
+    let ax: StubAccessibilityClient
+    let frontmostAppProvider: StubFrontmostAppProvider
+    let extractor: SpyTextExtractor
+    let sourceResolver: StubSourceResolver
+    let settings: StubSettings
+    let clock: TestClock
+    let coordinator: CaptureCoordinator
+
+    init(
+        axTrusted: Bool,
+        extractedText: String?,
+        frontmostApp: FrontmostAppInfo? = FrontmostAppInfo(pid: 42, name: "Preview", bundleID: "com.apple.Preview"),
+        sourceKind: SourceKind = .web,
+        canonicalKey: String? = nil,
+        cleanPDF: Bool = true,
+        repositoryOverride: ((any HighlightRepository) -> any HighlightRepository)? = nil
+    ) throws {
+        self.dbManager = try DatabaseManager.openInMemory()
+        let baseRepo = SQLiteHighlightRepository(dbWriter: dbManager.dbWriter)
+        let activeRepo = repositoryOverride?(baseRepo) ?? baseRepo
+        self.repo = activeRepo
+        self.ax = StubAccessibilityClient(trusted: axTrusted)
+        self.frontmostAppProvider = StubFrontmostAppProvider(app: frontmostApp)
+        self.extractor = SpyTextExtractor(text: extractedText)
+
+        let resolvedSource = Self.makeSource(kind: sourceKind, canonicalKey: canonicalKey)
+        self.sourceResolver = StubSourceResolver(source: resolvedSource)
+        self.settings = StubSettings(cleanPDFLineBreaks: cleanPDF)
+        let clock = TestClock()
+        self.clock = clock
+
+        self.coordinator = CaptureCoordinator(
+            repository: activeRepo,
+            accessibility: ax,
+            frontmostAppProvider: frontmostAppProvider,
+            textExtractor: extractor,
+            sourceResolver: sourceResolver,
+            settings: settings,
+            now: { clock.now() }
+        )
+    }
+
+    func advanceClock(by seconds: TimeInterval) {
+        clock.advance(by: seconds)
+    }
+
+    static func makeSource(kind: SourceKind, canonicalKey: String? = nil) -> CapturedSource {
+        switch kind {
+        case .web:
+            return CapturedSource(
+                kind: .web,
+                title: "Example Article",
+                url: "https://example.com/article",
+                filePath: nil,
+                appName: "Safari",
+                appBundleID: "com.apple.Safari",
+                canonicalKey: canonicalKey ?? "web:https://example.com/article"
+            )
+        case .pdf:
+            return CapturedSource(
+                kind: .pdf,
+                title: "Paper.pdf",
+                url: nil,
+                filePath: "/Users/test/Paper.pdf",
+                appName: "Preview",
+                appBundleID: "com.apple.Preview",
+                canonicalKey: canonicalKey ?? "pdf:/Users/test/Paper.pdf"
+            )
+        case .app:
+            return CapturedSource(
+                kind: .app,
+                title: "Notes",
+                url: nil,
+                filePath: nil,
+                appName: "Notes",
+                appBundleID: "com.apple.Notes",
+                canonicalKey: canonicalKey ?? "app:com.apple.Notes:notes"
+            )
+        }
+    }
+}
+
+// MARK: - Tests
+
+@Suite("CaptureCoordinator Orchestration")
+struct CaptureCoordinatorTests {
+    @Test("Returns missingAccessibilityPermission without extracting when AX not trusted")
+    func missingPermission() async throws {
+        let env = try TestCaptureEnv(axTrusted: false, extractedText: "Hello")
+        let event = await env.coordinator.handleCapture(mode: .silent)
+        #expect(event == .missingAccessibilityPermission)
+        #expect(env.extractor.callCount == 0)
+        #expect(try env.repo.fetchCounts().all == 0)
+    }
+
+    @Test("Returns emptySelection when extractor returns nil")
+    func emptySelection() async throws {
+        let env = try TestCaptureEnv(axTrusted: true, extractedText: nil)
+        let event = await env.coordinator.handleCapture(mode: .silent)
+        #expect(event == .emptySelection)
+    }
+
+    @Test("Cleans PDF line breaks when source is PDF and setting enabled; skips duplicate within 3s")
+    func pdfCleanupAndThreeSecondDedup() async throws {
+        let env = try TestCaptureEnv(axTrusted: true, extractedText: "reliabil-\nity test", sourceKind: .pdf, cleanPDF: true)
+        let first = await env.coordinator.handleCapture(mode: .silent)
+        guard case .saved(let detail, .silent) = first else { Issue.record("Expected .saved"); return }
+        #expect(detail.highlight.quote == "reliability test")
+
+        env.advanceClock(by: 2.0)
+        let second = await env.coordinator.handleCapture(mode: .silent)
+        guard case .duplicateSkipped = second else { Issue.record("Expected .duplicateSkipped"); return }
+        #expect(try env.repo.fetchCounts().all == 1)
+
+        env.advanceClock(by: 1.5) // total 3.5s > 3.0s
+        let third = await env.coordinator.handleCapture(mode: .withNote)
+        guard case .saved(_, .withNote) = third else { Issue.record("Expected .saved after 3s"); return }
+        #expect(try env.repo.fetchCounts().all == 2)
+    }
+
+    @Test("undoCapturedHighlight deletes the saved highlight from repository")
+    func undoFromToast() async throws {
+        let env = try TestCaptureEnv(axTrusted: true, extractedText: "Mistake")
+        let event = await env.coordinator.handleCapture(mode: .silent)
+        guard case .saved(let detail, _) = event else { Issue.record("Expected .saved"); return }
+        try await env.coordinator.undoCapturedHighlight(id: detail.id)
+        #expect(try env.repo.fetchCounts().all == 0)
+    }
+
+    @Test("Returns emptySelection without extracting when frontmost app is nil")
+    func missingFrontmostApp() async throws {
+        let env = try TestCaptureEnv(axTrusted: true, extractedText: "Some text", frontmostApp: nil)
+        let event = await env.coordinator.handleCapture(mode: .silent)
+        #expect(event == .emptySelection)
+        #expect(env.extractor.callCount == 0)
+        #expect(try env.repo.fetchCounts().all == 0)
+    }
+
+    @Test("Returns emptySelection when extractor returns whitespace-only text")
+    func whitespaceOnlySelection() async throws {
+        let env = try TestCaptureEnv(axTrusted: true, extractedText: "   \n\t  ")
+        let event = await env.coordinator.handleCapture(mode: .silent)
+        #expect(event == .emptySelection)
+        #expect(try env.repo.fetchCounts().all == 0)
+    }
+
+    @Test("Web source does not run PDFTextCleaner even when cleanPDFLineBreaks is enabled")
+    func webSourceSkipsPDFCleaner() async throws {
+        let rawText = "reliabil-\nity test"
+        let env = try TestCaptureEnv(axTrusted: true, extractedText: rawText, sourceKind: .web, cleanPDF: true)
+        let event = await env.coordinator.handleCapture(mode: .silent)
+        guard case .saved(let detail, .silent) = event else { Issue.record("Expected .saved"); return }
+        #expect(detail.highlight.quote == rawText)
+    }
+
+    @Test("PDF source preserves raw text when cleanPDFLineBreaks is disabled")
+    func pdfSourcePreservesRawTextWhenSettingDisabled() async throws {
+        let rawText = "reliabil-\nity test"
+        let env = try TestCaptureEnv(axTrusted: true, extractedText: rawText, sourceKind: .pdf, cleanPDF: false)
+        let event = await env.coordinator.handleCapture(mode: .silent)
+        guard case .saved(let detail, .silent) = event else { Issue.record("Expected .saved"); return }
+        #expect(detail.highlight.quote == rawText)
+    }
+
+    @Test("Same quote from a different source within 3s is not deduped")
+    func sameQuoteDifferentSourceNotDeduped() async throws {
+        let env = try TestCaptureEnv(
+            axTrusted: true,
+            extractedText: "Shared quote",
+            sourceKind: .web,
+            canonicalKey: "web:https://example.com/page-a"
+        )
+        let first = await env.coordinator.handleCapture(mode: .silent)
+        guard case .saved = first else { Issue.record("Expected first .saved"); return }
+
+        env.advanceClock(by: 1.0)
+        env.sourceResolver.setSource(
+            TestCaptureEnv.makeSource(kind: .web, canonicalKey: "web:https://example.com/page-b")
+        )
+        let second = await env.coordinator.handleCapture(mode: .silent)
+        guard case .saved = second else { Issue.record("Expected second .saved for different source"); return }
+        #expect(try env.repo.fetchCounts().all == 2)
+    }
+
+    @Test("Dedup boundary skips at exactly 3.0s and includes quote preview")
+    func exactThreeSecondBoundaryAndQuotePreview() async throws {
+        let env = try TestCaptureEnv(axTrusted: true, extractedText: "Boundary check quote")
+        let first = await env.coordinator.handleCapture(mode: .silent)
+        guard case .saved = first else { Issue.record("Expected .saved"); return }
+
+        env.advanceClock(by: 3.0)
+        let second = await env.coordinator.handleCapture(mode: .silent)
+        #expect(second == .duplicateSkipped(quotePreview: "Boundary check quote"))
+        #expect(try env.repo.fetchCounts().all == 1)
+
+        env.advanceClock(by: 0.001)
+        let third = await env.coordinator.handleCapture(mode: .silent)
+        guard case .saved = third else { Issue.record("Expected .saved just past 3.0s"); return }
+        #expect(try env.repo.fetchCounts().all == 2)
+    }
+
+    @Test("undoCapturedHighlight clears dedup state so re-capturing within 3s succeeds")
+    func undoClearsDedupState() async throws {
+        let env = try TestCaptureEnv(axTrusted: true, extractedText: "Re-capture me")
+        let first = await env.coordinator.handleCapture(mode: .silent)
+        guard case .saved(let detail, _) = first else { Issue.record("Expected first .saved"); return }
+
+        try await env.coordinator.undoCapturedHighlight(id: detail.id)
+        #expect(try env.repo.fetchCounts().all == 0)
+
+        env.advanceClock(by: 0.5)
+        let second = await env.coordinator.handleCapture(mode: .silent)
+        guard case .saved(let reCaptured, .silent) = second else {
+            Issue.record("Expected re-capture to succeed after undo")
+            return
+        }
+        #expect(reCaptured.highlight.quote == "Re-capture me")
+        #expect(try env.repo.fetchCounts().all == 1)
+    }
+
+    @Test("undoCapturedHighlight for older highlight does not clear latest dedup state")
+    func undoOlderHighlightPreservesLatestDedupState() async throws {
+        let env = try TestCaptureEnv(axTrusted: true, extractedText: "First quote")
+        let first = await env.coordinator.handleCapture(mode: .silent)
+        guard case .saved(let firstDetail, _) = first else { Issue.record("Expected first .saved"); return }
+
+        env.extractor.setText("Second quote")
+        let second = await env.coordinator.handleCapture(mode: .silent)
+        guard case .saved = second else { Issue.record("Expected second .saved"); return }
+
+        try await env.coordinator.undoCapturedHighlight(id: firstDetail.id)
+
+        env.advanceClock(by: 1.0)
+        let duplicate = await env.coordinator.handleCapture(mode: .silent)
+        guard case .duplicateSkipped = duplicate else {
+            Issue.record("Expected latest capture to remain deduped")
+            return
+        }
+        #expect(try env.repo.fetchCounts().all == 1)
+    }
+
+    @Test("Repository error maps to .failure and does not populate dedup state")
+    func repositoryErrorMapsToFailure() async throws {
+        var failingRepo: FailingSaveRepository?
+        let env = try TestCaptureEnv(
+            axTrusted: true,
+            extractedText: "Will fail first",
+            repositoryOverride: { base in
+                let wrapper = FailingSaveRepository(inner: base, shouldFailSave: true)
+                failingRepo = wrapper
+                return wrapper
+            }
+        )
+
+        let failed = await env.coordinator.handleCapture(mode: .silent)
+        guard case .failure(let message) = failed else {
+            Issue.record("Expected .failure")
+            return
+        }
+        #expect(message.contains("Simulated disk full error"))
+        #expect(try env.repo.fetchCounts().all == 0)
+
+        failingRepo?.setShouldFailSave(false)
+        env.advanceClock(by: 0.5)
+        let recovered = await env.coordinator.handleCapture(mode: .silent)
+        guard case .saved(let detail, .silent) = recovered else {
+            Issue.record("Expected retry after failure to succeed without being deduped")
+            return
+        }
+        #expect(detail.highlight.quote == "Will fail first")
+        #expect(try env.repo.fetchCounts().all == 1)
+    }
+
+    @Test("Long multi-line duplicate quote produces collapsed, truncated quotePreview")
+    func longQuotePreviewTruncation() async throws {
+        let longQuote = "Line one\n\n" + String(repeating: "a", count: 100)
+        let env = try TestCaptureEnv(axTrusted: true, extractedText: longQuote, sourceKind: .web)
+        let first = await env.coordinator.handleCapture(mode: .silent)
+        guard case .saved = first else { Issue.record("Expected .saved"); return }
+
+        env.advanceClock(by: 0.5)
+        let second = await env.coordinator.handleCapture(mode: .silent)
+        guard case .duplicateSkipped(let preview) = second else {
+            Issue.record("Expected .duplicateSkipped")
+            return
+        }
+        #expect(!preview.contains("\n"))
+        #expect(preview.hasPrefix("Line one a"))
+        #expect(preview.hasSuffix("…"))
+        #expect(preview.count == 80)
+    }
+}
+
+@Suite("AppSettings Persistence")
+struct AppSettingsTests {
+    @Test("AppSettings exposes exact defaults and persists changes across instances")
+    func defaultsAndPersistence() throws {
+        let suiteName = "com.justhighlights.tests.appsettings.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+        }
+
+        let first = AppSettings(defaults: defaults)
+        #expect(first.cleanPDFLineBreaks == true)
+        #expect(first.showDockIcon == true)
+        #expect(first.hasCompletedOnboarding == false)
+
+        first.cleanPDFLineBreaks = false
+        first.showDockIcon = false
+        first.hasCompletedOnboarding = true
+
+        let second = AppSettings(defaults: defaults)
+        #expect(second.cleanPDFLineBreaks == false)
+        #expect(second.showDockIcon == false)
+        #expect(second.hasCompletedOnboarding == true)
+    }
+
+    @Test("AppSettings publishes objectWillChange only when values actually change")
+    func observableObjectChangeNotifications() throws {
+        let suiteName = "com.justhighlights.tests.appsettings.notify.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+        }
+
+        let settings = AppSettings(defaults: defaults)
+        var notifications = 0
+        let cancellable = settings.objectWillChange.sink {
+            notifications += 1
+        }
+        defer { cancellable.cancel() }
+
+        settings.cleanPDFLineBreaks = true // unchanged from default
+        #expect(notifications == 0)
+
+        settings.cleanPDFLineBreaks = false
+        settings.showDockIcon = false
+        settings.hasCompletedOnboarding = true
+        #expect(notifications == 3)
+    }
+}

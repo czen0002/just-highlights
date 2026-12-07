@@ -39,6 +39,10 @@ let package = Package(
         .library(
             name: "CaptureEngine",
             targets: ["CaptureEngine"]
+        ),
+        .library(
+            name: "CaptureCoordinator",
+            targets: ["CaptureCoordinator"]
         )
     ],
     dependencies: [
@@ -79,6 +83,24 @@ let package = Package(
                 "CaptureEngine",
                 "CoreModel",
                 "KeyboardShortcuts"
+            ],
+            swiftSettings: testSwiftSettings
+        ),
+        .target(
+            name: "CaptureCoordinator",
+            dependencies: [
+                "CoreModel",
+                "Storage",
+                "CaptureEngine"
+            ]
+        ),
+        .testTarget(
+            name: "CaptureCoordinatorTests",
+            dependencies: [
+                "CaptureCoordinator",
+                "CoreModel",
+                "Storage",
+                "CaptureEngine"
             ],
             swiftSettings: testSwiftSettings
         )
