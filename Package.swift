@@ -35,6 +35,10 @@ let package = Package(
         .library(
             name: "Storage",
             targets: ["Storage"]
+        ),
+        .library(
+            name: "CaptureEngine",
+            targets: ["CaptureEngine"]
         )
     ],
     dependencies: [
@@ -59,6 +63,15 @@ let package = Package(
         .testTarget(
             name: "StorageTests",
             dependencies: ["Storage", "CoreModel"],
+            swiftSettings: testSwiftSettings
+        ),
+        .target(
+            name: "CaptureEngine",
+            dependencies: ["CoreModel"]
+        ),
+        .testTarget(
+            name: "CaptureEngineTests",
+            dependencies: ["CaptureEngine", "CoreModel"],
             swiftSettings: testSwiftSettings
         )
     ]
