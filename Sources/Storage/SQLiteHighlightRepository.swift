@@ -1,0 +1,747 @@
+import CoreModel
+import Foundation
+import GRDB
+
+public final class SQLiteHighlightRepository: HighlightRepository, Sendable {
+    internal let dbWriter: any DatabaseWriter
+
+    public init(dbWriter: any DatabaseWriter) {
+        self.dbWriter = dbWriter
+    }
+
+    // MARK: - Capture & CRUD
+
+    public func saveCaptured(
+        _ payload: CapturedPayload,
+        note: String,
+        tagNames: [String]
+    ) throws -> HighlightDetail {
+        try dbWriter.write { db in
+            let source = try upsertSource(db, from: payload.source, timestamp: payload.capturedAt)
+            let highlight = Highlight(
+                id: UUID(),
+                sourceID: source.id,
+                quote: payload.quote,
+                note: note,
+                createdAt: payload.capturedAt,
+                updatedAt: payload.capturedAt
+            )
+
+            try db.execute(
+                sql: """
+                INSERT INTO highlights (id, source_id, quote, note, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                arguments: [
+                    highlight.id.uuidString,
+                    highlight.sourceID.uuidString,
+                    highlight.quote,
+                    highlight.note,
+                    highlight.createdAt.timeIntervalSince1970,
+                    highlight.updatedAt.timeIntervalSince1970
+                ]
+            )
+
+            let tags = try replaceHighlightTags(db, highlightID: highlight.id, tagNames: tagNames)
+            try upsertFTS(
+                db,
+                highlightID: highlight.id,
+                quote: highlight.quote,
+                note: highlight.note,
+                sourceTitle: source.title
+            )
+
+            return HighlightDetail(highlight: highlight, source: source, tags: tags)
+        }
+    }
+
+    public func fetchHighlights(
+        filter: HighlightFilter,
+        searchQuery: String
+    ) throws -> [HighlightDetail] {
+        // Search query filtering is wired in Task 4; currently returns filter-matched highlights.
+        _ = searchQuery
+        return try dbWriter.read { db in
+            var clauses: [String] = []
+            var arguments: [any DatabaseValueConvertible] = []
+
+            switch filter {
+            case .all:
+                break
+            case .unannotated:
+                clauses.append("TRIM(h.note, ' ' || char(9) || char(10) || char(13)) = ''")
+            case .source(let sourceID):
+                clauses.append("h.source_id = ?")
+                arguments.append(sourceID.uuidString)
+            case .tag(let tagID):
+                clauses.append("""
+                    EXISTS (
+                        SELECT 1 FROM highlight_tags ht
+                        WHERE ht.highlight_id = h.id AND ht.tag_id = ?
+                    )
+                    """)
+                arguments.append(tagID.uuidString)
+            }
+
+            let whereClause = clauses.isEmpty ? "" : "WHERE " + clauses.joined(separator: " AND ")
+            let sql = """
+                SELECT
+                    \(Self.highlightSourceColumnsSQL)
+                FROM highlights h
+                INNER JOIN sources s ON s.id = h.source_id
+                \(whereClause)
+                ORDER BY h.created_at DESC, h.id DESC
+                """
+
+            let rows = try Row.fetchAll(db, sql: sql, arguments: StatementArguments(arguments))
+            return try hydrateDetails(db, rows: rows)
+        }
+    }
+
+    public func fetchHighlight(id: UUID) throws -> HighlightDetail? {
+        try dbWriter.read { db in
+            let sql = """
+                SELECT
+                    \(Self.highlightSourceColumnsSQL)
+                FROM highlights h
+                INNER JOIN sources s ON s.id = h.source_id
+                WHERE h.id = ?
+                """
+            guard let row = try Row.fetchOne(db, sql: sql, arguments: [id.uuidString]) else {
+                return nil
+            }
+            return try hydrateDetails(db, rows: [row]).first
+        }
+    }
+
+    public func fetchRecentHighlights(limit: Int) throws -> [HighlightDetail] {
+        guard limit > 0 else {
+            return []
+        }
+        return try dbWriter.read { db in
+            let sql = """
+                SELECT
+                    \(Self.highlightSourceColumnsSQL)
+                FROM highlights h
+                INNER JOIN sources s ON s.id = h.source_id
+                ORDER BY h.created_at DESC, h.id DESC
+                LIMIT ?
+                """
+            let rows = try Row.fetchAll(db, sql: sql, arguments: [limit])
+            return try hydrateDetails(db, rows: rows)
+        }
+    }
+
+    public func updateHighlight(
+        id: UUID,
+        quote: String,
+        note: String,
+        tagNames: [String]
+    ) throws -> HighlightDetail {
+        try dbWriter.write { db in
+            guard let existing = try fetchHighlightRow(db, id: id) else {
+                throw StorageError.highlightNotFound(id)
+            }
+            let now = Date()
+            try db.execute(
+                sql: """
+                UPDATE highlights
+                SET quote = ?, note = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                arguments: [quote, note, now.timeIntervalSince1970, id.uuidString]
+            )
+
+            let updatedSourceTimestamp = max(existing.source.updatedAt, now)
+            try db.execute(
+                sql: "UPDATE sources SET updated_at = ? WHERE id = ?",
+                arguments: [updatedSourceTimestamp.timeIntervalSince1970, existing.source.id.uuidString]
+            )
+
+            let tags = try replaceHighlightTags(db, highlightID: id, tagNames: tagNames)
+            try cleanupOrphanTags(db)
+            try upsertFTS(
+                db,
+                highlightID: id,
+                quote: quote,
+                note: note,
+                sourceTitle: existing.source.title
+            )
+
+            let updatedHighlight = Highlight(
+                id: existing.highlight.id,
+                sourceID: existing.highlight.sourceID,
+                quote: quote,
+                note: note,
+                createdAt: existing.highlight.createdAt,
+                updatedAt: now
+            )
+            var updatedSource = existing.source
+            updatedSource.updatedAt = updatedSourceTimestamp
+
+            return HighlightDetail(highlight: updatedHighlight, source: updatedSource, tags: tags)
+        }
+    }
+
+    public func deleteHighlight(id: UUID) throws {
+        try dbWriter.write { db in
+            try db.execute(
+                sql: "DELETE FROM highlights WHERE id = ?",
+                arguments: [id.uuidString]
+            )
+            try deleteFTS(db, highlightID: id)
+            try cleanupOrphanTags(db)
+        }
+    }
+
+    // MARK: - Summaries & Counts
+
+    public func fetchSourceSummaries() throws -> [SourceSummary] {
+        try dbWriter.read { db in
+            let sql = """
+                SELECT
+                    s.id AS s_id,
+                    s.kind AS s_kind,
+                    s.canonical_key AS s_canonical_key,
+                    s.title AS s_title,
+                    s.url AS s_url,
+                    s.file_path AS s_file_path,
+                    s.app_name AS s_app_name,
+                    s.app_bundle_id AS s_app_bundle_id,
+                    s.created_at AS s_created_at,
+                    s.updated_at AS s_updated_at,
+                    COUNT(h.id) AS highlight_count
+                FROM sources s
+                LEFT JOIN highlights h ON h.source_id = s.id
+                GROUP BY s.id
+                ORDER BY MAX(COALESCE(h.created_at, s.updated_at)) DESC, s.updated_at DESC, s.title COLLATE NOCASE ASC
+                """
+            let rows = try Row.fetchAll(db, sql: sql)
+            return try rows.map { row in
+                let source = try decodeSource(from: row, prefix: "s_")
+                let count: Int = row["highlight_count"]
+                return SourceSummary(source: source, highlightCount: count)
+            }
+        }
+    }
+
+    public func fetchTagSummaries() throws -> [TagSummary] {
+        try dbWriter.read { db in
+            let sql = """
+                SELECT
+                    t.id AS t_id,
+                    t.name AS t_name,
+                    t.normalized_name AS t_normalized_name,
+                    COUNT(ht.highlight_id) AS highlight_count
+                FROM tags t
+                LEFT JOIN highlight_tags ht ON ht.tag_id = t.id
+                GROUP BY t.id
+                ORDER BY highlight_count DESC, t.normalized_name ASC
+                """
+            let rows = try Row.fetchAll(db, sql: sql)
+            return try rows.map { row in
+                let tag = try decodeTag(from: row, prefix: "t_")
+                let count: Int = row["highlight_count"]
+                return TagSummary(tag: tag, highlightCount: count)
+            }
+        }
+    }
+
+    public func fetchCounts() throws -> (all: Int, unannotated: Int) {
+        try dbWriter.read { db in
+            let sql = """
+                SELECT
+                    COUNT(*) AS all_count,
+                    COALESCE(
+                        SUM(CASE WHEN TRIM(note, ' ' || char(9) || char(10) || char(13)) = '' THEN 1 ELSE 0 END),
+                        0
+                    ) AS unannotated_count
+                FROM highlights
+                """
+            guard let row = try Row.fetchOne(db, sql: sql) else {
+                return (all: 0, unannotated: 0)
+            }
+            let allCount: Int = row["all_count"]
+            let unannotatedCount: Int = row["unannotated_count"]
+            return (all: allCount, unannotated: unannotatedCount)
+        }
+    }
+
+    // MARK: - Source Management
+
+    public func renameSource(id: UUID, newTitle: String) throws {
+        try dbWriter.write { db in
+            guard try fetchSource(db, id: id) != nil else {
+                throw StorageError.sourceNotFound(id)
+            }
+            let now = Date()
+            try db.execute(
+                sql: "UPDATE sources SET title = ?, updated_at = ? WHERE id = ?",
+                arguments: [newTitle, now.timeIntervalSince1970, id.uuidString]
+            )
+            try refreshFTSForSource(db, sourceID: id, sourceTitle: newTitle)
+        }
+    }
+
+    public func updateSourceMetadata(
+        id: UUID,
+        title: String,
+        url: String?,
+        filePath: String?
+    ) throws {
+        try dbWriter.write { db in
+            guard try fetchSource(db, id: id) != nil else {
+                throw StorageError.sourceNotFound(id)
+            }
+            let now = Date()
+            try db.execute(
+                sql: """
+                UPDATE sources
+                SET title = ?, url = ?, file_path = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                arguments: [title, url, filePath, now.timeIntervalSince1970, id.uuidString]
+            )
+            try refreshFTSForSource(db, sourceID: id, sourceTitle: title)
+        }
+    }
+
+    public func mergeSources(from sourceID: UUID, into targetSourceID: UUID) throws {
+        try dbWriter.write { db in
+            guard let targetSource = try fetchSource(db, id: targetSourceID) else {
+                throw StorageError.sourceNotFound(targetSourceID)
+            }
+            if sourceID == targetSourceID {
+                return
+            }
+            guard try fetchSource(db, id: sourceID) != nil else {
+                throw StorageError.sourceNotFound(sourceID)
+            }
+
+            try db.execute(
+                sql: "UPDATE highlights SET source_id = ? WHERE source_id = ?",
+                arguments: [targetSourceID.uuidString, sourceID.uuidString]
+            )
+            try db.execute(
+                sql: "UPDATE sources SET updated_at = ? WHERE id = ?",
+                arguments: [Date().timeIntervalSince1970, targetSourceID.uuidString]
+            )
+            try db.execute(
+                sql: "DELETE FROM sources WHERE id = ?",
+                arguments: [sourceID.uuidString]
+            )
+            try refreshFTSForSource(db, sourceID: targetSourceID, sourceTitle: targetSource.title)
+        }
+    }
+
+    public func deleteSource(id: UUID) throws {
+        try dbWriter.write { db in
+            try deleteFTSForSource(db, sourceID: id)
+            try db.execute(
+                sql: "DELETE FROM sources WHERE id = ?",
+                arguments: [id.uuidString]
+            )
+            try cleanupOrphanTags(db)
+        }
+    }
+
+    // MARK: - Highlight Merging & Undo (Implemented in Task 5)
+
+    public func mergeHighlightsDrag(
+        targetID: UUID,
+        droppedID: UUID
+    ) throws -> (merged: HighlightDetail, snapshot: HighlightMergeSnapshot) {
+        _ = (targetID, droppedID)
+        throw StorageError.notImplemented("mergeHighlightsDrag is implemented in Task 5")
+    }
+
+    public func mergeHighlightsSelection(
+        ids: [UUID]
+    ) throws -> (merged: HighlightDetail, snapshot: HighlightMergeSnapshot) {
+        _ = ids
+        throw StorageError.notImplemented("mergeHighlightsSelection is implemented in Task 5")
+    }
+
+    public func restoreMergeSnapshot(
+        _ snapshot: HighlightMergeSnapshot
+    ) throws -> [HighlightDetail] {
+        _ = snapshot
+        throw StorageError.notImplemented("restoreMergeSnapshot is implemented in Task 5")
+    }
+
+    // MARK: - Internal Helpers
+
+    private static let highlightSourceColumnsSQL = """
+        h.id AS h_id,
+        h.source_id AS h_source_id,
+        h.quote AS h_quote,
+        h.note AS h_note,
+        h.created_at AS h_created_at,
+        h.updated_at AS h_updated_at,
+        s.id AS s_id,
+        s.kind AS s_kind,
+        s.canonical_key AS s_canonical_key,
+        s.title AS s_title,
+        s.url AS s_url,
+        s.file_path AS s_file_path,
+        s.app_name AS s_app_name,
+        s.app_bundle_id AS s_app_bundle_id,
+        s.created_at AS s_created_at,
+        s.updated_at AS s_updated_at
+        """
+
+    private func upsertSource(
+        _ db: Database,
+        from captured: CapturedSource,
+        timestamp: Date
+    ) throws -> Source {
+        let selectSQL = """
+            SELECT
+                id AS s_id,
+                kind AS s_kind,
+                canonical_key AS s_canonical_key,
+                title AS s_title,
+                url AS s_url,
+                file_path AS s_file_path,
+                app_name AS s_app_name,
+                app_bundle_id AS s_app_bundle_id,
+                created_at AS s_created_at,
+                updated_at AS s_updated_at
+            FROM sources
+            WHERE canonical_key = ?
+            """
+        if let row = try Row.fetchOne(db, sql: selectSQL, arguments: [captured.canonicalKey]) {
+            var existing = try decodeSource(from: row, prefix: "s_")
+            let mergedURL = existing.url ?? captured.url
+            let mergedFilePath = existing.filePath ?? captured.filePath
+            let mergedUpdatedAt = max(existing.updatedAt, timestamp)
+            if mergedURL != existing.url
+                || mergedFilePath != existing.filePath
+                || mergedUpdatedAt != existing.updatedAt
+            {
+                try db.execute(
+                    sql: """
+                    UPDATE sources
+                    SET url = ?, file_path = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    arguments: [
+                        mergedURL,
+                        mergedFilePath,
+                        mergedUpdatedAt.timeIntervalSince1970,
+                        existing.id.uuidString
+                    ]
+                )
+                existing.url = mergedURL
+                existing.filePath = mergedFilePath
+                existing.updatedAt = mergedUpdatedAt
+            }
+            return existing
+        }
+
+        let newSource = Source(
+            id: UUID(),
+            kind: captured.kind,
+            canonicalKey: captured.canonicalKey,
+            title: captured.title,
+            url: captured.url,
+            filePath: captured.filePath,
+            appName: captured.appName,
+            appBundleID: captured.appBundleID,
+            createdAt: timestamp,
+            updatedAt: timestamp
+        )
+        try db.execute(
+            sql: """
+            INSERT INTO sources (
+                id, kind, canonical_key, title, url, file_path,
+                app_name, app_bundle_id, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            arguments: [
+                newSource.id.uuidString,
+                newSource.kind.rawValue,
+                newSource.canonicalKey,
+                newSource.title,
+                newSource.url,
+                newSource.filePath,
+                newSource.appName,
+                newSource.appBundleID,
+                newSource.createdAt.timeIntervalSince1970,
+                newSource.updatedAt.timeIntervalSince1970
+            ]
+        )
+        return newSource
+    }
+
+    private func fetchSource(_ db: Database, id: UUID) throws -> Source? {
+        let sql = """
+            SELECT
+                id AS s_id,
+                kind AS s_kind,
+                canonical_key AS s_canonical_key,
+                title AS s_title,
+                url AS s_url,
+                file_path AS s_file_path,
+                app_name AS s_app_name,
+                app_bundle_id AS s_app_bundle_id,
+                created_at AS s_created_at,
+                updated_at AS s_updated_at
+            FROM sources
+            WHERE id = ?
+            """
+        guard let row = try Row.fetchOne(db, sql: sql, arguments: [id.uuidString]) else {
+            return nil
+        }
+        return try decodeSource(from: row, prefix: "s_")
+    }
+
+    private func fetchHighlightRow(
+        _ db: Database,
+        id: UUID
+    ) throws -> (highlight: Highlight, source: Source)? {
+        let sql = """
+            SELECT
+                \(Self.highlightSourceColumnsSQL)
+            FROM highlights h
+            INNER JOIN sources s ON s.id = h.source_id
+            WHERE h.id = ?
+            """
+        guard let row = try Row.fetchOne(db, sql: sql, arguments: [id.uuidString]) else {
+            return nil
+        }
+        let highlight = try decodeHighlight(from: row, prefix: "h_")
+        let source = try decodeSource(from: row, prefix: "s_")
+        return (highlight, source)
+    }
+
+    private func replaceHighlightTags(
+        _ db: Database,
+        highlightID: UUID,
+        tagNames: [String]
+    ) throws -> [Tag] {
+        try db.execute(
+            sql: "DELETE FROM highlight_tags WHERE highlight_id = ?",
+            arguments: [highlightID.uuidString]
+        )
+
+        var seenNormalized: Set<String> = []
+        var resolvedTags: [Tag] = []
+
+        for raw in tagNames {
+            guard let normalized = Tag.normalize(raw) else {
+                continue
+            }
+            guard seenNormalized.insert(normalized.normalized).inserted else {
+                continue
+            }
+            let tag = try upsertTag(db, name: normalized.name, normalizedName: normalized.normalized)
+            try db.execute(
+                sql: "INSERT OR IGNORE INTO highlight_tags (highlight_id, tag_id) VALUES (?, ?)",
+                arguments: [highlightID.uuidString, tag.id.uuidString]
+            )
+            resolvedTags.append(tag)
+        }
+
+        return resolvedTags.sorted { $0.normalizedName < $1.normalizedName }
+    }
+
+    private func upsertTag(
+        _ db: Database,
+        name: String,
+        normalizedName: String
+    ) throws -> Tag {
+        if let row = try Row.fetchOne(
+            db,
+            sql: "SELECT id AS t_id, name AS t_name, normalized_name AS t_normalized_name FROM tags WHERE normalized_name = ?",
+            arguments: [normalizedName]
+        ) {
+            return try decodeTag(from: row, prefix: "t_")
+        }
+
+        let tag = Tag(id: UUID(), name: name, normalizedName: normalizedName)
+        try db.execute(
+            sql: "INSERT INTO tags (id, name, normalized_name) VALUES (?, ?, ?)",
+            arguments: [tag.id.uuidString, tag.name, tag.normalizedName]
+        )
+        return tag
+    }
+
+    internal func cleanupOrphanTags(_ db: Database) throws {
+        try db.execute(sql: """
+            DELETE FROM tags
+            WHERE NOT EXISTS (
+                SELECT 1 FROM highlight_tags WHERE highlight_tags.tag_id = tags.id
+            )
+            """)
+    }
+
+    internal func upsertFTS(
+        _ db: Database,
+        highlightID: UUID,
+        quote: String,
+        note: String,
+        sourceTitle: String
+    ) throws {
+        try deleteFTS(db, highlightID: highlightID)
+        try db.execute(
+            sql: """
+            INSERT INTO highlights_fts (highlight_id, quote, note, source_title)
+            VALUES (?, ?, ?, ?)
+            """,
+            arguments: [highlightID.uuidString, quote, note, sourceTitle]
+        )
+    }
+
+    internal func deleteFTS(_ db: Database, highlightID: UUID) throws {
+        try db.execute(
+            sql: "DELETE FROM highlights_fts WHERE highlight_id = ?",
+            arguments: [highlightID.uuidString]
+        )
+    }
+
+    private func deleteFTSForSource(_ db: Database, sourceID: UUID) throws {
+        try db.execute(
+            sql: """
+            DELETE FROM highlights_fts
+            WHERE highlight_id IN (
+                SELECT id FROM highlights WHERE source_id = ?
+            )
+            """,
+            arguments: [sourceID.uuidString]
+        )
+    }
+
+    private func refreshFTSForSource(
+        _ db: Database,
+        sourceID: UUID,
+        sourceTitle: String
+    ) throws {
+        try deleteFTSForSource(db, sourceID: sourceID)
+        try db.execute(
+            sql: """
+            INSERT INTO highlights_fts (highlight_id, quote, note, source_title)
+            SELECT id, quote, note, ?
+            FROM highlights
+            WHERE source_id = ?
+            """,
+            arguments: [sourceTitle, sourceID.uuidString]
+        )
+    }
+
+    internal func hydrateDetails(_ db: Database, rows: [Row]) throws -> [HighlightDetail] {
+        guard !rows.isEmpty else {
+            return []
+        }
+
+        var pairs: [(Highlight, Source)] = []
+        pairs.reserveCapacity(rows.count)
+        var highlightIDs: [String] = []
+        highlightIDs.reserveCapacity(rows.count)
+
+        for row in rows {
+            let highlight = try decodeHighlight(from: row, prefix: "h_")
+            let source = try decodeSource(from: row, prefix: "s_")
+            pairs.append((highlight, source))
+            highlightIDs.append(highlight.id.uuidString)
+        }
+
+        let tagsByHighlightID = try fetchTagsByHighlightID(db, highlightIDs: highlightIDs)
+
+        return pairs.map { highlight, source in
+            let tags = tagsByHighlightID[highlight.id.uuidString] ?? []
+            return HighlightDetail(highlight: highlight, source: source, tags: tags)
+        }
+    }
+
+    private func fetchTagsByHighlightID(
+        _ db: Database,
+        highlightIDs: [String]
+    ) throws -> [String: [Tag]] {
+        var result: [String: [Tag]] = [:]
+        let chunkSize = 500
+
+        var startIndex = 0
+        while startIndex < highlightIDs.count {
+            let endIndex = min(startIndex + chunkSize, highlightIDs.count)
+            let chunk = Array(highlightIDs[startIndex..<endIndex])
+            let placeholders = Array(repeating: "?", count: chunk.count).joined(separator: ", ")
+            let sql = """
+                SELECT
+                    ht.highlight_id AS ht_highlight_id,
+                    t.id AS t_id,
+                    t.name AS t_name,
+                    t.normalized_name AS t_normalized_name
+                FROM highlight_tags ht
+                INNER JOIN tags t ON t.id = ht.tag_id
+                WHERE ht.highlight_id IN (\(placeholders))
+                ORDER BY t.normalized_name ASC
+                """
+            let rows = try Row.fetchAll(db, sql: sql, arguments: StatementArguments(chunk))
+            for row in rows {
+                let highlightID: String = row["ht_highlight_id"]
+                let tag = try decodeTag(from: row, prefix: "t_")
+                result[highlightID, default: []].append(tag)
+            }
+            startIndex = endIndex
+        }
+
+        return result
+    }
+
+    // MARK: - Row Decoding
+
+    private func decodeUUID(_ raw: String) throws -> UUID {
+        guard let uuid = UUID(uuidString: raw) else {
+            throw StorageError.invalidUUID(raw)
+        }
+        return uuid
+    }
+
+    private func decodeSource(from row: Row, prefix: String) throws -> Source {
+        let rawID: String = row["\(prefix)id"]
+        let rawKind: String = row["\(prefix)kind"]
+        guard let kind = SourceKind(rawValue: rawKind) else {
+            throw StorageError.invalidSourceKind(rawKind)
+        }
+        let createdAt: Double = row["\(prefix)created_at"]
+        let updatedAt: Double = row["\(prefix)updated_at"]
+        return Source(
+            id: try decodeUUID(rawID),
+            kind: kind,
+            canonicalKey: row["\(prefix)canonical_key"],
+            title: row["\(prefix)title"],
+            url: row["\(prefix)url"],
+            filePath: row["\(prefix)file_path"],
+            appName: row["\(prefix)app_name"],
+            appBundleID: row["\(prefix)app_bundle_id"],
+            createdAt: Date(timeIntervalSince1970: createdAt),
+            updatedAt: Date(timeIntervalSince1970: updatedAt)
+        )
+    }
+
+    private func decodeHighlight(from row: Row, prefix: String) throws -> Highlight {
+        let rawID: String = row["\(prefix)id"]
+        let rawSourceID: String = row["\(prefix)source_id"]
+        let createdAt: Double = row["\(prefix)created_at"]
+        let updatedAt: Double = row["\(prefix)updated_at"]
+        return Highlight(
+            id: try decodeUUID(rawID),
+            sourceID: try decodeUUID(rawSourceID),
+            quote: row["\(prefix)quote"],
+            note: row["\(prefix)note"],
+            createdAt: Date(timeIntervalSince1970: createdAt),
+            updatedAt: Date(timeIntervalSince1970: updatedAt)
+        )
+    }
+
+    private func decodeTag(from row: Row, prefix: String) throws -> Tag {
+        let rawID: String = row["\(prefix)id"]
+        return Tag(
+            id: try decodeUUID(rawID),
+            name: row["\(prefix)name"],
+            normalizedName: row["\(prefix)normalized_name"]
+        )
+    }
+}

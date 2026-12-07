@@ -6,8 +6,13 @@ import PackageDescription
 // omits the host testing macro plugin directory when compiling Swift Testing targets.
 private let cltTestingPluginPath = "/Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing"
 private let useCLTTestingPluginFallback: Bool = {
-    if let developerDir = ProcessInfo.processInfo.environment["DEVELOPER_DIR"],
-       developerDir.contains(".app/") {
+    let env = ProcessInfo.processInfo.environment
+    if let developerDir = env["DEVELOPER_DIR"],
+       developerDir.contains(".app") {
+        return false
+    }
+    if let sdkRoot = env["SDKROOT"],
+       sdkRoot.contains(".app") {
         return false
     }
     return FileManager.default.fileExists(atPath: cltTestingPluginPath)
@@ -26,9 +31,15 @@ let package = Package(
         .library(
             name: "CoreModel",
             targets: ["CoreModel"]
+        ),
+        .library(
+            name: "Storage",
+            targets: ["Storage"]
         )
     ],
-    dependencies: [],
+    dependencies: [
+        .package(url: "https://github.com/groue/GRDB.swift.git", from: "6.29.3")
+    ],
     targets: [
         .target(
             name: "CoreModel"
@@ -36,6 +47,18 @@ let package = Package(
         .testTarget(
             name: "CoreModelTests",
             dependencies: ["CoreModel"],
+            swiftSettings: testSwiftSettings
+        ),
+        .target(
+            name: "Storage",
+            dependencies: [
+                "CoreModel",
+                .product(name: "GRDB", package: "GRDB.swift")
+            ]
+        ),
+        .testTarget(
+            name: "StorageTests",
+            dependencies: ["Storage", "CoreModel"],
             swiftSettings: testSwiftSettings
         )
     ]
