@@ -231,20 +231,27 @@ public struct MenuBarView: View {
 }
 
 private struct MenuBarItemButtonStyle: ButtonStyle {
-    @State private var isHovered = false
-
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(
-                        configuration.isPressed
-                            ? Color.accentColor.opacity(0.22)
-                            : (isHovered ? Color.primary.opacity(0.08) : Color.clear)
-                    )
-            )
-            .onHover { hovering in
-                isHovered = hovering
-            }
+        BodyView(configuration: configuration)
+    }
+
+    private struct BodyView: View {
+        let configuration: Configuration
+        @State private var isHovered = false
+
+        var body: some View {
+            configuration.label
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(
+                            configuration.isPressed
+                                ? Color.accentColor.opacity(0.22)
+                                : (isHovered ? Color.primary.opacity(0.08) : Color.clear)
+                        )
+                )
+                .onHover { hovering in
+                    isHovered = hovering
+                }
+        }
     }
 }

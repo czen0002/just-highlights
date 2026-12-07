@@ -37,10 +37,14 @@ private final class QuickNotePanel: NSPanel {
         if event.type == .keyDown {
             let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
             if event.keyCode == 53 && flags.isEmpty {
+                if let inputClient = firstResponder as? NSTextInputClient, inputClient.hasMarkedText() {
+                    return false
+                }
                 onCancelShortcut?()
                 return true
             }
             if (event.keyCode == 36 || event.keyCode == 76) && flags == .command {
+                makeFirstResponder(nil)
                 onSaveShortcut?()
                 return true
             }
@@ -160,30 +164,35 @@ public final class QuickNotePanelController: NSObject, NSWindowDelegate {
     public func dismiss() {
         guard !didFinish else {
             panel?.orderOut(nil)
+            panel?.contentView = nil
             return
         }
         didFinish = true
         onSaveHandler = nil
         draft = nil
         panel?.orderOut(nil)
+        panel?.contentView = nil
     }
 
     public func windowWillClose(_ notification: Notification) {
         didFinish = true
         onSaveHandler = nil
         draft = nil
+        panel?.contentView = nil
     }
 
     // MARK: - Private Helpers
 
     private func commitSave() {
         guard !didFinish, let draft else { return }
+        panel?.makeFirstResponder(nil)
         didFinish = true
         let payload = draft.finalizedPayload()
         let handler = onSaveHandler
         onSaveHandler = nil
         self.draft = nil
         panel?.orderOut(nil)
+        panel?.contentView = nil
         handler?(payload.title, payload.note, payload.tags)
     }
 

@@ -35,6 +35,7 @@ public final class AppState: ObservableObject {
     private let accessibility: any AccessibilityClient
     private let hotkeyService: any HotkeyServicing
     private var onboardingWindow: NSWindow?
+    private var onboardingWindowDelegate: OnboardingWindowDelegate?
     private var hasStarted = false
     private let startupErrorMessage: String?
 
@@ -297,10 +298,15 @@ public final class AppState: ObservableObject {
             backing: .buffered,
             defer: false
         )
+        let windowDelegate = OnboardingWindowDelegate { [weak self] in
+            self?.handleOnboardingWindowClosed()
+        }
         window.title = "欢迎使用 JustHighlights"
         window.isReleasedWhenClosed = false
+        window.delegate = windowDelegate
         window.center()
         window.contentView = NSHostingView(rootView: onboardingView)
+        onboardingWindowDelegate = windowDelegate
         onboardingWindow = window
 
         NSApp.activate(ignoringOtherApps: true)
@@ -316,6 +322,12 @@ public final class AppState: ObservableObject {
     public func dismissOnboardingWindow() {
         shouldPresentOnboarding = false
         onboardingWindow?.orderOut(nil)
+        onboardingWindow?.contentView = nil
+    }
+
+    private func handleOnboardingWindowClosed() {
+        shouldPresentOnboarding = false
+        onboardingWindow?.contentView = nil
     }
 
     // MARK: - Internal Helpers
@@ -348,5 +360,19 @@ public final class AppState: ObservableObject {
         } catch {
             toastController.showNotice(error.localizedDescription, isError: true)
         }
+    }
+}
+
+@MainActor
+private final class OnboardingWindowDelegate: NSObject, NSWindowDelegate {
+    private let onClose: () -> Void
+
+    init(onClose: @escaping () -> Void) {
+        self.onClose = onClose
+        super.init()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        onClose()
     }
 }
