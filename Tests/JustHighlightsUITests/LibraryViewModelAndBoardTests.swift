@@ -337,6 +337,60 @@ struct LibraryViewModelAndBoardTests {
         #expect(appState.libraryRevision == 6)
         #expect(session.revisionBridge.shouldReload(for: appState.libraryRevision) == true)
     }
+
+    @Test("updateHighlight by explicit ID edits target card in board mode without requiring selection")
+    func boardQuickEditUpdatesTargetHighlightWithoutSelection() throws {
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let src = CapturedSource(kind: .pdf, title: "Paper.pdf", url: nil, filePath: "/paper.pdf", appName: "Skim", appBundleID: "skim", canonicalKey: "file:/paper.pdf")
+        let first = try repo.saveCaptured(CapturedPayload(quote: "First quote", source: src, capturedAt: Date(timeIntervalSince1970: 10)), note: "", tagNames: ["alpha"])
+        let second = try repo.saveCaptured(CapturedPayload(quote: "Second quote", source: src, capturedAt: Date(timeIntervalSince1970: 20)), note: "", tagNames: [])
+
+        var mutationCount = 0
+        let vm = LibraryViewModel(repository: repo, onMutation: { mutationCount += 1 })
+        vm.reload()
+        vm.toggleBoardMode()
+        vm.selectedHighlightIDs = [first.id]
+
+        // Simulate double-clicking `second` in board mode while `first` is selected (or nothing is selected).
+        vm.updateHighlight(
+            id: second.id,
+            quote: "Second quote edited",
+            note: "Board quick note",
+            tagNames: ["beta", "gamma"]
+        )
+
+        #expect(vm.viewMode == .board)
+        #expect(mutationCount == 1)
+        let refreshedFirst = try #require(vm.highlights.first(where: { $0.id == first.id }))
+        let refreshedSecond = try #require(vm.highlights.first(where: { $0.id == second.id }))
+        #expect(refreshedFirst.highlight.quote == "First quote")
+        #expect(refreshedSecond.highlight.quote == "Second quote edited")
+        #expect(refreshedSecond.highlight.note == "Board quick note")
+        #expect(refreshedSecond.tags.map(\.normalizedName) == ["beta", "gamma"])
+
+        // Also works with completely empty selection.
+        vm.selectedHighlightIDs = []
+        vm.updateHighlight(id: first.id, quote: "First edited", note: "Note 1", tagNames: ["alpha"])
+        #expect(mutationCount == 2)
+        #expect(vm.highlights.first(where: { $0.id == first.id })?.highlight.quote == "First edited")
+    }
+
+    @Test("mergeDrag ignores self-drop without setting bannerNotice or registering undo")
+    func mergeDragIgnoresSelfDrop() throws {
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let src = CapturedSource(kind: .web, title: "Doc", url: "https://example.com", filePath: nil, appName: "Safari", appBundleID: "safari", canonicalKey: "web:https://example.com")
+        let card = try repo.saveCaptured(CapturedPayload(quote: "Solo card", source: src, capturedAt: Date(timeIntervalSince1970: 10)), note: "", tagNames: [])
+
+        let vm = LibraryViewModel(repository: repo)
+        vm.reload()
+        let undoManager = UndoManager()
+
+        vm.mergeDrag(targetID: card.id, droppedID: card.id, undoManager: undoManager)
+        #expect(vm.bannerNotice == nil)
+        #expect(vm.highlights.count == 1)
+        #expect(vm.highlights[0].highlight.quote == "Solo card")
+        #expect(undoManager.canUndo == false)
+    }
 }
 
 private struct StubAccessibilityClient: AccessibilityClient, Sendable {

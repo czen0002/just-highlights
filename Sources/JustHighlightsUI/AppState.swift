@@ -46,8 +46,8 @@ public final class AppState: ObservableObject {
         databaseURL: URL,
         accessibility: any AccessibilityClient = LiveAccessibilityClient(),
         hotkeyService: any HotkeyServicing = HotkeyService(),
-        toastController: ToastPanelController = ToastPanelController(),
-        quickNoteController: QuickNotePanelController = QuickNotePanelController(),
+        toastController: ToastPanelController? = nil,
+        quickNoteController: QuickNotePanelController? = nil,
         startupErrorMessage: String? = nil
     ) {
         self.repository = repository
@@ -56,8 +56,8 @@ public final class AppState: ObservableObject {
         self.databaseURL = databaseURL
         self.accessibility = accessibility
         self.hotkeyService = hotkeyService
-        self.toastController = toastController
-        self.quickNoteController = quickNoteController
+        self.toastController = toastController ?? ToastPanelController()
+        self.quickNoteController = quickNoteController ?? QuickNotePanelController()
         self.startupErrorMessage = startupErrorMessage
         self.isAccessibilityTrusted = accessibility.isTrusted()
         self.shouldPresentOnboarding = !settings.hasCompletedOnboarding

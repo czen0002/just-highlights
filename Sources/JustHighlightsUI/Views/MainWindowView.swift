@@ -39,6 +39,7 @@ private struct MainWindowContentView: View {
         .frame(minWidth: 840, minHeight: 540)
         .onAppear {
             vm.reload()
+            forwardBannerNoticeIfNeeded(vm.bannerNotice)
         }
         .onChange(of: appState.libraryRevision) { _, newRevision in
             if revisionBridge.shouldReload(for: newRevision) {
@@ -51,17 +52,16 @@ private struct MainWindowContentView: View {
         .onChange(of: vm.searchQuery) { _, _ in
             vm.reload()
         }
-        .task(id: vm.bannerNotice) {
-            guard let activeNotice = vm.bannerNotice else { return }
-            do {
-                try await Task.sleep(for: .seconds(3))
-            } catch {
-                return
-            }
-            if vm.bannerNotice == activeNotice {
-                vm.dismissBanner()
-            }
+        .onChange(of: vm.bannerNotice) { _, newNotice in
+            forwardBannerNoticeIfNeeded(newNotice)
         }
+    }
+
+    private func forwardBannerNoticeIfNeeded(_ notice: String?) {
+        guard let notice else { return }
+        let isError = !notice.hasPrefix("已导出")
+        appState.toastController.showNotice(notice, isError: isError)
+        vm.dismissBanner()
     }
 
     // MARK: - Middle Pane
@@ -71,24 +71,14 @@ private struct MainWindowContentView: View {
             headerBar
             Divider()
 
-            ZStack(alignment: .top) {
-                Group {
-                    if vm.viewMode == .list {
-                        HighlightListView(vm: vm)
-                    } else {
-                        BoardPlaceholderView(vm: vm)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                if let notice = vm.bannerNotice {
-                    bannerView(notice)
-                        .padding(.top, 10)
-                        .padding(.horizontal, 16)
-                        .transition(.move(edge: .top).combined(with: .opacity))
+            Group {
+                if vm.viewMode == .list {
+                    HighlightListView(vm: vm)
+                } else {
+                    BoardGridView(vm: vm)
                 }
             }
-            .animation(.easeInOut(duration: 0.2), value: vm.bannerNotice)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(Color(nsColor: .windowBackgroundColor))
     }
@@ -186,59 +176,6 @@ private struct MainWindowContentView: View {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
         )
-    }
-
-    private func bannerView(_ notice: String) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "info.circle.fill")
-                .foregroundStyle(Color.justHighlightsAmber)
-            Text(notice)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.primary)
-            Button {
-                vm.dismissBanner()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(.regularMaterial, in: Capsule())
-        .overlay(
-            Capsule()
-                .strokeBorder(Color.justHighlightsAmber.opacity(0.45), lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.1), radius: 6, y: 2)
-    }
-}
-
-private struct BoardPlaceholderView: View {
-    @ObservedObject var vm: LibraryViewModel
-
-    var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "square.grid.2x2")
-                .font(.system(size: 32))
-                .foregroundStyle(Color.justHighlightsAmber)
-
-            Text("聚焦看板模式")
-                .font(.headline)
-
-            Text("当前共有 \(vm.highlights.count) 条高亮。多列卡片网格与拖拽合并将在下一步接入。")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-
-            Button("返回列表模式 (⌘2)") {
-                vm.toggleBoardMode()
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(32)
     }
 }
 
