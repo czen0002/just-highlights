@@ -43,6 +43,14 @@ let package = Package(
         .library(
             name: "CaptureCoordinator",
             targets: ["CaptureCoordinator"]
+        ),
+        .library(
+            name: "JustHighlightsUI",
+            targets: ["JustHighlightsUI"]
+        ),
+        .executable(
+            name: "JustHighlightsApp",
+            targets: ["JustHighlightsApp"]
         )
     ],
     dependencies: [
@@ -103,6 +111,26 @@ let package = Package(
                 "CaptureEngine"
             ],
             swiftSettings: testSwiftSettings
+        ),
+        .target(
+            name: "JustHighlightsUI",
+            dependencies: [
+                "CoreModel",
+                "Storage",
+                "CaptureEngine",
+                "CaptureCoordinator",
+                "KeyboardShortcuts"
+            ]
+        ),
+        .executableTarget(
+            name: "JustHighlightsApp",
+            dependencies: [
+                "JustHighlightsUI",
+                "CoreModel",
+                "Storage",
+                "CaptureEngine",
+                "CaptureCoordinator"
+            ]
         )
     ]
 )
