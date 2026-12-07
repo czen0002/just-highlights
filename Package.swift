@@ -42,7 +42,8 @@ let package = Package(
         )
     ],
     dependencies: [
-        .package(url: "https://github.com/groue/GRDB.swift.git", from: "6.29.3")
+        .package(url: "https://github.com/groue/GRDB.swift.git", from: "6.29.3"),
+        .package(path: "Packages/KeyboardShortcuts")
     ],
     targets: [
         .target(
@@ -67,11 +68,18 @@ let package = Package(
         ),
         .target(
             name: "CaptureEngine",
-            dependencies: ["CoreModel"]
+            dependencies: [
+                "CoreModel",
+                "KeyboardShortcuts"
+            ]
         ),
         .testTarget(
             name: "CaptureEngineTests",
-            dependencies: ["CaptureEngine", "CoreModel"],
+            dependencies: [
+                "CaptureEngine",
+                "CoreModel",
+                "KeyboardShortcuts"
+            ],
             swiftSettings: testSwiftSettings
         )
     ]
