@@ -6,3 +6,10 @@
 .agents/
 skills-lock.json
 .worktrees/
+
+# Swift / Xcode
+.build/
+.swiftpm/
+build/
+*.xcodeproj
+DerivedData/
