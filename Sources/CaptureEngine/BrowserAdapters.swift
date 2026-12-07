@@ -1,0 +1,143 @@
+import CoreModel
+import Foundation
+
+public struct SafariAdapter: SourceAdapter, Sendable {
+    public init() {}
+
+    public func canHandle(bundleID: String) -> Bool {
+        bundleID == "com.apple.Safari"
+    }
+
+    public func resolve(
+        app: FrontmostAppInfo,
+        ax: any AccessibilityClient,
+        scriptRunner: any AppleScriptRunner
+    ) -> CapturedSource {
+        let script = """
+        tell application "Safari"
+            if (count of documents) > 0 then
+                return (URL of front document) & "\\n" & (name of front document)
+            end if
+        end tell
+        """
+        let parsed = SourceAdapterUtilities.parseScriptURLAndTitle(scriptRunner.run(script))
+        let fallbackTitle = SourceAdapterUtilities.cleanWindowTitle(
+            ax.focusedWindowTitle(pid: app.pid),
+            strippingAppNames: [app.name, "Safari"],
+            fallback: app.name
+        )
+        let title = parsed.title ?? fallbackTitle
+        let canonicalKey = URLNormalizer.canonicalKey(
+            kind: .web,
+            url: parsed.url,
+            filePath: nil,
+            appBundleID: app.bundleID,
+            cleanedTitle: title
+        )
+
+        return CapturedSource(
+            kind: .web,
+            title: title,
+            url: parsed.url,
+            filePath: nil,
+            appName: app.name,
+            appBundleID: app.bundleID,
+            canonicalKey: canonicalKey
+        )
+    }
+}
+
+public struct ChromiumAdapter: SourceAdapter, Sendable {
+    public static let supportedBundleIDs: Set<String> = [
+        "com.google.Chrome",
+        "company.thebrowser.Browser",
+        "com.microsoft.edgemac",
+        "com.brave.Browser",
+        "com.vivaldi.Vivaldi"
+    ]
+
+    public init() {}
+
+    public func canHandle(bundleID: String) -> Bool {
+        Self.supportedBundleIDs.contains(bundleID)
+    }
+
+    public func resolve(
+        app: FrontmostAppInfo,
+        ax: any AccessibilityClient,
+        scriptRunner: any AppleScriptRunner
+    ) -> CapturedSource {
+        let escapedAppName = SourceAdapterUtilities.escapeAppleScriptString(app.name)
+        let script = """
+        tell application "\(escapedAppName)"
+            if (count of windows) > 0 then
+                return (URL of active tab of front window) & "\\n" & (title of active tab of front window)
+            end if
+        end tell
+        """
+        let parsed = SourceAdapterUtilities.parseScriptURLAndTitle(scriptRunner.run(script))
+        let fallbackTitle = SourceAdapterUtilities.cleanWindowTitle(
+            ax.focusedWindowTitle(pid: app.pid),
+            strippingAppNames: [app.name],
+            fallback: app.name
+        )
+        let title = parsed.title ?? fallbackTitle
+        let canonicalKey = URLNormalizer.canonicalKey(
+            kind: .web,
+            url: parsed.url,
+            filePath: nil,
+            appBundleID: app.bundleID,
+            cleanedTitle: title
+        )
+
+        return CapturedSource(
+            kind: .web,
+            title: title,
+            url: parsed.url,
+            filePath: nil,
+            appName: app.name,
+            appBundleID: app.bundleID,
+            canonicalKey: canonicalKey
+        )
+    }
+}
+
+public struct FirefoxAdapter: SourceAdapter, Sendable {
+    public init() {}
+
+    public func canHandle(bundleID: String) -> Bool {
+        bundleID == "org.mozilla.firefox"
+    }
+
+    public func resolve(
+        app: FrontmostAppInfo,
+        ax: any AccessibilityClient,
+        scriptRunner: any AppleScriptRunner
+    ) -> CapturedSource {
+        let title = SourceAdapterUtilities.cleanWindowTitle(
+            ax.focusedWindowTitle(pid: app.pid),
+            strippingAppNames: ["Mozilla Firefox", app.name],
+            fallback: app.name
+        )
+        let rawURL = ax.firefoxAddressBarURL(pid: app.pid)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let url = (rawURL?.isEmpty == false) ? rawURL : nil
+        let canonicalKey = URLNormalizer.canonicalKey(
+            kind: .web,
+            url: url,
+            filePath: nil,
+            appBundleID: app.bundleID,
+            cleanedTitle: title
+        )
+
+        return CapturedSource(
+            kind: .web,
+            title: title,
+            url: url,
+            filePath: nil,
+            appName: app.name,
+            appBundleID: app.bundleID,
+            canonicalKey: canonicalKey
+        )
+    }
+}
