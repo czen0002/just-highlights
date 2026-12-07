@@ -1,0 +1,7 @@
+# macOS
+.DS_Store
+
+# Local agent / superpowers tooling
+.superpowers/
+.agents/
+skills-lock.json
