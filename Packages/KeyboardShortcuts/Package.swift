@@ -1,4 +1,4 @@
-// swift-tools-version:6.1
+// swift-tools-version: 5.10
 import PackageDescription
 
 let package = Package(
@@ -17,19 +17,7 @@ let package = Package(
 	],
 	targets: [
 		.target(
-			name: "KeyboardShortcuts",
-			swiftSettings: [
-				.swiftLanguageMode(.v5)
-			]
-		),
-		.testTarget(
-			name: "KeyboardShortcutsTests",
-			dependencies: [
-				"KeyboardShortcuts"
-			],
-			swiftSettings: [
-				.swiftLanguageMode(.v5)
-			]
+			name: "KeyboardShortcuts"
 		)
 	]
 )

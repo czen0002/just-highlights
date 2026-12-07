@@ -132,6 +132,7 @@ public struct HighlightInspectorView: View {
     private func actionToolbar(for detail: HighlightDetail) -> some View {
         HStack(spacing: 8) {
             Button {
+                flushPendingEdits()
                 _ = vm.copySingleMarkdown(id: detail.id)
                 copiedFeedback = true
                 Task { @MainActor in
@@ -451,9 +452,12 @@ public struct HighlightInspectorView: View {
         if changed {
             highlightSaveTask?.cancel()
             highlightSaveTask = nil
+            let effectiveQuote = quoteDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? detail.highlight.quote
+                : quoteDraft
             vm.updateHighlight(
                 id: detail.id,
-                quote: quoteDraft,
+                quote: effectiveQuote,
                 note: noteDraft,
                 tagNames: tagNamesDraft
             )
@@ -464,9 +468,12 @@ public struct HighlightInspectorView: View {
         guard appendNormalizedTag(raw) else { return }
         highlightSaveTask?.cancel()
         highlightSaveTask = nil
+        let effectiveQuote = quoteDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? detail.highlight.quote
+            : quoteDraft
         vm.updateHighlight(
             id: detail.id,
-            quote: quoteDraft,
+            quote: effectiveQuote,
             note: noteDraft,
             tagNames: tagNamesDraft
         )
@@ -477,9 +484,12 @@ public struct HighlightInspectorView: View {
         tagNamesDraft.removeAll { Tag.normalize($0)?.normalized == target }
         highlightSaveTask?.cancel()
         highlightSaveTask = nil
+        let effectiveQuote = quoteDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? detail.highlight.quote
+            : quoteDraft
         vm.updateHighlight(
             id: detail.id,
-            quote: quoteDraft,
+            quote: effectiveQuote,
             note: noteDraft,
             tagNames: tagNamesDraft
         )
@@ -554,7 +564,16 @@ public struct HighlightInspectorView: View {
         let isUnchanged = quoteDraft == detail.highlight.quote
             && noteDraft == detail.highlight.note
             && tagNamesDraft == detail.tags.map(\.name)
-        guard !isUnchanged else { return }
+        if isUnchanged {
+            highlightSaveTask?.cancel()
+            highlightSaveTask = nil
+            return
+        }
+        guard !quoteDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            highlightSaveTask?.cancel()
+            highlightSaveTask = nil
+            return
+        }
 
         let targetID = detail.id
         highlightSaveTask?.cancel()
@@ -566,11 +585,13 @@ public struct HighlightInspectorView: View {
             }
             guard !Task.isCancelled, editingHighlightID == targetID else { return }
             highlightSaveTask = nil
+            guard !quoteDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
             vm.updateHighlight(
                 id: targetID,
                 quote: quoteDraft,
                 note: noteDraft,
-                tagNames: tagNamesDraft
+                tagNames: tagNamesDraft,
+                ignoreNotFound: true
             )
         }
     }
@@ -582,7 +603,16 @@ public struct HighlightInspectorView: View {
         let isUnchanged = sourceTitleDraft == source.title
             && sourceURLDraft == modelURL
             && sourceFilePathDraft == modelPath
-        guard !isUnchanged else { return }
+        if isUnchanged {
+            sourceSaveTask?.cancel()
+            sourceSaveTask = nil
+            return
+        }
+        guard !sourceTitleDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            sourceSaveTask?.cancel()
+            sourceSaveTask = nil
+            return
+        }
 
         let targetSourceID = source.id
         sourceSaveTask?.cancel()
@@ -607,7 +637,8 @@ public struct HighlightInspectorView: View {
             id: sourceID,
             title: trimmedTitle,
             url: sourceURLDraft,
-            filePath: sourceFilePathDraft
+            filePath: sourceFilePathDraft,
+            ignoreNotFound: true
         )
     }
 
@@ -615,12 +646,15 @@ public struct HighlightInspectorView: View {
         if let task = highlightSaveTask, let highlightID = editingHighlightID {
             task.cancel()
             highlightSaveTask = nil
-            vm.updateHighlight(
-                id: highlightID,
-                quote: quoteDraft,
-                note: noteDraft,
-                tagNames: tagNamesDraft
-            )
+            if !quoteDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                vm.updateHighlight(
+                    id: highlightID,
+                    quote: quoteDraft,
+                    note: noteDraft,
+                    tagNames: tagNamesDraft,
+                    ignoreNotFound: true
+                )
+            }
         }
         if let task = sourceSaveTask, let sourceID = editingSourceID {
             task.cancel()
@@ -631,7 +665,8 @@ public struct HighlightInspectorView: View {
                     id: sourceID,
                     title: trimmedTitle,
                     url: sourceURLDraft,
-                    filePath: sourceFilePathDraft
+                    filePath: sourceFilePathDraft,
+                    ignoreNotFound: true
                 )
             }
         }

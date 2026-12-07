@@ -183,6 +183,9 @@ public final class AppState: ObservableObject {
         case .duplicateSkipped:
             toastController.showNotice(NoticeMessage.duplicateSkipped, isError: false)
 
+        case .inProgressIgnored:
+            break
+
         case .emptySelection:
             toastController.showNotice(NoticeMessage.emptySelection, isError: true)
 

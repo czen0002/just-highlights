@@ -32,12 +32,27 @@ public enum HighlightFilter: Hashable, Sendable {
     case tag(UUID)
 }
 
-public enum StorageError: Error, Equatable, Sendable {
+public enum StorageError: Error, LocalizedError, Equatable, Sendable {
     case highlightNotFound(UUID)
     case sourceNotFound(UUID)
     case invalidUUID(String)
     case invalidSourceKind(String)
     case notImplemented(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .highlightNotFound:
+            return "找不到指定的高亮记录"
+        case .sourceNotFound:
+            return "找不到指定的来源记录"
+        case .invalidUUID(let raw):
+            return "无效的标识符：\(raw)"
+        case .invalidSourceKind(let raw):
+            return "无效的来源类型：\(raw)"
+        case .notImplemented(let feature):
+            return "功能尚未实现：\(feature)"
+        }
+    }
 }
 
 public protocol HighlightRepository: Sendable {
@@ -47,6 +62,7 @@ public protocol HighlightRepository: Sendable {
     func fetchRecentHighlights(limit: Int) throws -> [HighlightDetail]
     func updateHighlight(id: UUID, quote: String, note: String, tagNames: [String]) throws -> HighlightDetail
     func deleteHighlight(id: UUID) throws
+    func deleteHighlightAndPruneEmptySource(id: UUID) throws
     func fetchSourceSummaries() throws -> [SourceSummary]
     func fetchTagSummaries() throws -> [TagSummary]
     func fetchCounts() throws -> (all: Int, unannotated: Int)

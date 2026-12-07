@@ -182,7 +182,6 @@ public struct MenuBarView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(MenuBarItemButtonStyle())
-            .keyboardShortcut("0", modifiers: .command)
 
             Button {
                 NSApp?.activate(ignoringOtherApps: true)

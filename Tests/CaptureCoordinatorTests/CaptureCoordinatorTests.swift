@@ -151,6 +151,10 @@ private final class FailingSaveRepository: HighlightRepository, Sendable {
         try inner.deleteHighlight(id: id)
     }
 
+    func deleteHighlightAndPruneEmptySource(id: UUID) throws {
+        try inner.deleteHighlightAndPruneEmptySource(id: id)
+    }
+
     func fetchSourceSummaries() throws -> [SourceSummary] {
         try inner.fetchSourceSummaries()
     }
@@ -189,6 +193,65 @@ private final class FailingSaveRepository: HighlightRepository, Sendable {
 
     func restoreMergeSnapshot(_ snapshot: HighlightMergeSnapshot) throws -> [HighlightDetail] {
         try inner.restoreMergeSnapshot(snapshot)
+    }
+}
+
+private actor SuspendingTextExtractor: TextExtracting {
+    private var nextResult: String?
+    private var activeCalls = 0
+    private(set) var callCount = 0
+    private(set) var maxConcurrentCalls = 0
+    private var shouldSuspendNext: Bool
+    private var hasEnteredSuspendedCall = false
+    private var enteredWaiter: CheckedContinuation<Void, Never>?
+    private var resumeContinuation: CheckedContinuation<String?, Never>?
+
+    init(initialResult: String?, suspendFirstCall: Bool = true) {
+        self.nextResult = initialResult
+        self.shouldSuspendNext = suspendFirstCall
+    }
+
+    func setNextResult(_ value: String?, suspend: Bool = false) {
+        self.nextResult = value
+        self.shouldSuspendNext = suspend
+    }
+
+    func waitUntilSuspended() async {
+        if hasEnteredSuspendedCall {
+            return
+        }
+        await withCheckedContinuation { continuation in
+            enteredWaiter = continuation
+        }
+    }
+
+    func resumeSuspendedCall(with result: String?) {
+        hasEnteredSuspendedCall = false
+        let continuation = resumeContinuation
+        resumeContinuation = nil
+        continuation?.resume(returning: result)
+    }
+
+    func extractSelectedText(pid: pid_t) async -> String? {
+        callCount += 1
+        activeCalls += 1
+        if activeCalls > maxConcurrentCalls {
+            maxConcurrentCalls = activeCalls
+        }
+        defer { activeCalls -= 1 }
+
+        if shouldSuspendNext {
+            shouldSuspendNext = false
+            return await withCheckedContinuation { continuation in
+                resumeContinuation = continuation
+                hasEnteredSuspendedCall = true
+                let waiter = enteredWaiter
+                enteredWaiter = nil
+                waiter?.resume()
+            }
+        }
+
+        return nextResult
     }
 }
 
@@ -331,13 +394,88 @@ struct CaptureCoordinatorTests {
         #expect(try env.repo.fetchCounts().all == 2)
     }
 
-    @Test("undoCapturedHighlight deletes the saved highlight from repository")
+    @Test("undoCapturedHighlight deletes the saved highlight and prunes empty source")
     func undoFromToast() async throws {
         let env = try TestCaptureEnv(axTrusted: true, extractedText: "Mistake")
         let event = await env.coordinator.handleCapture(mode: .silent)
         guard case .saved(let detail, _) = event else { Issue.record("Expected .saved"); return }
+        #expect(try env.repo.fetchSourceSummaries().count == 1)
+
         try await env.coordinator.undoCapturedHighlight(id: detail.id)
         #expect(try env.repo.fetchCounts().all == 0)
+        #expect(try env.repo.fetchSourceSummaries().isEmpty)
+    }
+
+    @Test("undoCapturedHighlight preserves source when other highlights remain")
+    func undoFromToastPreservesNonEmptySource() async throws {
+        let env = try TestCaptureEnv(axTrusted: true, extractedText: "First quote")
+        let first = await env.coordinator.handleCapture(mode: .silent)
+        guard case .saved(let firstDetail, _) = first else { Issue.record("Expected first .saved"); return }
+
+        env.extractor.setText("Second quote")
+        let second = await env.coordinator.handleCapture(mode: .silent)
+        guard case .saved(let secondDetail, _) = second else { Issue.record("Expected second .saved"); return }
+        #expect(firstDetail.source.id == secondDetail.source.id)
+
+        try await env.coordinator.undoCapturedHighlight(id: secondDetail.id)
+        #expect(try env.repo.fetchCounts().all == 1)
+        let sources = try env.repo.fetchSourceSummaries()
+        #expect(sources.count == 1)
+        #expect(sources[0].id == firstDetail.source.id)
+        #expect(sources[0].highlightCount == 1)
+    }
+
+    @Test("Overlapping handleCapture returns inProgressIgnored without concurrent extraction")
+    func overlappingCaptureIsIgnoredWithoutReentrancy() async throws {
+        let dbManager = try DatabaseManager.openInMemory()
+        let repo = SQLiteHighlightRepository(dbWriter: dbManager.dbWriter)
+        let ax = StubAccessibilityClient(trusted: true)
+        let frontmost = StubFrontmostAppProvider(
+            app: FrontmostAppInfo(pid: 77, name: "Safari", bundleID: "com.apple.Safari")
+        )
+        let extractor = SuspendingTextExtractor(initialResult: nil, suspendFirstCall: true)
+        let sourceResolver = StubSourceResolver(source: TestCaptureEnv.makeSource(kind: .web))
+        let settings = StubSettings(cleanPDFLineBreaks: true)
+        let clock = TestClock()
+
+        let coordinator = CaptureCoordinator(
+            repository: repo,
+            accessibility: ax,
+            frontmostAppProvider: frontmost,
+            textExtractor: extractor,
+            sourceResolver: sourceResolver,
+            settings: settings,
+            now: { clock.now() }
+        )
+
+        let firstTask = Task {
+            await coordinator.handleCapture(mode: .silent)
+        }
+        await extractor.waitUntilSuspended()
+
+        let overlapping = await coordinator.handleCapture(mode: .silent)
+        #expect(overlapping == .inProgressIgnored)
+        #expect(await extractor.callCount == 1)
+        #expect(await extractor.maxConcurrentCalls == 1)
+
+        await extractor.resumeSuspendedCall(with: "First capture")
+        let firstEvent = await firstTask.value
+        guard case .saved(let firstDetail, .silent) = firstEvent else {
+            Issue.record("Expected first capture to succeed with .saved")
+            return
+        }
+        #expect(firstDetail.highlight.quote == "First capture")
+
+        await extractor.setNextResult("Second capture", suspend: false)
+        let subsequent = await coordinator.handleCapture(mode: .withNote)
+        guard case .saved(let secondDetail, .withNote) = subsequent else {
+            Issue.record("Expected subsequent capture after completion to succeed")
+            return
+        }
+        #expect(secondDetail.highlight.quote == "Second capture")
+        #expect(await extractor.callCount == 2)
+        #expect(await extractor.maxConcurrentCalls == 1)
+        #expect(try repo.fetchCounts().all == 2)
     }
 
     @Test("Returns emptySelection without extracting when frontmost app is nil")

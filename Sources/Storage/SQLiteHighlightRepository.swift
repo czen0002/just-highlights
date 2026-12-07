@@ -88,17 +88,31 @@ public final class SQLiteHighlightRepository: HighlightRepository, Sendable {
             switch strategy {
             case .none:
                 break
-            case .like(let pattern):
-                clauses.append(
-                    "(h.quote LIKE ? ESCAPE '\\' OR h.note LIKE ? ESCAPE '\\' OR s.title LIKE ? ESCAPE '\\')"
-                )
-                arguments.append(pattern)
-                arguments.append(pattern)
-                arguments.append(pattern)
+            case .like(let patterns):
+                for pattern in patterns {
+                    clauses.append(
+                        "(h.quote LIKE ? ESCAPE '\\' OR h.note LIKE ? ESCAPE '\\' OR s.title LIKE ? ESCAPE '\\')"
+                    )
+                    arguments.append(pattern)
+                    arguments.append(pattern)
+                    arguments.append(pattern)
+                }
             case .fts5(let matchExpression):
                 joins.append("INNER JOIN highlights_fts ON highlights_fts.highlight_id = h.id")
                 clauses.append("highlights_fts MATCH ?")
                 arguments.append(matchExpression)
+            case .combined(let matchExpression, let patterns):
+                joins.append("INNER JOIN highlights_fts ON highlights_fts.highlight_id = h.id")
+                clauses.append("highlights_fts MATCH ?")
+                arguments.append(matchExpression)
+                for pattern in patterns {
+                    clauses.append(
+                        "(h.quote LIKE ? ESCAPE '\\' OR h.note LIKE ? ESCAPE '\\' OR s.title LIKE ? ESCAPE '\\')"
+                    )
+                    arguments.append(pattern)
+                    arguments.append(pattern)
+                    arguments.append(pattern)
+                }
             }
 
             let joinClause = joins.joined(separator: "\n")
@@ -200,6 +214,36 @@ public final class SQLiteHighlightRepository: HighlightRepository, Sendable {
             )
             try deleteFTS(db, highlightID: id)
             try cleanupOrphanTags(db)
+        }
+    }
+
+    public func deleteHighlightAndPruneEmptySource(id: UUID) throws {
+        try dbWriter.write { db in
+            let sourceID = try String.fetchOne(
+                db,
+                sql: "SELECT source_id FROM highlights WHERE id = ?",
+                arguments: [id.uuidString]
+            )
+            try db.execute(
+                sql: "DELETE FROM highlights WHERE id = ?",
+                arguments: [id.uuidString]
+            )
+            try deleteFTS(db, highlightID: id)
+            try cleanupOrphanTags(db)
+
+            if let sourceID {
+                let remainingCount = try Int.fetchOne(
+                    db,
+                    sql: "SELECT COUNT(*) FROM highlights WHERE source_id = ?",
+                    arguments: [sourceID]
+                ) ?? 0
+                if remainingCount == 0 {
+                    try db.execute(
+                        sql: "DELETE FROM sources WHERE id = ?",
+                        arguments: [sourceID]
+                    )
+                }
+            }
         }
     }
 

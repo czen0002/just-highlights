@@ -16,7 +16,11 @@ public struct SafariAdapter: SourceAdapter, Sendable {
         let script = """
         tell application "Safari"
             if (count of documents) > 0 then
-                return (URL of front document) & "\\n" & (name of front document)
+                set rawURL to URL of front document
+                if rawURL is missing value then set rawURL to ""
+                set rawTitle to name of front document
+                if rawTitle is missing value then set rawTitle to ""
+                return (rawURL as text) & "\\n" & (rawTitle as text)
             end if
         end tell
         """
@@ -71,7 +75,11 @@ public struct ChromiumAdapter: SourceAdapter, Sendable {
         let script = """
         tell application "\(escapedAppName)"
             if (count of windows) > 0 then
-                return (URL of active tab of front window) & "\\n" & (title of active tab of front window)
+                set rawURL to URL of active tab of front window
+                if rawURL is missing value then set rawURL to ""
+                set rawTitle to title of active tab of front window
+                if rawTitle is missing value then set rawTitle to ""
+                return (rawURL as text) & "\\n" & (rawTitle as text)
             end if
         end tell
         """

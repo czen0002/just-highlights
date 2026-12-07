@@ -17,7 +17,7 @@ struct JustHighlightsApp: App {
     @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
-        WindowGroup("JustHighlights", id: "main") {
+        Window("JustHighlights", id: "main") {
             MainWindowView(appState: appDelegate.appState)
         }
         .defaultSize(width: 1080, height: 700)

@@ -148,7 +148,7 @@ struct StorageSearchTests {
         #expect(try repo.fetchHighlights(filter: .all, searchQuery: "Reliability fault").map(\.id) == [h1.id])
         #expect(try repo.fetchHighlights(filter: .all, searchQuery: "Systems tolerance").map(\.id) == [h1.id])
 
-        // Mixed-length tokens (contains 1-2 char token) -> phrase match, never crashes
+        // Mixed-length tokens combine FTS5 for >=3-char tokens with LIKE for 1-2-char tokens
         #expect(try repo.fetchHighlights(filter: .all, searchQuery: "in distributed").map(\.id) == [h1.id])
 
         // Additional FTS5 syntax stress cases: must never throw
@@ -156,6 +156,36 @@ struct StorageSearchTests {
         #expect(try repo.fetchHighlights(filter: .all, searchQuery: "NEAR(Reliability nodes)").isEmpty)
         #expect(try repo.fetchHighlights(filter: .all, searchQuery: "(Reliability OR foo) -bar ^baz").isEmpty)
         #expect(try repo.fetchHighlights(filter: .all, searchQuery: "\"\"\"").isEmpty)
+    }
+
+    @Test("Multi-word mixed-length and short-token queries match non-contiguous terms in English and Chinese")
+    func mixedLengthAndMultiShortTokenQueries() throws {
+        let db = try DatabaseManager.openInMemory()
+        let repo = SQLiteHighlightRepository(dbWriter: db.dbWriter)
+
+        let goSrc = CapturedSource(kind: .web, title: "Go Blog", url: "https://go.dev/blog", filePath: nil, appName: "Safari", appBundleID: "s", canonicalKey: "web:https://go.dev/blog")
+        let cnSrc = CapturedSource(kind: .pdf, title: "分布式系统设计", url: nil, filePath: "/ddia.pdf", appName: "Preview", appBundleID: "p", canonicalKey: "file:/ddia.pdf")
+
+        let goHighlight = try repo.saveCaptured(
+            CapturedPayload(quote: "Go supports structured concurrency cleanly", source: goSrc, capturedAt: Date(timeIntervalSince1970: 100)),
+            note: "",
+            tagNames: []
+        )
+        let cnHighlight = try repo.saveCaptured(
+            CapturedPayload(quote: "高可用存储架构演进", source: cnSrc, capturedAt: Date(timeIntervalSince1970: 200)),
+            note: "核心原理",
+            tagNames: []
+        )
+        _ = try repo.saveCaptured(
+            CapturedPayload(quote: "Rust async runtime overview", source: goSrc, capturedAt: Date(timeIntervalSince1970: 300)),
+            note: "",
+            tagNames: []
+        )
+
+        #expect(try repo.fetchHighlights(filter: .all, searchQuery: "Go concurrency").map(\.id) == [goHighlight.id])
+        #expect(try repo.fetchHighlights(filter: .all, searchQuery: "系统 设计").map(\.id) == [cnHighlight.id])
+        #expect(try repo.fetchHighlights(filter: .all, searchQuery: "Go Rust").count == 1)
+        #expect(try repo.fetchHighlights(filter: .all, searchQuery: "系统 演进").map(\.id) == [cnHighlight.id])
     }
 
     @Test("FTS5 index stays in sync after mergeSources, deleteHighlight, and deleteSource")
@@ -184,19 +214,34 @@ struct StorageSearchTests {
         #expect(try repo.fetchHighlights(filter: .all, searchQuery: "TargetPassageBeta").isEmpty)
     }
 
-    @Test("SearchQueryBuilder selects none, escaped LIKE, or safely quoted FTS5 strategies")
+    @Test("SearchQueryBuilder selects none, escaped LIKE, FTS5, or combined strategies")
     func searchQueryBuilderStrategies() {
         #expect(SearchQueryBuilder.strategy(for: "") == .none)
         #expect(SearchQueryBuilder.strategy(for: " \t\n ") == .none)
-        #expect(SearchQueryBuilder.strategy(for: "架构") == .like(pattern: "%架构%"))
-        #expect(SearchQueryBuilder.strategy(for: "%") == .like(pattern: "%\\%%"))
-        #expect(SearchQueryBuilder.strategy(for: "_") == .like(pattern: "%\\_%"))
-        #expect(SearchQueryBuilder.strategy(for: "\\") == .like(pattern: "%\\\\%"))
-        #expect(SearchQueryBuilder.strategy(for: "\\%") == .like(pattern: "%\\\\\\%%"))
+        #expect(SearchQueryBuilder.strategy(for: "架构") == .like(patterns: ["%架构%"]))
+        #expect(SearchQueryBuilder.strategy(for: "系统 设计") == .like(patterns: ["%系统%", "%设计%"]))
+        #expect(SearchQueryBuilder.strategy(for: "%") == .like(patterns: ["%\\%%"]))
+        #expect(SearchQueryBuilder.strategy(for: "_") == .like(patterns: ["%\\_%"]))
+        #expect(SearchQueryBuilder.strategy(for: "\\") == .like(patterns: ["%\\\\%"]))
+        #expect(SearchQueryBuilder.strategy(for: "\\%") == .like(patterns: ["%\\\\\\%%"]))
         #expect(SearchQueryBuilder.strategy(for: "C++") == .fts5(matchExpression: "\"C++\""))
         #expect(SearchQueryBuilder.strategy(for: "\"smart:ptr\"") == .fts5(matchExpression: "\"\"\"smart:ptr\"\"\""))
         #expect(SearchQueryBuilder.strategy(for: "  Reliab   fault  ") == .fts5(matchExpression: "\"Reliab\" \"fault\""))
-        #expect(SearchQueryBuilder.strategy(for: "OR NOT : *") == .fts5(matchExpression: "\"OR NOT : *\""))
-        #expect(SearchQueryBuilder.strategy(for: "OR : *") == .fts5(matchExpression: "\"OR : *\""))
+        #expect(
+            SearchQueryBuilder.strategy(for: "Go concurrency")
+                == .combined(fts5MatchExpression: "\"concurrency\"", likePatterns: ["%Go%"])
+        )
+        #expect(
+            SearchQueryBuilder.strategy(for: "OR NOT : *")
+                == .combined(fts5MatchExpression: "\"NOT\"", likePatterns: ["%OR%", "%:%", "%*%"])
+        )
+        #expect(SearchQueryBuilder.strategy(for: "OR : *") == .like(patterns: ["%OR%", "%:%", "%*%"]))
+    }
+
+    @Test("StorageError provides localized Chinese error descriptions")
+    func storageErrorLocalizedDescriptions() {
+        #expect(StorageError.highlightNotFound(UUID()).errorDescription == "找不到指定的高亮记录")
+        #expect(StorageError.sourceNotFound(UUID()).errorDescription == "找不到指定的来源记录")
+        #expect(StorageError.notImplemented("sync").errorDescription == "功能尚未实现：sync")
     }
 }

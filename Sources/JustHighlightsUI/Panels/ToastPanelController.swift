@@ -18,7 +18,6 @@ private final class NonActivatingToastPanel: NSPanel {
         hidesOnDeactivate = false
         isMovable = false
         isFloatingPanel = true
-        becomesKeyOnlyIfNeeded = true
     }
 
     override var canBecomeKey: Bool { false }
@@ -87,6 +86,7 @@ public final class ToastPanelController {
         currentToken = nil
         isHovered = false
         panel?.orderOut(nil)
+        panel?.contentView = nil
     }
 
     // MARK: - Presentation & Timer
@@ -112,6 +112,7 @@ public final class ToastPanelController {
 
         let frame = topRightFrame(for: size)
         targetPanel.setFrame(frame, display: true)
+        targetPanel.invalidateShadow()
         targetPanel.orderFrontRegardless()
 
         scheduleAutoDismiss(for: token)

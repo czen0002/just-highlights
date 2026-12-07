@@ -31,6 +31,7 @@ public final class LiveFrontmostAppProvider: FrontmostAppProviding, Sendable {
 public enum CaptureEvent: Equatable, Sendable {
     case saved(HighlightDetail, mode: CaptureMode)
     case duplicateSkipped(quotePreview: String)
+    case inProgressIgnored
     case emptySelection
     case missingAccessibilityPermission
     case failure(String)
@@ -56,6 +57,7 @@ public actor CaptureCoordinator {
     private let now: @Sendable () -> Date
 
     private var lastCapture: LastCapture?
+    private var isCapturing = false
 
     public init(
         repository: any HighlightRepository,
@@ -76,6 +78,12 @@ public actor CaptureCoordinator {
     }
 
     public func handleCapture(mode: CaptureMode) async -> CaptureEvent {
+        guard !isCapturing else {
+            return .inProgressIgnored
+        }
+        isCapturing = true
+        defer { isCapturing = false }
+
         guard accessibility.isTrusted() else {
             return .missingAccessibilityPermission
         }
@@ -136,7 +144,7 @@ public actor CaptureCoordinator {
     }
 
     public func undoCapturedHighlight(id: UUID) throws {
-        try repository.deleteHighlight(id: id)
+        try repository.deleteHighlightAndPruneEmptySource(id: id)
         if lastCapture?.highlightID == id {
             lastCapture = nil
         }

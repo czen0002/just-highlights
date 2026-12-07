@@ -171,7 +171,13 @@ public final class LibraryViewModel: ObservableObject {
         updateHighlight(id: selected.id, quote: quote, note: note, tagNames: tagNames)
     }
 
-    public func updateHighlight(id: UUID, quote: String, note: String, tagNames: [String]) {
+    public func updateHighlight(
+        id: UUID,
+        quote: String,
+        note: String,
+        tagNames: [String],
+        ignoreNotFound: Bool = false
+    ) {
         do {
             _ = try repository.updateHighlight(
                 id: id,
@@ -181,6 +187,8 @@ public final class LibraryViewModel: ObservableObject {
             )
             reload()
             onMutation?()
+        } catch StorageError.highlightNotFound where ignoreNotFound {
+            // Target highlight was deleted before a pending debounced edit flushed.
         } catch {
             bannerNotice = "保存高亮失败：\(error.localizedDescription)"
         }
@@ -211,7 +219,13 @@ public final class LibraryViewModel: ObservableObject {
         }
     }
 
-    public func updateSourceMetadata(id: UUID, title: String, url: String?, filePath: String?) {
+    public func updateSourceMetadata(
+        id: UUID,
+        title: String,
+        url: String?,
+        filePath: String?,
+        ignoreNotFound: Bool = false
+    ) {
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedTitle.isEmpty else { return }
 
@@ -229,6 +243,8 @@ public final class LibraryViewModel: ObservableObject {
             )
             reload()
             onMutation?()
+        } catch StorageError.sourceNotFound where ignoreNotFound {
+            // Target source was deleted before a pending debounced edit flushed.
         } catch {
             bannerNotice = "更新来源信息失败：\(error.localizedDescription)"
         }
@@ -353,7 +369,8 @@ public final class LibraryViewModel: ObservableObject {
 
             bannerNotice = nil
             reload()
-            selectedHighlightIDs = [result.merged.id]
+            let visibleIDs = Set(highlights.map(\.id))
+            selectedHighlightIDs = Set([result.merged.id]).intersection(visibleIDs)
             onMutation?()
 
             if let undoManager {
@@ -377,8 +394,9 @@ public final class LibraryViewModel: ObservableObject {
         redoOperation: MergeOperation,
         undoManager: UndoManager
     ) {
-        undoManager.registerUndo(withTarget: self) { target in
+        undoManager.registerUndo(withTarget: self) { [weak undoManager] target in
             MainActor.assumeIsolated {
+                guard let undoManager else { return }
                 target.undoMerge(
                     snapshot: snapshot,
                     redoOperation: redoOperation,
@@ -400,11 +418,13 @@ public final class LibraryViewModel: ObservableObject {
             let restored = try repository.restoreMergeSnapshot(snapshot)
             bannerNotice = nil
             reload()
-            selectedHighlightIDs = Set(restored.map(\.id))
+            let visibleIDs = Set(highlights.map(\.id))
+            selectedHighlightIDs = Set(restored.map(\.id)).intersection(visibleIDs)
             onMutation?()
 
-            undoManager.registerUndo(withTarget: self) { target in
+            undoManager.registerUndo(withTarget: self) { [weak undoManager] target in
                 MainActor.assumeIsolated {
+                    guard let undoManager else { return }
                     target.performMerge(operation: redoOperation, undoManager: undoManager)
                 }
             }

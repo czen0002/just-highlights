@@ -2,8 +2,9 @@ import Foundation
 
 public enum SearchStrategy: Equatable, Sendable {
     case none
-    case like(pattern: String)
+    case like(patterns: [String])
     case fts5(matchExpression: String)
+    case combined(fts5MatchExpression: String, likePatterns: [String])
 }
 
 public enum SearchQueryBuilder {
@@ -13,16 +14,30 @@ public enum SearchQueryBuilder {
             return .none
         }
 
-        if trimmed.count < 3 {
-            return .like(pattern: "%\(escapeLike(trimmed))%")
+        let tokens = trimmed.split(whereSeparator: \.isWhitespace).map(String.init)
+        var ftsTokens: [String] = []
+        var likePatterns: [String] = []
+
+        for token in tokens {
+            if token.count >= 3 {
+                ftsTokens.append(quoteFTS5(token))
+            } else {
+                likePatterns.append("%\(escapeLike(token))%")
+            }
         }
 
-        let tokens = trimmed.split(whereSeparator: \.isWhitespace).map(String.init)
-        if !tokens.isEmpty && tokens.allSatisfy({ $0.count >= 3 }) {
-            let matchExpression = tokens.map(quoteFTS5).joined(separator: " ")
-            return .fts5(matchExpression: matchExpression)
-        } else {
-            return .fts5(matchExpression: quoteFTS5(trimmed))
+        switch (ftsTokens.isEmpty, likePatterns.isEmpty) {
+        case (true, true):
+            return .none
+        case (true, false):
+            return .like(patterns: likePatterns)
+        case (false, true):
+            return .fts5(matchExpression: ftsTokens.joined(separator: " "))
+        case (false, false):
+            return .combined(
+                fts5MatchExpression: ftsTokens.joined(separator: " "),
+                likePatterns: likePatterns
+            )
         }
     }
 

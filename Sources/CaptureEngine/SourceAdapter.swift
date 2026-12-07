@@ -1,6 +1,5 @@
 import CoreModel
 import Foundation
-import os
 
 public struct FrontmostAppInfo: Equatable, Sendable {
     public let pid: pid_t
@@ -19,7 +18,7 @@ public protocol AppleScriptRunner: Sendable {
 }
 
 public final class LiveAppleScriptRunner: AppleScriptRunner, Sendable {
-    private let executionLock = OSAllocatedUnfairLock<Void>(initialState: ())
+    private let executionLock = NSLock()
 
     public init() {}
 

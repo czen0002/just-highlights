@@ -391,6 +391,90 @@ struct LibraryViewModelAndBoardTests {
         #expect(vm.highlights[0].highlight.quote == "Solo card")
         #expect(undoManager.canUndo == false)
     }
+
+    @Test("Merge and undo prune selectedHighlightIDs against active filter and searchQuery")
+    func mergeAndUndoPruneSelectionUnderActiveFilterAndSearch() throws {
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let src = CapturedSource(kind: .pdf, title: "Book.pdf", url: nil, filePath: "/book.pdf", appName: "Skim", appBundleID: "skim", canonicalKey: "file:/book.pdf")
+        let annotated = try repo.saveCaptured(
+            CapturedPayload(quote: "Alpha passage", source: src, capturedAt: Date(timeIntervalSince1970: 10)),
+            note: "Existing note",
+            tagNames: []
+        )
+        let unannotated = try repo.saveCaptured(
+            CapturedPayload(quote: "Beta passage", source: src, capturedAt: Date(timeIntervalSince1970: 20)),
+            note: "",
+            tagNames: []
+        )
+
+        let vm = LibraryViewModel(repository: repo)
+        vm.reload()
+        let undoManager = UndoManager()
+
+        // Merge while unfiltered: merged highlight keeps "Existing note" (annotated).
+        vm.mergeDrag(targetID: annotated.id, droppedID: unannotated.id, undoManager: undoManager)
+        #expect(vm.selectedHighlightIDs == [annotated.id])
+
+        // Switch to .unannotated filter, then undo: only `unannotated` is visible, so `annotated` must not be selected.
+        vm.filter = .unannotated
+        vm.reload()
+        #expect(vm.highlights.isEmpty)
+
+        undoManager.undo()
+        #expect(vm.highlights.map(\.id) == [unannotated.id])
+        #expect(vm.selectedHighlightIDs == [unannotated.id])
+
+        // Redo under .unannotated filter: merged highlight is annotated (invisible), so selection must be empty.
+        undoManager.redo()
+        #expect(vm.highlights.isEmpty)
+        #expect(vm.selectedHighlightIDs.isEmpty)
+
+        // Switch to searchQuery matching only "Beta", then undo: only `unannotated` matches and is selected.
+        vm.filter = .all
+        vm.searchQuery = "Beta"
+        vm.reload()
+        #expect(vm.highlights.map(\.id) == [annotated.id])
+
+        undoManager.undo()
+        #expect(vm.highlights.map(\.id) == [unannotated.id])
+        #expect(vm.selectedHighlightIDs == [unannotated.id])
+    }
+
+    @Test("Merge undo registration does not strongly retain UndoManager in a cycle")
+    func undoManagerDeallocatesWithoutRetainCycle() throws {
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let src = CapturedSource(kind: .pdf, title: "Book.pdf", url: nil, filePath: "/book.pdf", appName: "Skim", appBundleID: "skim", canonicalKey: "file:/book.pdf")
+        let a = try repo.saveCaptured(CapturedPayload(quote: "One", source: src, capturedAt: Date(timeIntervalSince1970: 10)), note: "", tagNames: [])
+        let b = try repo.saveCaptured(CapturedPayload(quote: "Two", source: src, capturedAt: Date(timeIntervalSince1970: 20)), note: "", tagNames: [])
+
+        let vm = LibraryViewModel(repository: repo)
+        vm.reload()
+
+        weak var weakUndoManager: UndoManager?
+        autoreleasepool {
+            let undoManager = UndoManager()
+            weakUndoManager = undoManager
+            vm.mergeDrag(targetID: a.id, droppedID: b.id, undoManager: undoManager)
+            undoManager.undo()
+        }
+        #expect(weakUndoManager == nil)
+    }
+
+    @Test("updateHighlight and updateSourceMetadata ignore not-found errors only when ignoreNotFound is true")
+    func ignoreNotFoundFlagForBackgroundFlushes() throws {
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let vm = LibraryViewModel(repository: repo)
+        vm.reload()
+
+        vm.updateHighlight(id: UUID(), quote: "Deleted", note: "", tagNames: [], ignoreNotFound: true)
+        #expect(vm.bannerNotice == nil)
+
+        vm.updateSourceMetadata(id: UUID(), title: "Deleted", url: nil, filePath: nil, ignoreNotFound: true)
+        #expect(vm.bannerNotice == nil)
+
+        vm.updateHighlight(id: UUID(), quote: "Deleted", note: "", tagNames: [], ignoreNotFound: false)
+        #expect(vm.bannerNotice == "保存高亮失败：找不到指定的高亮记录")
+    }
 }
 
 private struct StubAccessibilityClient: AccessibilityClient, Sendable {

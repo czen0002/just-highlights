@@ -70,7 +70,9 @@ struct SourceResolverTests {
         #expect(safari.canonicalKey == "web:https://swift.org/evolution/")
         #expect(okScript.lastScript?.contains("tell application \"Safari\"") == true)
         #expect(okScript.lastScript?.contains("URL of front document") == true)
+        #expect(okScript.lastScript?.contains("if rawURL is missing value then set rawURL to \"\"") == true)
         #expect(okScript.lastScript?.contains("name of front document") == true)
+        #expect(okScript.lastScript?.contains("if rawTitle is missing value then set rawTitle to \"\"") == true)
 
         let deniedResolver = SourceResolver.makeDefault(ax: ax, scriptRunner: StubScript(output: nil))
         let degraded = deniedResolver.resolve(app: FrontmostAppInfo(pid: 10, name: "Safari", bundleID: "com.apple.Safari"))
@@ -100,6 +102,8 @@ struct SourceResolverTests {
             #expect(result.url == "https://example.com/\(index)?utm_medium=email")
             #expect(result.canonicalKey == "web:https://example.com/\(index)")
             #expect(script.lastScript?.contains("tell application \"\(browser.name)\"") == true)
+            #expect(script.lastScript?.contains("if rawURL is missing value then set rawURL to \"\"") == true)
+            #expect(script.lastScript?.contains("if rawTitle is missing value then set rawTitle to \"\"") == true)
         }
 
         // Verify quotes, backslashes, and newlines in app.name are escaped before interpolation into AppleScript.
@@ -137,6 +141,14 @@ struct SourceResolverTests {
         #expect(missingValue.url == nil)
         #expect(missingValue.title == "Start Page")
         #expect(missingValue.canonicalKey == "app:com.google.Chrome:Start Page")
+
+        // When AppleScript coerces missing value URL to "" before concatenation, output starts with "\n".
+        let startPageResolver = SourceResolver.makeDefault(ax: ax, scriptRunner: StubScript(output: "\nStart Page"))
+        let startPage = startPageResolver.resolve(app: FrontmostAppInfo(pid: 11, name: "Safari", bundleID: "com.apple.Safari"))
+        #expect(startPage.kind == .web)
+        #expect(startPage.url == nil)
+        #expect(startPage.title == "Start Page")
+        #expect(startPage.canonicalKey == "app:com.apple.Safari:Start Page")
     }
 
     @Test("Firefox adapter falls back cleanly when address bar URL or window title is missing")
