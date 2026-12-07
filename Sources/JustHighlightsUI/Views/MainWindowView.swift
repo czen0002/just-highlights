@@ -4,27 +4,28 @@ import SwiftUI
 
 public struct MainWindowView: View {
     @ObservedObject private var appState: AppState
-    @StateObject private var vm: LibraryViewModel
-    private let revisionBridge: LibraryRevisionBridge
+    @StateObject private var session: MainWindowSession
 
     public init(appState: AppState) {
         self.appState = appState
-        let bridge = LibraryRevisionBridge(appState: appState)
-        self.revisionBridge = bridge
-        _vm = StateObject(
-            wrappedValue: LibraryViewModel(
-                repository: appState.repository,
-                onMutation: {
-                    bridge.notifyLocalMutation()
-                },
-                onCopyText: { text in
-                    appState.copyQuoteToPasteboard(text)
-                }
-            )
-        )
+        _session = StateObject(wrappedValue: MainWindowSession(appState: appState))
     }
 
     public var body: some View {
+        MainWindowContentView(
+            appState: appState,
+            vm: session.vm,
+            revisionBridge: session.revisionBridge
+        )
+    }
+}
+
+private struct MainWindowContentView: View {
+    @ObservedObject var appState: AppState
+    @ObservedObject var vm: LibraryViewModel
+    let revisionBridge: LibraryRevisionBridge
+
+    var body: some View {
         NavigationSplitView(columnVisibility: $vm.columnVisibility) {
             SidebarView(vm: vm)
                 .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 300)
@@ -242,7 +243,27 @@ private struct BoardPlaceholderView: View {
 }
 
 @MainActor
-private final class LibraryRevisionBridge {
+final class MainWindowSession: ObservableObject {
+    let revisionBridge: LibraryRevisionBridge
+    let vm: LibraryViewModel
+
+    init(appState: AppState) {
+        let bridge = LibraryRevisionBridge(appState: appState)
+        self.revisionBridge = bridge
+        self.vm = LibraryViewModel(
+            repository: appState.repository,
+            onMutation: {
+                bridge.notifyLocalMutation()
+            },
+            onCopyText: { text in
+                appState.copyQuoteToPasteboard(text)
+            }
+        )
+    }
+}
+
+@MainActor
+final class LibraryRevisionBridge {
     private weak var appState: AppState?
     private var expectedLocalRevision: Int?
 
@@ -252,8 +273,8 @@ private final class LibraryRevisionBridge {
 
     func notifyLocalMutation() {
         guard let appState else { return }
-        expectedLocalRevision = appState.libraryRevision + 1
         appState.refreshLibraryState()
+        expectedLocalRevision = appState.libraryRevision
     }
 
     func shouldReload(for newRevision: Int) -> Bool {
@@ -261,6 +282,7 @@ private final class LibraryRevisionBridge {
             expectedLocalRevision = nil
             return false
         }
+        expectedLocalRevision = nil
         return true
     }
 }

@@ -1,6 +1,8 @@
 import Foundation
 import SwiftUI
 import Testing
+@testable import CaptureCoordinator
+@testable import CaptureEngine
 @testable import CoreModel
 @testable import Storage
 @testable import JustHighlightsUI
@@ -277,4 +279,97 @@ struct LibraryViewModelAndBoardTests {
         #expect(exportedFiles == ["Export Test.md"])
         #expect(vm.bannerNotice == "已导出 1 个 Markdown 文件")
     }
+
+    @Test("MainWindowSession keeps LibraryRevisionBridge paired with vm and suppresses only local revisions")
+    func mainWindowSessionRevisionBridgeTracksLocalVsExternalRevisions() throws {
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let src = CapturedSource(kind: .web, title: "Sync Article", url: "https://example.com/sync", filePath: nil, appName: "Safari", appBundleID: "safari", canonicalKey: "web:https://example.com/sync")
+        let saved = try repo.saveCaptured(CapturedPayload(quote: "Initial quote", source: src, capturedAt: Date(timeIntervalSince1970: 10)), note: "", tagNames: [])
+
+        let suiteName = "justhighlights.tests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = AppSettings(defaults: defaults)
+        let stubAX = StubAccessibilityClient()
+        let coordinator = CaptureCoordinator(
+            repository: repo,
+            accessibility: stubAX,
+            frontmostAppProvider: StubFrontmostAppProvider(),
+            textExtractor: StubTextExtractor(),
+            sourceResolver: StubSourceResolver(),
+            settings: settings
+        )
+        let appState = AppState(
+            repository: repo,
+            coordinator: coordinator,
+            settings: settings,
+            databaseURL: URL(fileURLWithPath: "/tmp/test.sqlite"),
+            accessibility: stubAX,
+            hotkeyService: StubHotkeyService()
+        )
+
+        let session = MainWindowSession(appState: appState)
+        session.vm.reload()
+        session.vm.selectedHighlightIDs = [saved.id]
+
+        // Local mutation refreshes AppState (keeping MenuBar recentHighlights synced)
+        // and records post-refresh revision so MainWindow avoids redundant reload.
+        session.vm.updateSelectedHighlight(quote: "Edited locally", note: "Note", tagNames: ["sync"])
+        #expect(appState.libraryRevision == 1)
+        #expect(appState.recentHighlights.first?.highlight.quote == "Edited locally")
+        #expect(session.revisionBridge.shouldReload(for: appState.libraryRevision) == false)
+
+        // External refresh (e.g., global capture / QuickNote / another window) triggers reload.
+        appState.refreshLibraryState()
+        #expect(appState.libraryRevision == 2)
+        #expect(session.revisionBridge.shouldReload(for: appState.libraryRevision) == true)
+
+        // Back-to-back local mutations before SwiftUI processes onChange still suppress redundant reload.
+        session.vm.renameSource(id: saved.source.id, newTitle: "Renamed 1")
+        session.vm.renameSource(id: saved.source.id, newTitle: "Renamed 2")
+        #expect(appState.libraryRevision == 4)
+        #expect(session.revisionBridge.shouldReload(for: appState.libraryRevision) == false)
+
+        // If an external refresh arrives after a local mutation before onChange drains, reload is required.
+        session.vm.renameSource(id: saved.source.id, newTitle: "Renamed 3")
+        appState.refreshLibraryState()
+        #expect(appState.libraryRevision == 6)
+        #expect(session.revisionBridge.shouldReload(for: appState.libraryRevision) == true)
+    }
+}
+
+private struct StubAccessibilityClient: AccessibilityClient, Sendable {
+    func isTrusted() -> Bool { true }
+    func requestTrustPrompt() -> Bool { true }
+    func focusedSelectedText(pid: pid_t) -> String? { nil }
+    func focusedWindowTitle(pid: pid_t) -> String? { nil }
+    func focusedWindowDocumentPath(pid: pid_t) -> String? { nil }
+    func firefoxAddressBarURL(pid: pid_t) -> String? { nil }
+}
+
+private struct StubFrontmostAppProvider: FrontmostAppProviding, Sendable {
+    func currentFrontmostApp() -> FrontmostAppInfo? { nil }
+}
+
+private struct StubTextExtractor: TextExtracting, Sendable {
+    func extractSelectedText(pid: pid_t) async -> String? { nil }
+}
+
+private struct StubSourceResolver: SourceResolving, Sendable {
+    func resolve(app: FrontmostAppInfo) -> CapturedSource {
+        CapturedSource(
+            kind: .app,
+            title: app.name,
+            url: nil,
+            filePath: nil,
+            appName: app.name,
+            appBundleID: app.bundleID,
+            canonicalKey: "app:\(app.bundleID):\(app.name)"
+        )
+    }
+}
+
+private struct StubHotkeyService: HotkeyServicing, Sendable {
+    @MainActor func register(onTrigger: @escaping @Sendable (CaptureMode) -> Void) {}
 }
