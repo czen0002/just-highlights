@@ -1,0 +1,280 @@
+import Foundation
+import SwiftUI
+import Testing
+@testable import CoreModel
+@testable import Storage
+@testable import JustHighlightsUI
+
+@Suite("LibraryViewModel & Focus Board")
+@MainActor
+struct LibraryViewModelAndBoardTests {
+    @Test("toggleBoardMode collapses sidebar and inspector, then restores prior state on exit")
+    func boardModeTogglesAndRestoresColumns() throws {
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let vm = LibraryViewModel(repository: repo)
+        vm.columnVisibility = .all
+        vm.isInspectorVisible = true
+
+        vm.toggleBoardMode()
+        #expect(vm.viewMode == .board)
+        #expect(vm.columnVisibility == .detailOnly)
+        #expect(vm.isInspectorVisible == false)
+
+        vm.toggleBoardMode()
+        #expect(vm.viewMode == .list)
+        #expect(vm.columnVisibility == .all)
+        #expect(vm.isInspectorVisible == true)
+    }
+
+    @Test("mergeDrag merges same-source cards with UndoManager undo/redo and rejects cross-source")
+    func dragMergeUndoRedoAndCrossSourceGuard() throws {
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let s1 = CapturedSource(kind: .pdf, title: "Book.pdf", url: nil, filePath: "/b.pdf", appName: "Skim", appBundleID: "s", canonicalKey: "file:/b.pdf")
+        let s2 = CapturedSource(kind: .web, title: "Web", url: "https://x.com", filePath: nil, appName: "Safari", appBundleID: "w", canonicalKey: "web:https://x.com")
+        let a = try repo.saveCaptured(CapturedPayload(quote: "First", source: s1, capturedAt: Date(timeIntervalSince1970: 10)), note: "", tagNames: ["t1"])
+        let b = try repo.saveCaptured(CapturedPayload(quote: "Second", source: s1, capturedAt: Date(timeIntervalSince1970: 20)), note: "", tagNames: ["t2"])
+        let other = try repo.saveCaptured(CapturedPayload(quote: "Other", source: s2, capturedAt: Date(timeIntervalSince1970: 30)), note: "", tagNames: [])
+
+        let vm = LibraryViewModel(repository: repo)
+        vm.reload()
+        let undoManager = UndoManager()
+
+        vm.mergeDrag(targetID: a.id, droppedID: other.id, undoManager: undoManager)
+        #expect(vm.bannerNotice == "仅支持合并同一来源的高亮")
+        #expect(vm.highlights.count == 3)
+
+        vm.mergeDrag(targetID: a.id, droppedID: b.id, undoManager: undoManager)
+        #expect(vm.highlights.count == 2)
+        #expect(vm.highlights.first(where: { $0.id == a.id })?.highlight.quote == "First\n\nSecond")
+
+        undoManager.undo()
+        #expect(vm.highlights.count == 3)
+        #expect(vm.highlights.first(where: { $0.id == b.id })?.highlight.quote == "Second")
+
+        undoManager.redo()
+        #expect(vm.highlights.count == 2)
+    }
+
+    @Test("mergeSelected merges 3 highlights chronologically and supports undo")
+    func multiSelectMergeAndUndo() throws {
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let s1 = CapturedSource(kind: .pdf, title: "Book.pdf", url: nil, filePath: "/b.pdf", appName: "Skim", appBundleID: "s", canonicalKey: "file:/b.pdf")
+        let h1 = try repo.saveCaptured(CapturedPayload(quote: "P1", source: s1, capturedAt: Date(timeIntervalSince1970: 10)), note: "", tagNames: [])
+        let h2 = try repo.saveCaptured(CapturedPayload(quote: "P2", source: s1, capturedAt: Date(timeIntervalSince1970: 20)), note: "", tagNames: [])
+        let h3 = try repo.saveCaptured(CapturedPayload(quote: "P3", source: s1, capturedAt: Date(timeIntervalSince1970: 30)), note: "", tagNames: [])
+
+        let vm = LibraryViewModel(repository: repo)
+        vm.reload()
+        vm.selectedHighlightIDs = [h3.id, h1.id, h2.id]
+        let undoManager = UndoManager()
+
+        vm.mergeSelected(undoManager: undoManager)
+        #expect(vm.highlights.count == 1)
+        #expect(vm.highlights[0].highlight.quote == "P1\n\nP2\n\nP3")
+
+        undoManager.undo()
+        #expect(vm.highlights.count == 3)
+    }
+
+    @Test("toggleBoardMode preserves custom prior column and inspector visibility")
+    func boardModePreservesCustomVisibility() throws {
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let vm = LibraryViewModel(repository: repo)
+        vm.columnVisibility = .doubleColumn
+        vm.isInspectorVisible = false
+
+        vm.toggleBoardMode()
+        #expect(vm.viewMode == .board)
+        #expect(vm.columnVisibility == .detailOnly)
+        #expect(vm.isInspectorVisible == false)
+
+        vm.toggleBoardMode()
+        #expect(vm.viewMode == .list)
+        #expect(vm.columnVisibility == .doubleColumn)
+        #expect(vm.isInspectorVisible == false)
+    }
+
+    @Test("reload filters across all, unannotated, source, tag, and searchQuery")
+    func reloadFiltersAndSearch() throws {
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let pdfSource = CapturedSource(kind: .pdf, title: "DDIA.pdf", url: nil, filePath: "/books/DDIA.pdf", appName: "PDF Expert", appBundleID: "pdf", canonicalKey: "file:/books/DDIA.pdf")
+        let webSource = CapturedSource(kind: .web, title: "Swift Concurrency", url: "https://swift.org", filePath: nil, appName: "Safari", appBundleID: "safari", canonicalKey: "web:https://swift.org")
+
+        let h1 = try repo.saveCaptured(CapturedPayload(quote: "Fault tolerance matters", source: pdfSource, capturedAt: Date(timeIntervalSince1970: 100)), note: "Core principle", tagNames: ["architecture"])
+        let h2 = try repo.saveCaptured(CapturedPayload(quote: "Actor isolation guarantees safety", source: webSource, capturedAt: Date(timeIntervalSince1970: 200)), note: "", tagNames: ["swift"])
+        let h3 = try repo.saveCaptured(CapturedPayload(quote: "系统架构设计原则", source: pdfSource, capturedAt: Date(timeIntervalSince1970: 300)), note: "", tagNames: ["architecture"])
+
+        let vm = LibraryViewModel(repository: repo)
+        vm.reload()
+        #expect(vm.counts.all == 3)
+        #expect(vm.counts.unannotated == 2)
+        #expect(vm.sources.count == 2)
+        #expect(vm.tags.count == 2)
+        #expect(vm.highlights.count == 3)
+
+        vm.filter = .unannotated
+        vm.reload()
+        #expect(Set(vm.highlights.map(\.id)) == Set([h2.id, h3.id]))
+
+        vm.filter = .source(h1.source.id)
+        vm.reload()
+        #expect(Set(vm.highlights.map(\.id)) == Set([h1.id, h3.id]))
+
+        let swiftTagID = try #require(vm.tags.first(where: { $0.tag.normalizedName == "swift" })?.id)
+        vm.filter = .tag(swiftTagID)
+        vm.reload()
+        #expect(vm.highlights.map(\.id) == [h2.id])
+
+        vm.filter = .all
+        vm.searchQuery = "架构"
+        vm.reload()
+        #expect(vm.highlights.map(\.id) == [h3.id])
+    }
+
+    @Test("updateSelectedHighlight and deleteHighlight persist edits and notify mutation hook")
+    func updateAndDeleteSelectedHighlight() throws {
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let src = CapturedSource(kind: .web, title: "Article", url: "https://example.com", filePath: nil, appName: "Safari", appBundleID: "safari", canonicalKey: "web:https://example.com")
+        let saved = try repo.saveCaptured(CapturedPayload(quote: "Original quote", source: src, capturedAt: Date(timeIntervalSince1970: 10)), note: "", tagNames: [])
+
+        var mutationCount = 0
+        let vm = LibraryViewModel(repository: repo, onMutation: {
+            mutationCount += 1
+        })
+        vm.reload()
+        vm.selectedHighlightIDs = [saved.id]
+        #expect(vm.primarySelectedHighlight?.id == saved.id)
+
+        vm.updateSelectedHighlight(quote: "Updated quote", note: "Added note", tagNames: ["reading", "swift"])
+        #expect(mutationCount == 1)
+        #expect(vm.primarySelectedHighlight?.highlight.quote == "Updated quote")
+        #expect(vm.primarySelectedHighlight?.highlight.note == "Added note")
+        #expect(vm.primarySelectedHighlight?.tags.map(\.normalizedName) == ["reading", "swift"])
+        #expect(vm.counts.unannotated == 0)
+
+        vm.deleteHighlight(id: saved.id)
+        #expect(mutationCount == 2)
+        #expect(vm.highlights.isEmpty)
+        #expect(vm.selectedHighlightIDs.isEmpty)
+        #expect(vm.primarySelectedHighlight == nil)
+    }
+
+    @Test("renameSource, mergeSources, and deleteSource update sources and active filter")
+    func sourceManagementOperations() throws {
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let s1 = CapturedSource(kind: .pdf, title: "Draft.pdf", url: nil, filePath: "/draft.pdf", appName: "Skim", appBundleID: "skim", canonicalKey: "file:/draft.pdf")
+        let s2 = CapturedSource(kind: .pdf, title: "Final.pdf", url: nil, filePath: "/final.pdf", appName: "Skim", appBundleID: "skim", canonicalKey: "file:/final.pdf")
+        let h1 = try repo.saveCaptured(CapturedPayload(quote: "From draft", source: s1, capturedAt: Date(timeIntervalSince1970: 10)), note: "", tagNames: [])
+        let h2 = try repo.saveCaptured(CapturedPayload(quote: "From final", source: s2, capturedAt: Date(timeIntervalSince1970: 20)), note: "", tagNames: [])
+
+        var mutationCount = 0
+        let vm = LibraryViewModel(repository: repo, onMutation: {
+            mutationCount += 1
+        })
+        vm.reload()
+
+        vm.renameSource(id: h1.source.id, newTitle: "Renamed Draft.pdf")
+        #expect(mutationCount == 1)
+        #expect(vm.sources.first(where: { $0.id == h1.source.id })?.source.title == "Renamed Draft.pdf")
+
+        vm.filter = .source(h1.source.id)
+        vm.mergeSources(from: h1.source.id, into: h2.source.id)
+        #expect(mutationCount == 2)
+        #expect(vm.filter == .source(h2.source.id))
+        #expect(vm.sources.count == 1)
+        #expect(vm.highlights.count == 2)
+
+        vm.deleteSource(id: h2.source.id)
+        #expect(mutationCount == 3)
+        #expect(vm.filter == .all)
+        #expect(vm.sources.isEmpty)
+        #expect(vm.highlights.isEmpty)
+    }
+
+    @Test("copySingleMarkdown returns formatted Markdown and forwards to pasteboard callback")
+    func copySingleMarkdownFormatting() throws {
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let src = CapturedSource(kind: .web, title: "Swift Guide", url: "https://swift.org/guide", filePath: nil, appName: "Safari", appBundleID: "safari", canonicalKey: "web:https://swift.org/guide")
+        let saved = try repo.saveCaptured(CapturedPayload(quote: "Value semantics simplify reasoning.", source: src, capturedAt: Date(timeIntervalSince1970: 10)), note: "Remember structs", tagNames: ["swift"])
+
+        var copiedText: String?
+        let vm = LibraryViewModel(repository: repo, onCopyText: { copiedText = $0 })
+        vm.reload()
+
+        let markdown = vm.copySingleMarkdown(id: saved.id)
+        #expect(markdown == MarkdownExporter.formatSingle(saved))
+        #expect(copiedText == markdown)
+        #expect(vm.copySingleMarkdown(id: UUID()) == nil)
+    }
+
+    @Test("mergeSelected rejects cross-source selection with exact notice")
+    func mergeSelectedRejectsCrossSource() throws {
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let s1 = CapturedSource(kind: .pdf, title: "Book.pdf", url: nil, filePath: "/b.pdf", appName: "Skim", appBundleID: "s", canonicalKey: "file:/b.pdf")
+        let s2 = CapturedSource(kind: .web, title: "Web", url: "https://x.com", filePath: nil, appName: "Safari", appBundleID: "w", canonicalKey: "web:https://x.com")
+        let h1 = try repo.saveCaptured(CapturedPayload(quote: "One", source: s1, capturedAt: Date(timeIntervalSince1970: 10)), note: "", tagNames: [])
+        let h2 = try repo.saveCaptured(CapturedPayload(quote: "Two", source: s2, capturedAt: Date(timeIntervalSince1970: 20)), note: "", tagNames: [])
+
+        let vm = LibraryViewModel(repository: repo)
+        vm.reload()
+        vm.selectedHighlightIDs = [h1.id, h2.id]
+        #expect(vm.canMergeSelected == false)
+
+        let undoManager = UndoManager()
+        vm.mergeSelected(undoManager: undoManager)
+        #expect(vm.bannerNotice == "仅支持合并同一来源的高亮")
+        #expect(vm.highlights.count == 2)
+        #expect(undoManager.canUndo == false)
+    }
+
+    @Test("updateSourceMetadata persists edited title, URL, and filePath")
+    func updateSourceMetadataPersistsChanges() throws {
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let src = CapturedSource(kind: .pdf, title: "Old.pdf", url: nil, filePath: "/old.pdf", appName: "Skim", appBundleID: "skim", canonicalKey: "file:/old.pdf")
+        let saved = try repo.saveCaptured(CapturedPayload(quote: "Quote", source: src, capturedAt: Date(timeIntervalSince1970: 10)), note: "", tagNames: [])
+
+        var mutationCount = 0
+        let vm = LibraryViewModel(repository: repo, onMutation: { mutationCount += 1 })
+        vm.reload()
+        vm.selectedHighlightIDs = [saved.id]
+
+        vm.updateSourceMetadata(
+            id: saved.source.id,
+            title: "Updated.pdf",
+            url: "https://example.com/updated",
+            filePath: "/updated.pdf"
+        )
+
+        #expect(mutationCount == 1)
+        #expect(vm.primarySelectedHighlight?.source.title == "Updated.pdf")
+        #expect(vm.primarySelectedHighlight?.source.url == "https://example.com/updated")
+        #expect(vm.primarySelectedHighlight?.source.filePath == "/updated.pdf")
+    }
+
+    @Test("exportSource and exportAllSources write Markdown files and set status banner")
+    func exportSourceAndAllSources() throws {
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let src = CapturedSource(kind: .web, title: "Export Test", url: "https://example.com/test", filePath: nil, appName: "Safari", appBundleID: "safari", canonicalKey: "web:https://example.com/test")
+        let saved = try repo.saveCaptured(CapturedPayload(quote: "Exportable quote", source: src, capturedAt: Date(timeIntervalSince1970: 10)), note: "Good note", tagNames: ["docs"])
+
+        let vm = LibraryViewModel(repository: repo)
+        vm.reload()
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("JustHighlightsUITests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let singleFile = tempDir.appendingPathComponent("single.md")
+        vm.exportSource(saved.source.id, to: singleFile)
+        #expect(FileManager.default.fileExists(atPath: singleFile.path))
+        let singleContent = try String(contentsOf: singleFile, encoding: .utf8)
+        #expect(singleContent.contains("> Exportable quote"))
+        #expect(vm.bannerNotice == "已导出 single.md")
+
+        let batchDir = tempDir.appendingPathComponent("batch", isDirectory: true)
+        vm.exportAllSources(to: batchDir)
+        let exportedFiles = try FileManager.default.contentsOfDirectory(atPath: batchDir.path)
+        #expect(exportedFiles == ["Export Test.md"])
+        #expect(vm.bannerNotice == "已导出 1 个 Markdown 文件")
+    }
+}

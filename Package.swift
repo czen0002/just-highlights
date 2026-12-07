@@ -122,6 +122,17 @@ let package = Package(
                 "KeyboardShortcuts"
             ]
         ),
+        .testTarget(
+            name: "JustHighlightsUITests",
+            dependencies: [
+                "JustHighlightsUI",
+                "CoreModel",
+                "Storage",
+                "CaptureEngine",
+                "CaptureCoordinator"
+            ],
+            swiftSettings: testSwiftSettings
+        ),
         .executableTarget(
             name: "JustHighlightsApp",
             dependencies: [

@@ -1,0 +1,695 @@
+import AppKit
+import CoreModel
+import Storage
+import SwiftUI
+
+public struct HighlightInspectorView: View {
+    @ObservedObject private var vm: LibraryViewModel
+    @Environment(\.undoManager) private var undoManager
+
+    @State private var editingHighlightID: UUID?
+    @State private var quoteDraft: String = ""
+    @State private var noteDraft: String = ""
+    @State private var tagNamesDraft: [String] = []
+    @State private var newTagInput: String = ""
+
+    @State private var editingSourceID: UUID?
+    @State private var sourceTitleDraft: String = ""
+    @State private var sourceURLDraft: String = ""
+    @State private var sourceFilePathDraft: String = ""
+
+    @State private var highlightSaveTask: Task<Void, Never>?
+    @State private var sourceSaveTask: Task<Void, Never>?
+    @State private var copiedFeedback: Bool = false
+    @State private var isConfirmingDelete: Bool = false
+
+    public init(vm: LibraryViewModel) {
+        self.vm = vm
+    }
+
+    public var body: some View {
+        Group {
+            if let detail = vm.primarySelectedHighlight {
+                detailInspector(detail)
+            } else if vm.selectedHighlightIDs.count > 1 {
+                multiSelectionInspector
+            } else {
+                emptySelectionInspector
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear {
+            loadDrafts(from: vm.primarySelectedHighlight)
+        }
+        .onChange(of: vm.primarySelectedHighlight) { oldValue, newValue in
+            handleSelectionChange(from: oldValue, to: newValue)
+        }
+        .onDisappear {
+            flushPendingEdits()
+        }
+    }
+
+    // MARK: - Empty & Multi-Selection States
+
+    private var emptySelectionInspector: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "sidebar.right")
+                .font(.system(size: 28))
+                .foregroundStyle(.tertiary)
+            Text("未选择高亮")
+                .font(.headline)
+                .foregroundStyle(.secondary)
+            Text("在中间列表中选择一条高亮以查看和编辑正文、批注、标签及来源信息。")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 220)
+        }
+        .padding(24)
+    }
+
+    private var multiSelectionInspector: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "rectangle.stack")
+                .font(.system(size: 28))
+                .foregroundStyle(Color.justHighlightsAmber)
+
+            Text("已选择 \(vm.selectedHighlightIDs.count) 条高亮")
+                .font(.headline)
+
+            if vm.canMergeSelected {
+                Text("所选高亮属于同一来源，可按捕获时间顺序合并为一条高亮（支持 ⌘Z 撤销）。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 230)
+
+                Button("合并所选高亮") {
+                    vm.mergeSelected(undoManager: undoManager)
+                }
+                .buttonStyle(.borderedProminent)
+            } else {
+                Text(NoticeMessage.differentSourcesMergeRejected)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 230)
+            }
+        }
+        .padding(24)
+    }
+
+    // MARK: - Detail Inspector
+
+    private func detailInspector(_ detail: HighlightDetail) -> some View {
+        VStack(spacing: 0) {
+            actionToolbar(for: detail)
+            Divider()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    quoteSection(for: detail)
+                    noteSection(for: detail)
+                    tagsSection(for: detail)
+                    sourceMetadataCard(for: detail)
+                }
+                .padding(16)
+            }
+        }
+        .alert("删除高亮", isPresented: $isConfirmingDelete) {
+            Button("取消", role: .cancel) {}
+            Button("删除", role: .destructive) {
+                cancelPendingTasks()
+                editingHighlightID = nil
+                editingSourceID = nil
+                vm.deleteHighlight(id: detail.id)
+            }
+        } message: {
+            Text("确定要删除这条高亮吗？此操作无法撤销。")
+        }
+    }
+
+    private func actionToolbar(for detail: HighlightDetail) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                _ = vm.copySingleMarkdown(id: detail.id)
+                copiedFeedback = true
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(1.5))
+                    copiedFeedback = false
+                }
+            } label: {
+                Label(
+                    copiedFeedback ? "已复制" : "Copy Markdown",
+                    systemImage: copiedFeedback ? "checkmark" : "doc.on.doc"
+                )
+                .font(.system(size: 12))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+            Button {
+                openSource(detail.source)
+            } label: {
+                Label("Open Source", systemImage: "arrow.up.right.square")
+                    .font(.system(size: 12))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(!canOpenSource(detail.source))
+
+            Spacer()
+
+            Button(role: .destructive) {
+                isConfirmingDelete = true
+            } label: {
+                Image(systemName: "trash")
+                    .font(.system(size: 12))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .help("删除高亮")
+            .accessibilityLabel("Delete")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+    }
+
+    private func quoteSection(for detail: HighlightDetail) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("高亮正文")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+
+            HStack(alignment: .top, spacing: 0) {
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(Color.justHighlightsAmber)
+                    .frame(width: 3)
+                    .padding(.vertical, 6)
+                    .padding(.leading, 6)
+
+                TextEditor(text: $quoteDraft)
+                    .font(.system(size: 13))
+                    .scrollContentBackground(.hidden)
+                    .frame(minHeight: 88, maxHeight: 190)
+                    .padding(6)
+                    .onChange(of: quoteDraft) { _, _ in
+                        scheduleHighlightSaveIfNeeded(for: detail)
+                    }
+            }
+            .background(
+                Color(nsColor: .textBackgroundColor),
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
+            )
+        }
+    }
+
+    private func noteSection(for detail: HighlightDetail) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("批注")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+
+            ZStack(alignment: .topLeading) {
+                TextEditor(text: $noteDraft)
+                    .font(.system(size: 13))
+                    .scrollContentBackground(.hidden)
+                    .frame(minHeight: 74, maxHeight: 160)
+                    .padding(6)
+                    .onChange(of: noteDraft) { _, _ in
+                        scheduleHighlightSaveIfNeeded(for: detail)
+                    }
+
+                if noteDraft.isEmpty {
+                    Text("添加批注…")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.tertiary)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 7)
+                        .allowsHitTesting(false)
+                }
+            }
+            .background(
+                Color(nsColor: .textBackgroundColor),
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
+            )
+        }
+    }
+
+    private func tagsSection(for detail: HighlightDetail) -> some View {
+        let selectedNormalized = Set(tagNamesDraft.compactMap { Tag.normalize($0)?.normalized })
+        let suggestions = vm.tags.filter { !selectedNormalized.contains($0.tag.normalizedName) }
+
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("标签")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+
+            if !tagNamesDraft.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(tagNamesDraft, id: \.self) { tagName in
+                            HStack(spacing: 4) {
+                                Text("#\(tagName)")
+                                    .font(.system(size: 11, weight: .medium))
+                                Button {
+                                    removeTag(tagName, for: detail)
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 8, weight: .bold))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .foregroundStyle(Color.justHighlightsAmber)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(
+                                Color.justHighlightsAmber.opacity(0.14),
+                                in: Capsule()
+                            )
+                        }
+                    }
+                }
+            }
+
+            HStack(spacing: 6) {
+                Image(systemName: "plus")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+
+                TextField("Add tag", text: $newTagInput)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12))
+                    .onSubmit {
+                        commitTagInput(for: detail)
+                    }
+                    .onChange(of: newTagInput) { _, newValue in
+                        if newValue.contains(",") || newValue.contains("，") {
+                            commitTagInput(for: detail)
+                        }
+                    }
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .background(
+                Color(nsColor: .textBackgroundColor),
+                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
+            )
+
+            if !suggestions.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        ForEach(suggestions.prefix(8)) { summary in
+                            Button {
+                                addTag(summary.tag.name, for: detail)
+                            } label: {
+                                Text("+#\(summary.tag.name)")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(Color.primary.opacity(0.06), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func sourceMetadataCard(for detail: HighlightDetail) -> some View {
+        let source = detail.source
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("来源信息")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Image(systemName: source.kind.sidebarSymbolName)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                    Text(source.appName)
+                        .font(.system(size: 12, weight: .medium))
+                    Spacer()
+                    Text(Self.formatDate(detail.highlight.createdAt))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                }
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("标题")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+
+                    TextField("来源标题", text: $sourceTitleDraft)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12))
+                        .onSubmit {
+                            flushSourceSave(for: source.id)
+                        }
+                        .onChange(of: sourceTitleDraft) { _, _ in
+                            scheduleSourceSaveIfNeeded(for: source)
+                        }
+                }
+
+                if source.kind == .web || !sourceURLDraft.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("URL")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            if let url = resolvedWebURL(from: sourceURLDraft) {
+                                Button("打开链接") {
+                                    NSWorkspace.shared.open(url)
+                                }
+                                .buttonStyle(.link)
+                                .font(.system(size: 10.5))
+                            }
+                        }
+
+                        TextField("https://…", text: $sourceURLDraft)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .onSubmit {
+                                flushSourceSave(for: source.id)
+                            }
+                            .onChange(of: sourceURLDraft) { _, _ in
+                                scheduleSourceSaveIfNeeded(for: source)
+                            }
+                    }
+                }
+
+                if source.kind == .pdf || !sourceFilePathDraft.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("本地文件")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            if let fileURL = resolvedFileURL(from: sourceFilePathDraft) {
+                                Button("Reveal in Finder") {
+                                    NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+                                }
+                                .buttonStyle(.link)
+                                .font(.system(size: 10.5))
+                            }
+                        }
+
+                        TextField("本地文件路径", text: $sourceFilePathDraft)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .onSubmit {
+                                flushSourceSave(for: source.id)
+                            }
+                            .onChange(of: sourceFilePathDraft) { _, _ in
+                                scheduleSourceSaveIfNeeded(for: source)
+                            }
+                    }
+                }
+            }
+            .padding(12)
+            .background(
+                Color(nsColor: .controlBackgroundColor),
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+            )
+        }
+    }
+
+    // MARK: - Tag Helpers
+
+    private func commitTagInput(for detail: HighlightDetail) {
+        let separators = CharacterSet(charactersIn: ",，\n")
+        let parts = newTagInput.components(separatedBy: separators)
+        var changed = false
+        for part in parts {
+            if appendNormalizedTag(part) {
+                changed = true
+            }
+        }
+        newTagInput = ""
+        if changed {
+            highlightSaveTask?.cancel()
+            highlightSaveTask = nil
+            vm.updateHighlight(
+                id: detail.id,
+                quote: quoteDraft,
+                note: noteDraft,
+                tagNames: tagNamesDraft
+            )
+        }
+    }
+
+    private func addTag(_ raw: String, for detail: HighlightDetail) {
+        guard appendNormalizedTag(raw) else { return }
+        highlightSaveTask?.cancel()
+        highlightSaveTask = nil
+        vm.updateHighlight(
+            id: detail.id,
+            quote: quoteDraft,
+            note: noteDraft,
+            tagNames: tagNamesDraft
+        )
+    }
+
+    private func removeTag(_ name: String, for detail: HighlightDetail) {
+        guard let target = Tag.normalize(name)?.normalized else { return }
+        tagNamesDraft.removeAll { Tag.normalize($0)?.normalized == target }
+        highlightSaveTask?.cancel()
+        highlightSaveTask = nil
+        vm.updateHighlight(
+            id: detail.id,
+            quote: quoteDraft,
+            note: noteDraft,
+            tagNames: tagNamesDraft
+        )
+    }
+
+    private func appendNormalizedTag(_ raw: String) -> Bool {
+        guard let normalized = Tag.normalize(raw) else { return false }
+        let exists = tagNamesDraft.contains {
+            Tag.normalize($0)?.normalized == normalized.normalized
+        }
+        guard !exists else { return false }
+        tagNamesDraft.append(normalized.name)
+        return true
+    }
+
+    // MARK: - Draft Synchronization & Persistence
+
+    private func handleSelectionChange(from oldValue: HighlightDetail?, to newValue: HighlightDetail?) {
+        if oldValue?.id != newValue?.id {
+            flushPendingEdits()
+            loadDrafts(from: vm.primarySelectedHighlight ?? newValue)
+            copiedFeedback = false
+            return
+        }
+
+        // Same highlight remained selected; sync external changes when no local edit is pending.
+        if let newValue {
+            if highlightSaveTask == nil {
+                if quoteDraft != newValue.highlight.quote {
+                    quoteDraft = newValue.highlight.quote
+                }
+                if noteDraft != newValue.highlight.note {
+                    noteDraft = newValue.highlight.note
+                }
+                let updatedTags = newValue.tags.map(\.name)
+                if tagNamesDraft != updatedTags {
+                    tagNamesDraft = updatedTags
+                }
+            }
+            if sourceSaveTask == nil {
+                if sourceTitleDraft != newValue.source.title {
+                    sourceTitleDraft = newValue.source.title
+                }
+                let modelURL = newValue.source.url ?? ""
+                if sourceURLDraft != modelURL {
+                    sourceURLDraft = modelURL
+                }
+                let modelPath = newValue.source.filePath ?? ""
+                if sourceFilePathDraft != modelPath {
+                    sourceFilePathDraft = modelPath
+                }
+            }
+        }
+    }
+
+    private func loadDrafts(from detail: HighlightDetail?) {
+        cancelPendingTasks()
+        editingHighlightID = detail?.id
+        quoteDraft = detail?.highlight.quote ?? ""
+        noteDraft = detail?.highlight.note ?? ""
+        tagNamesDraft = detail?.tags.map(\.name) ?? []
+        newTagInput = ""
+
+        editingSourceID = detail?.source.id
+        sourceTitleDraft = detail?.source.title ?? ""
+        sourceURLDraft = detail?.source.url ?? ""
+        sourceFilePathDraft = detail?.source.filePath ?? ""
+    }
+
+    private func scheduleHighlightSaveIfNeeded(for detail: HighlightDetail) {
+        guard editingHighlightID == detail.id else { return }
+        let isUnchanged = quoteDraft == detail.highlight.quote
+            && noteDraft == detail.highlight.note
+            && tagNamesDraft == detail.tags.map(\.name)
+        guard !isUnchanged else { return }
+
+        let targetID = detail.id
+        highlightSaveTask?.cancel()
+        highlightSaveTask = Task { @MainActor in
+            do {
+                try await Task.sleep(for: .milliseconds(350))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, editingHighlightID == targetID else { return }
+            highlightSaveTask = nil
+            vm.updateHighlight(
+                id: targetID,
+                quote: quoteDraft,
+                note: noteDraft,
+                tagNames: tagNamesDraft
+            )
+        }
+    }
+
+    private func scheduleSourceSaveIfNeeded(for source: Source) {
+        guard editingSourceID == source.id else { return }
+        let modelURL = source.url ?? ""
+        let modelPath = source.filePath ?? ""
+        let isUnchanged = sourceTitleDraft == source.title
+            && sourceURLDraft == modelURL
+            && sourceFilePathDraft == modelPath
+        guard !isUnchanged else { return }
+
+        let targetSourceID = source.id
+        sourceSaveTask?.cancel()
+        sourceSaveTask = Task { @MainActor in
+            do {
+                try await Task.sleep(for: .milliseconds(400))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, editingSourceID == targetSourceID else { return }
+            sourceSaveTask = nil
+            flushSourceSave(for: targetSourceID)
+        }
+    }
+
+    private func flushSourceSave(for sourceID: UUID) {
+        sourceSaveTask?.cancel()
+        sourceSaveTask = nil
+        let trimmedTitle = sourceTitleDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTitle.isEmpty else { return }
+        vm.updateSourceMetadata(
+            id: sourceID,
+            title: trimmedTitle,
+            url: sourceURLDraft,
+            filePath: sourceFilePathDraft
+        )
+    }
+
+    private func flushPendingEdits() {
+        if let task = highlightSaveTask, let highlightID = editingHighlightID {
+            task.cancel()
+            highlightSaveTask = nil
+            vm.updateHighlight(
+                id: highlightID,
+                quote: quoteDraft,
+                note: noteDraft,
+                tagNames: tagNamesDraft
+            )
+        }
+        if let task = sourceSaveTask, let sourceID = editingSourceID {
+            task.cancel()
+            sourceSaveTask = nil
+            let trimmedTitle = sourceTitleDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedTitle.isEmpty {
+                vm.updateSourceMetadata(
+                    id: sourceID,
+                    title: trimmedTitle,
+                    url: sourceURLDraft,
+                    filePath: sourceFilePathDraft
+                )
+            }
+        }
+    }
+
+    private func cancelPendingTasks() {
+        highlightSaveTask?.cancel()
+        highlightSaveTask = nil
+        sourceSaveTask?.cancel()
+        sourceSaveTask = nil
+    }
+
+    // MARK: - Open Source / Finder Helpers
+
+    private func canOpenSource(_ source: Source) -> Bool {
+        resolvedWebURL(from: sourceURLDraft) != nil
+            || resolvedWebURL(from: source.url ?? "") != nil
+            || resolvedFileURL(from: sourceFilePathDraft) != nil
+            || resolvedFileURL(from: source.filePath ?? "") != nil
+    }
+
+    private func openSource(_ source: Source) {
+        if let url = resolvedWebURL(from: sourceURLDraft) ?? resolvedWebURL(from: source.url ?? "") {
+            NSWorkspace.shared.open(url)
+            return
+        }
+        if let fileURL = resolvedFileURL(from: sourceFilePathDraft) ?? resolvedFileURL(from: source.filePath ?? "") {
+            NSWorkspace.shared.open(fileURL)
+        }
+    }
+
+    private func resolvedWebURL(from raw: String) -> URL? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https"
+        else {
+            return nil
+        }
+        return url
+    }
+
+    private func resolvedFileURL(from raw: String) -> URL? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let expanded = (trimmed as NSString).expandingTildeInPath
+        return URL(fileURLWithPath: expanded, isDirectory: false)
+    }
+
+    private static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        return formatter
+    }()
+
+    private static func formatDate(_ date: Date) -> String {
+        dateFormatter.string(from: date)
+    }
+}

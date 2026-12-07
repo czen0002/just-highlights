@@ -18,10 +18,7 @@ struct JustHighlightsApp: App {
 
     var body: some Scene {
         WindowGroup("JustHighlights", id: "main") {
-            MainWindowPlaceholderView(appState: appDelegate.appState)
-                .onAppear {
-                    appDelegate.appState.start()
-                }
+            MainWindowView(appState: appDelegate.appState)
         }
         .defaultSize(width: 1080, height: 700)
         .commands {
@@ -42,40 +39,5 @@ struct JustHighlightsApp: App {
         Settings {
             SettingsView(appState: appDelegate.appState)
         }
-    }
-}
-
-private struct MainWindowPlaceholderView: View {
-    @ObservedObject var appState: AppState
-
-    var body: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "highlighter")
-                .font(.system(size: 42))
-                .foregroundStyle(.orange)
-
-            Text("JustHighlights")
-                .font(.title.weight(.semibold))
-
-            Text("已保存最近 \(appState.recentHighlights.count) 条高亮，选中文本后按 ⌥⇧H 或 ⌥⇧N 即可捕获。")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-
-            HStack(spacing: 12) {
-                if !appState.isAccessibilityTrusted {
-                    Button("配置辅助功能权限") {
-                        appState.presentOnboarding()
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
-
-                Button("打开配置引导") {
-                    appState.presentOnboarding()
-                }
-                .buttonStyle(.bordered)
-            }
-        }
-        .frame(minWidth: 640, minHeight: 420)
-        .padding(32)
     }
 }
