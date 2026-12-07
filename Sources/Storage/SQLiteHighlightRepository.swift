@@ -119,17 +119,7 @@ public final class SQLiteHighlightRepository: HighlightRepository, Sendable {
 
     public func fetchHighlight(id: UUID) throws -> HighlightDetail? {
         try dbWriter.read { db in
-            let sql = """
-                SELECT
-                    \(Self.highlightSourceColumnsSQL)
-                FROM highlights h
-                INNER JOIN sources s ON s.id = h.source_id
-                WHERE h.id = ?
-                """
-            guard let row = try Row.fetchOne(db, sql: sql, arguments: [id.uuidString]) else {
-                return nil
-            }
-            return try hydrateDetails(db, rows: [row]).first
+            try fetchHighlightDetail(db, id: id)
         }
     }
 
@@ -364,28 +354,158 @@ public final class SQLiteHighlightRepository: HighlightRepository, Sendable {
         }
     }
 
-    // MARK: - Highlight Merging & Undo (Implemented in Task 5)
+    // MARK: - Highlight Merging & Undo
 
     public func mergeHighlightsDrag(
         targetID: UUID,
         droppedID: UUID
     ) throws -> (merged: HighlightDetail, snapshot: HighlightMergeSnapshot) {
-        _ = (targetID, droppedID)
-        throw StorageError.notImplemented("mergeHighlightsDrag is implemented in Task 5")
+        if targetID == droppedID {
+            throw MergeError.duplicateHighlightIDs
+        }
+
+        return try dbWriter.write { db in
+            guard let target = try fetchHighlightDetail(db, id: targetID) else {
+                throw StorageError.highlightNotFound(targetID)
+            }
+            guard let dropped = try fetchHighlightDetail(db, id: droppedID) else {
+                throw StorageError.highlightNotFound(droppedID)
+            }
+
+            let mergedContent = try HighlightMerger.mergeDrag(target: target, dropped: dropped)
+            return try applyMerge(
+                db,
+                mergedContent: mergedContent,
+                targetDetail: target,
+                removedDetails: [dropped]
+            )
+        }
     }
 
     public func mergeHighlightsSelection(
         ids: [UUID]
     ) throws -> (merged: HighlightDetail, snapshot: HighlightMergeSnapshot) {
-        _ = ids
-        throw StorageError.notImplemented("mergeHighlightsSelection is implemented in Task 5")
+        guard ids.count >= 2 else {
+            throw MergeError.insufficientHighlights
+        }
+
+        var seenIDs = Set<UUID>()
+        seenIDs.reserveCapacity(ids.count)
+        for id in ids {
+            if !seenIDs.insert(id).inserted {
+                throw MergeError.duplicateHighlightIDs
+            }
+        }
+
+        return try dbWriter.write { db in
+            var details: [HighlightDetail] = []
+            details.reserveCapacity(ids.count)
+            var detailsByID: [UUID: HighlightDetail] = [:]
+            detailsByID.reserveCapacity(ids.count)
+
+            for id in ids {
+                guard let detail = try fetchHighlightDetail(db, id: id) else {
+                    throw StorageError.highlightNotFound(id)
+                }
+                details.append(detail)
+                detailsByID[id] = detail
+            }
+
+            let mergedContent = try HighlightMerger.mergeSelection(details)
+            guard let targetDetail = detailsByID[mergedContent.targetID] else {
+                throw StorageError.highlightNotFound(mergedContent.targetID)
+            }
+            let removedDetails = try mergedContent.removedIDs.map { removedID -> HighlightDetail in
+                guard let detail = detailsByID[removedID] else {
+                    throw StorageError.highlightNotFound(removedID)
+                }
+                return detail
+            }
+
+            return try applyMerge(
+                db,
+                mergedContent: mergedContent,
+                targetDetail: targetDetail,
+                removedDetails: removedDetails
+            )
+        }
     }
 
     public func restoreMergeSnapshot(
         _ snapshot: HighlightMergeSnapshot
     ) throws -> [HighlightDetail] {
-        _ = snapshot
-        throw StorageError.notImplemented("restoreMergeSnapshot is implemented in Task 5")
+        try dbWriter.write { db in
+            let allSnapshots = [snapshot.targetBefore] + snapshot.removedBefore
+
+            var sourcesByID: [UUID: Source] = [:]
+            for item in allSnapshots {
+                let sourceID = item.highlight.sourceID
+                if sourcesByID[sourceID] == nil {
+                    guard let source = try fetchSource(db, id: sourceID) else {
+                        throw StorageError.sourceNotFound(sourceID)
+                    }
+                    sourcesByID[sourceID] = source
+                }
+            }
+
+            let restoredIDs = Set(allSnapshots.map(\.highlight.id))
+            if !restoredIDs.contains(snapshot.mergedTargetID) {
+                try db.execute(
+                    sql: "DELETE FROM highlights WHERE id = ?",
+                    arguments: [snapshot.mergedTargetID.uuidString]
+                )
+                try deleteFTS(db, highlightID: snapshot.mergedTargetID)
+            }
+
+            for item in allSnapshots {
+                let highlight = item.highlight
+                guard let source = sourcesByID[highlight.sourceID] else {
+                    throw StorageError.sourceNotFound(highlight.sourceID)
+                }
+
+                try db.execute(
+                    sql: """
+                    INSERT INTO highlights (id, source_id, quote, note, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        source_id = excluded.source_id,
+                        quote = excluded.quote,
+                        note = excluded.note,
+                        created_at = excluded.created_at,
+                        updated_at = excluded.updated_at
+                    """,
+                    arguments: [
+                        highlight.id.uuidString,
+                        highlight.sourceID.uuidString,
+                        highlight.quote,
+                        highlight.note,
+                        highlight.createdAt.timeIntervalSince1970,
+                        highlight.updatedAt.timeIntervalSince1970
+                    ]
+                )
+
+                try replaceHighlightTagIDs(db, highlightID: highlight.id, tagIDs: item.tagIDs)
+                try upsertFTS(
+                    db,
+                    highlightID: highlight.id,
+                    quote: highlight.quote,
+                    note: highlight.note,
+                    sourceTitle: source.title
+                )
+            }
+
+            try cleanupOrphanTags(db)
+
+            var restored: [HighlightDetail] = []
+            restored.reserveCapacity(allSnapshots.count)
+            for item in allSnapshots {
+                guard let detail = try fetchHighlightDetail(db, id: item.highlight.id) else {
+                    throw StorageError.highlightNotFound(item.highlight.id)
+                }
+                restored.append(detail)
+            }
+            return restored
+        }
     }
 
     // MARK: - Internal Helpers
@@ -514,6 +634,111 @@ public final class SQLiteHighlightRepository: HighlightRepository, Sendable {
             return nil
         }
         return try decodeSource(from: row, prefix: "s_")
+    }
+
+    private func fetchHighlightDetail(
+        _ db: Database,
+        id: UUID
+    ) throws -> HighlightDetail? {
+        let sql = """
+            SELECT
+                \(Self.highlightSourceColumnsSQL)
+            FROM highlights h
+            INNER JOIN sources s ON s.id = h.source_id
+            WHERE h.id = ?
+            """
+        guard let row = try Row.fetchOne(db, sql: sql, arguments: [id.uuidString]) else {
+            return nil
+        }
+        return try hydrateDetails(db, rows: [row]).first
+    }
+
+    private func applyMerge(
+        _ db: Database,
+        mergedContent: MergedHighlightContent,
+        targetDetail: HighlightDetail,
+        removedDetails: [HighlightDetail]
+    ) throws -> (merged: HighlightDetail, snapshot: HighlightMergeSnapshot) {
+        let snapshot = HighlightMergeSnapshot(
+            targetBefore: HighlightSnapshot(
+                highlight: targetDetail.highlight,
+                tagIDs: targetDetail.tags.map(\.id)
+            ),
+            removedBefore: removedDetails.map {
+                HighlightSnapshot(
+                    highlight: $0.highlight,
+                    tagIDs: $0.tags.map(\.id)
+                )
+            },
+            mergedTargetID: mergedContent.targetID
+        )
+
+        let now = Date()
+        try db.execute(
+            sql: """
+            UPDATE highlights
+            SET quote = ?, note = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            arguments: [
+                mergedContent.quote,
+                mergedContent.note,
+                now.timeIntervalSince1970,
+                mergedContent.targetID.uuidString
+            ]
+        )
+
+        let updatedSourceTimestamp = max(targetDetail.source.updatedAt, now)
+        try db.execute(
+            sql: "UPDATE sources SET updated_at = ? WHERE id = ?",
+            arguments: [updatedSourceTimestamp.timeIntervalSince1970, targetDetail.source.id.uuidString]
+        )
+
+        try replaceHighlightTagIDs(db, highlightID: mergedContent.targetID, tagIDs: mergedContent.tagIDs)
+
+        for removedID in mergedContent.removedIDs {
+            try db.execute(
+                sql: "DELETE FROM highlights WHERE id = ?",
+                arguments: [removedID.uuidString]
+            )
+            try deleteFTS(db, highlightID: removedID)
+        }
+
+        try upsertFTS(
+            db,
+            highlightID: mergedContent.targetID,
+            quote: mergedContent.quote,
+            note: mergedContent.note,
+            sourceTitle: targetDetail.source.title
+        )
+
+        guard let mergedDetail = try fetchHighlightDetail(db, id: mergedContent.targetID) else {
+            throw StorageError.highlightNotFound(mergedContent.targetID)
+        }
+
+        return (merged: mergedDetail, snapshot: snapshot)
+    }
+
+    private func replaceHighlightTagIDs(
+        _ db: Database,
+        highlightID: UUID,
+        tagIDs: [UUID]
+    ) throws {
+        try db.execute(
+            sql: "DELETE FROM highlight_tags WHERE highlight_id = ?",
+            arguments: [highlightID.uuidString]
+        )
+
+        var seenTagIDs = Set<UUID>()
+        for tagID in tagIDs where seenTagIDs.insert(tagID).inserted {
+            try db.execute(
+                sql: """
+                INSERT OR IGNORE INTO highlight_tags (highlight_id, tag_id)
+                SELECT ?, id FROM tags WHERE id = ?
+                """,
+                arguments: [highlightID.uuidString, tagID.uuidString]
+            )
+        }
     }
 
     private func fetchHighlightRow(
