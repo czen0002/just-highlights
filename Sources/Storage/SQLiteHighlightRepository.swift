@@ -59,9 +59,11 @@ public final class SQLiteHighlightRepository: HighlightRepository, Sendable {
         filter: HighlightFilter,
         searchQuery: String
     ) throws -> [HighlightDetail] {
-        // Search query filtering is wired in Task 4; currently returns filter-matched highlights.
-        _ = searchQuery
+        let strategy = SearchQueryBuilder.strategy(for: searchQuery)
         return try dbWriter.read { db in
+            var joins: [String] = [
+                "INNER JOIN sources s ON s.id = h.source_id"
+            ]
             var clauses: [String] = []
             var arguments: [any DatabaseValueConvertible] = []
 
@@ -83,12 +85,29 @@ public final class SQLiteHighlightRepository: HighlightRepository, Sendable {
                 arguments.append(tagID.uuidString)
             }
 
+            switch strategy {
+            case .none:
+                break
+            case .like(let pattern):
+                clauses.append(
+                    "(h.quote LIKE ? ESCAPE '\\' OR h.note LIKE ? ESCAPE '\\' OR s.title LIKE ? ESCAPE '\\')"
+                )
+                arguments.append(pattern)
+                arguments.append(pattern)
+                arguments.append(pattern)
+            case .fts5(let matchExpression):
+                joins.append("INNER JOIN highlights_fts ON highlights_fts.highlight_id = h.id")
+                clauses.append("highlights_fts MATCH ?")
+                arguments.append(matchExpression)
+            }
+
+            let joinClause = joins.joined(separator: "\n")
             let whereClause = clauses.isEmpty ? "" : "WHERE " + clauses.joined(separator: " AND ")
             let sql = """
                 SELECT
                     \(Self.highlightSourceColumnsSQL)
                 FROM highlights h
-                INNER JOIN sources s ON s.id = h.source_id
+                \(joinClause)
                 \(whereClause)
                 ORDER BY h.created_at DESC, h.id DESC
                 """
