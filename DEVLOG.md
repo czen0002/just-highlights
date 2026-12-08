@@ -116,3 +116,20 @@
    * 在本机钥匙串配置固定自签名证书（`CODESIGN_IDENTITY="JustHighlights Dev" ./scripts/bundle-app.sh`），避免后续重编反复重新勾选辅助功能权限；
    * 开源发布阶段接入 GitHub Releases、Homebrew Cask 及（可选）Apple Developer ID 公证（Notarization）。
 3. **推送远程**：当前本地 `main` 领先 `origin/main` 17 个提交，待确认后即可 `git push origin main`。
+
+---
+
+## v1.0.1 修复记录（2026-12-09）
+
+### 修复：关闭主窗口后点击 Dock 图标无法唤醒主窗口（`8c62a00`）
+
+* **问题现象**：通过主窗口左上角红色关闭按钮关闭窗口后，应用因 `MenuBarExtra` 保持后台运行（Dock 图标仍带运行圆点），但再次点击 Dock 图标无法重新弹出主窗口。
+* **根因**：主窗口使用单实例 SwiftUI `Window("JustHighlights", id: "main")`，SwiftUI 内置 `AppDelegate` 在收到 `kAEReopenApplication` 事件时仅自动重开 `WindowGroup` / `DocumentGroup`，不会自动重开已关闭的单实例 `Window`；且 `JustHighlightsAppDelegate` 此前未实现 `applicationShouldHandleReopen(_:hasVisibleWindows:)`。
+* **修复方案**：
+  * `Sources/JustHighlightsUI/AppState.swift`：新增 `onOpenMainWindow` 回调与 `handleApplicationReopen(hasVisibleWindows:)` 协调方法——当无可见窗口且已注册回调时触发主窗口唤醒并返回 `false`，已有可见窗口或未注册回调时返回 `true` 沿用系统默认行为。
+  * `Sources/JustHighlightsApp/JustHighlightsApp.swift`：在 `JustHighlightsAppDelegate` 实现 `applicationShouldHandleReopen(_:hasVisibleWindows:)` 委托给 `AppState`，并在 `Window` / `MenuBarExtra` / `Settings` 场景的 `.onAppear` 注册统一的 `NSApp?.activate(ignoringOtherApps: true)` + `openWindow(id: "main")` 唤醒处理器（同时复用于 `⌘0` 菜单项）。
+  * `Tests/JustHighlightsUITests/AppStateReopenTests.swift`：新增 3 条 TDD 回归单测覆盖无可见窗口唤醒、已有可见窗口跳过及未注册回调回退三条分支。
+* **验证状态**：
+  * 按项目轻量 Bug 修复流程在独立 worktree（`fix/dock-reopen`）经 TDD 实现与独立 Reviewer 审查通过，并完成本机真机实测后快进合入 `main`。
+  * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**102 / 102 全部通过**，零项目编译警告。
+  * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app` 并通过 `codesign --verify --deep --strict`。
