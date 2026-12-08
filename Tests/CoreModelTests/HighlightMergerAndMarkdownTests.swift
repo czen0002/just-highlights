@@ -77,6 +77,7 @@ struct HighlightMergerAndMarkdownTests {
         #expect(doc.hasPrefix("---\n"))
         #expect(doc.contains("source_type: web"))
         #expect(doc.contains("url: \"https://x.com\""))
+        #expect(doc.contains("app: \"Web Browser\""))
         #expect(doc.contains("tags: [reading]"))
         #expect(doc.contains("> Q1"))
         #expect(doc.contains("**Note:** N1"))

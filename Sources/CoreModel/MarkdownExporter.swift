@@ -67,7 +67,7 @@ public enum MarkdownExporter {
         if let filePath = source.filePath?.trimmingCharacters(in: .whitespacesAndNewlines), !filePath.isEmpty {
             frontmatter.append("file: \(yamlQuoted(filePath))")
         }
-        frontmatter.append("app: \(yamlQuoted(source.appName))")
+        frontmatter.append("app: \(yamlQuoted(source.displayAppName))")
         frontmatter.append("tags: [\(sortedTags.joined(separator: ", "))]")
         frontmatter.append("exported_at: \(yamlQuoted(formatISO8601(exportedAt)))")
         frontmatter.append("---")

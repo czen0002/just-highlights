@@ -44,7 +44,7 @@ public struct SafariAdapter: SourceAdapter, Sendable {
             title: title,
             url: parsed.url,
             filePath: nil,
-            appName: app.name,
+            appName: Source.webBrowserAppName,
             appBundleID: app.bundleID,
             canonicalKey: canonicalKey
         )
@@ -103,7 +103,7 @@ public struct ChromiumAdapter: SourceAdapter, Sendable {
             title: title,
             url: parsed.url,
             filePath: nil,
-            appName: app.name,
+            appName: Source.webBrowserAppName,
             appBundleID: app.bundleID,
             canonicalKey: canonicalKey
         )
@@ -111,10 +111,16 @@ public struct ChromiumAdapter: SourceAdapter, Sendable {
 }
 
 public struct FirefoxAdapter: SourceAdapter, Sendable {
+    public static let supportedBundleIDs: Set<String> = [
+        "org.mozilla.firefox",
+        "org.mozilla.firefoxdeveloperedition",
+        "org.mozilla.nightly"
+    ]
+
     public init() {}
 
     public func canHandle(bundleID: String) -> Bool {
-        bundleID == "org.mozilla.firefox"
+        Self.supportedBundleIDs.contains(bundleID)
     }
 
     public func resolve(
@@ -124,12 +130,16 @@ public struct FirefoxAdapter: SourceAdapter, Sendable {
     ) -> CapturedSource {
         let title = SourceAdapterUtilities.cleanWindowTitle(
             ax.focusedWindowTitle(pid: app.pid),
-            strippingAppNames: ["Mozilla Firefox", app.name],
+            strippingAppNames: [
+                "Mozilla Firefox",
+                "Firefox Developer Edition",
+                "Firefox Nightly",
+                app.name
+            ],
             fallback: app.name
         )
-        let rawURL = ax.firefoxAddressBarURL(pid: app.pid)?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let url = (rawURL?.isEmpty == false) ? rawURL : nil
+        let rawURL = ax.firefoxAddressBarURL(pid: app.pid)
+        let url = rawURL.flatMap { LiveAccessibilityClient.extractBrowserURL(from: $0) }
         let canonicalKey = URLNormalizer.canonicalKey(
             kind: .web,
             url: url,
@@ -143,7 +153,7 @@ public struct FirefoxAdapter: SourceAdapter, Sendable {
             title: title,
             url: url,
             filePath: nil,
-            appName: app.name,
+            appName: Source.webBrowserAppName,
             appBundleID: app.bundleID,
             canonicalKey: canonicalKey
         )

@@ -130,4 +130,46 @@ struct CoreModelUtilitiesTests {
         #expect(try decoder.decode(Tag.self, from: encoder.encode(tag)) == tag)
         #expect(try decoder.decode(Highlight.self, from: encoder.encode(highlight)) == highlight)
     }
+
+    @Test("Source.displayAppName unifies web sources to Web Browser and preserves PDF and app names")
+    func sourceDisplayAppName() {
+        #expect(Source.webBrowserAppName == "Web Browser")
+
+        let chromeWeb = Source(
+            kind: .web,
+            canonicalKey: "web:https://example.com",
+            title: "Example",
+            url: "https://example.com",
+            appName: "Google Chrome",
+            appBundleID: "com.google.Chrome"
+        )
+        let safariWeb = Source(
+            kind: .web,
+            canonicalKey: "web:https://example.com",
+            title: "Example",
+            url: "https://example.com",
+            appName: "Safari",
+            appBundleID: "com.apple.Safari"
+        )
+        let pdfSource = Source(
+            kind: .pdf,
+            canonicalKey: "file:/Users/u/Book.pdf",
+            title: "Book.pdf",
+            filePath: "/Users/u/Book.pdf",
+            appName: "PDF Expert",
+            appBundleID: "com.readdle.PDFExpert-Mac"
+        )
+        let appSource = Source(
+            kind: .app,
+            canonicalKey: "app:com.apple.Notes:Scratch",
+            title: "Scratch",
+            appName: "Notes",
+            appBundleID: "com.apple.Notes"
+        )
+
+        #expect(chromeWeb.displayAppName == "Web Browser")
+        #expect(safariWeb.displayAppName == "Web Browser")
+        #expect(pdfSource.displayAppName == "PDF Expert")
+        #expect(appSource.displayAppName == "Notes")
+    }
 }

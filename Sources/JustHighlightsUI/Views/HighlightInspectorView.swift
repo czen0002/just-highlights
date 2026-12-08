@@ -343,7 +343,7 @@ public struct HighlightInspectorView: View {
                     Image(systemName: source.kind.sidebarSymbolName)
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
-                    Text(source.appName)
+                    Text(source.displayAppName)
                         .font(.system(size: 12, weight: .medium))
                     Spacer()
                     Text(Self.formatDate(detail.highlight.createdAt))

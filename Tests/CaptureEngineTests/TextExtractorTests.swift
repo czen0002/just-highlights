@@ -175,6 +175,42 @@ struct AccessibilityHelperTests {
         #expect(LiveAccessibilityClient.extractHTTPURL(from: "about:preferences") == nil)
         #expect(LiveAccessibilityClient.extractHTTPURL(from: "swift concurrency guide") == nil)
     }
+
+    @Test("Extracts full and scheme-less Firefox browser URLs while rejecting search queries and non-HTTP schemes")
+    func extractsBrowserURLFromAddressBarValue() {
+        // Explicit http/https URLs
+        #expect(LiveAccessibilityClient.extractBrowserURL(from: "  https://paulgraham.com/work.html?utm_source=x  ") == "https://paulgraham.com/work.html?utm_source=x")
+        #expect(LiveAccessibilityClient.extractBrowserURL(from: "http://example.com/path#sec") == "http://example.com/path#sec")
+        #expect(LiveAccessibilityClient.extractBrowserURL(from: "HTTP://localhost:8080/page") == "HTTP://localhost:8080/page")
+
+        // Scheme-less Firefox URLs
+        #expect(LiveAccessibilityClient.extractBrowserURL(from: "paulgraham.com/work.html") == "https://paulgraham.com/work.html")
+        #expect(LiveAccessibilityClient.extractBrowserURL(from: "  docs.swift.org/swift-book?q=1#top  ") == "https://docs.swift.org/swift-book?q=1#top")
+        #expect(LiveAccessibilityClient.extractBrowserURL(from: "en.wikipedia.org/wiki/Swift") == "https://en.wikipedia.org/wiki/Swift")
+        #expect(LiveAccessibilityClient.extractBrowserURL(from: "zh.wikipedia.org/wiki/快速排序") == "https://zh.wikipedia.org/wiki/快速排序")
+        #expect(LiveAccessibilityClient.extractBrowserURL(from: "localhost:3000/docs") == "http://localhost:3000/docs")
+        #expect(LiveAccessibilityClient.extractBrowserURL(from: "localhost") == "http://localhost")
+        #expect(LiveAccessibilityClient.extractBrowserURL(from: "127.0.0.1:8080/health") == "http://127.0.0.1:8080/health")
+        #expect(LiveAccessibilityClient.extractBrowserURL(from: "192.168.1.10/status") == "https://192.168.1.10/status")
+
+        // Rejections: search text, internal browser pages, non-http schemes, plain words, malformed hosts
+        #expect(LiveAccessibilityClient.extractBrowserURL(from: "search query with spaces") == nil)
+        #expect(LiveAccessibilityClient.extractBrowserURL(from: "hello world") == nil)
+        #expect(LiveAccessibilityClient.extractBrowserURL(from: "about:blank") == nil)
+        #expect(LiveAccessibilityClient.extractBrowserURL(from: "about:preferences") == nil)
+        #expect(LiveAccessibilityClient.extractBrowserURL(from: "moz-extension://abc-123/popup.html") == nil)
+        #expect(LiveAccessibilityClient.extractBrowserURL(from: "file:///Users/czen/paper.pdf") == nil)
+        #expect(LiveAccessibilityClient.extractBrowserURL(from: "javascript:void(0)") == nil)
+        #expect(LiveAccessibilityClient.extractBrowserURL(from: "data:text/html,<h1>hi</h1>") == nil)
+        #expect(LiveAccessibilityClient.extractBrowserURL(from: "plainword") == nil)
+        #expect(LiveAccessibilityClient.extractBrowserURL(from: "") == nil)
+        #expect(LiveAccessibilityClient.extractBrowserURL(from: "   \n\t ") == nil)
+        #expect(LiveAccessibilityClient.extractBrowserURL(from: "3.14") == nil)
+        #expect(LiveAccessibilityClient.extractBrowserURL(from: "foo:bar") == nil)
+        #expect(LiveAccessibilityClient.extractBrowserURL(from: "user@example.com") == nil)
+        #expect(LiveAccessibilityClient.extractBrowserURL(from: ".example.com") == nil)
+        #expect(LiveAccessibilityClient.extractBrowserURL(from: "example..com") == nil)
+    }
 }
 
 private final class FakeAX: AccessibilityClient, Sendable {

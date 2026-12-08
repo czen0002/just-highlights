@@ -17,6 +17,8 @@ struct SourceResolverTests {
         #expect(chrome.kind == .web)
         #expect(chrome.title == "How to Do Great Work")
         #expect(chrome.url == "https://paulgraham.com/work.html?utm_source=x")
+        #expect(chrome.appName == "Web Browser")
+        #expect(chrome.appBundleID == "com.google.Chrome")
         #expect(chrome.canonicalKey == "web:https://paulgraham.com/work.html")
 
         let deniedResolver = SourceResolver.makeDefault(ax: ax, scriptRunner: StubScript(output: nil))
@@ -24,6 +26,7 @@ struct SourceResolverTests {
         #expect(degraded.kind == .web)
         #expect(degraded.url == nil)
         #expect(degraded.title == "Fallback Title")
+        #expect(degraded.appName == "Web Browser")
     }
 
     @Test("Firefox adapter strips suffix and uses AX address bar URL when available")
@@ -33,7 +36,60 @@ struct SourceResolverTests {
         let res = resolver.resolve(app: FrontmostAppInfo(pid: 2, name: "Firefox", bundleID: "org.mozilla.firefox"))
         #expect(res.kind == .web)
         #expect(res.title == "Local-First Software")
+        #expect(res.appName == "Web Browser")
+        #expect(res.appBundleID == "org.mozilla.firefox")
         #expect(res.canonicalKey == "web:https://www.inkandswitch.com/local-first/")
+    }
+
+    @Test("Firefox channels and cross-browser captures unify canonicalKey and Web Browser appName")
+    func firefoxChannelsAndCrossBrowserUnification() {
+        let devAx = StubAX(
+            windowTitle: "How to Do Great Work — Firefox Developer Edition",
+            docPath: nil,
+            firefoxURL: "paulgraham.com/work.html#top"
+        )
+        let devResolver = SourceResolver.makeDefault(ax: devAx, scriptRunner: StubScript(output: nil))
+        let devResult = devResolver.resolve(
+            app: FrontmostAppInfo(pid: 201, name: "Firefox Developer Edition", bundleID: "org.mozilla.firefoxdeveloperedition")
+        )
+        #expect(devResult.kind == .web)
+        #expect(devResult.title == "How to Do Great Work")
+        #expect(devResult.url == "https://paulgraham.com/work.html#top")
+        #expect(devResult.appName == "Web Browser")
+        #expect(devResult.appBundleID == "org.mozilla.firefoxdeveloperedition")
+        #expect(devResult.canonicalKey == "web:https://paulgraham.com/work.html")
+
+        let nightlyAx = StubAX(
+            windowTitle: "How to Do Great Work — Firefox Nightly",
+            docPath: nil,
+            firefoxURL: "https://paulgraham.com/work.html?ref=hn"
+        )
+        let nightlyResolver = SourceResolver.makeDefault(ax: nightlyAx, scriptRunner: StubScript(output: nil))
+        let nightlyResult = nightlyResolver.resolve(
+            app: FrontmostAppInfo(pid: 202, name: "Firefox Nightly", bundleID: "org.mozilla.nightly")
+        )
+        #expect(nightlyResult.kind == .web)
+        #expect(nightlyResult.title == "How to Do Great Work")
+        #expect(nightlyResult.appName == "Web Browser")
+        #expect(nightlyResult.appBundleID == "org.mozilla.nightly")
+        #expect(nightlyResult.canonicalKey == "web:https://paulgraham.com/work.html")
+
+        let script = StubScript(output: "https://paulgraham.com/work.html?utm_source=newsletter\nHow to Do Great Work")
+        let emptyAx = StubAX(windowTitle: nil, docPath: nil, firefoxURL: nil)
+        let browserResolver = SourceResolver.makeDefault(ax: emptyAx, scriptRunner: script)
+
+        let chromeResult = browserResolver.resolve(
+            app: FrontmostAppInfo(pid: 203, name: "Google Chrome", bundleID: "com.google.Chrome")
+        )
+        let safariResult = browserResolver.resolve(
+            app: FrontmostAppInfo(pid: 204, name: "Safari", bundleID: "com.apple.Safari")
+        )
+
+        #expect(chromeResult.canonicalKey == safariResult.canonicalKey)
+        #expect(chromeResult.canonicalKey == devResult.canonicalKey)
+        #expect(chromeResult.canonicalKey == nightlyResult.canonicalKey)
+        #expect(chromeResult.appName == "Web Browser")
+        #expect(safariResult.appName == "Web Browser")
     }
 
     @Test("PDF adapter reads AXDocument path and cleans trailing app name suffix")
@@ -43,6 +99,7 @@ struct SourceResolverTests {
         let res = resolver.resolve(app: FrontmostAppInfo(pid: 3, name: "PDF Expert", bundleID: "com.readdle.PDFExpert-Mac"))
         #expect(res.kind == .pdf)
         #expect(res.title == "DDIA.pdf")
+        #expect(res.appName == "PDF Expert")
         #expect(res.filePath == "/Users/czen/Books/DDIA.pdf")
         #expect(res.canonicalKey == "file:/Users/czen/Books/DDIA.pdf")
     }
@@ -54,6 +111,7 @@ struct SourceResolverTests {
         let res = resolver.resolve(app: FrontmostAppInfo(pid: 9, name: "Kindle", bundleID: "com.amazon.Kindle"))
         #expect(res.kind == .app)
         #expect(res.title == "Kindle")
+        #expect(res.appName == "Kindle")
         #expect(res.canonicalKey == "app:com.amazon.Kindle:Kindle")
     }
 
@@ -67,6 +125,7 @@ struct SourceResolverTests {
         #expect(safari.kind == .web)
         #expect(safari.title == "Swift Evolution Proposals")
         #expect(safari.url == "https://swift.org/evolution/?ref=hn#proposals")
+        #expect(safari.appName == "Web Browser")
         #expect(safari.canonicalKey == "web:https://swift.org/evolution/")
         #expect(okScript.lastScript?.contains("tell application \"Safari\"") == true)
         #expect(okScript.lastScript?.contains("URL of front document") == true)
@@ -100,6 +159,7 @@ struct SourceResolverTests {
             #expect(result.kind == .web)
             #expect(result.title == "Article \(index)")
             #expect(result.url == "https://example.com/\(index)?utm_medium=email")
+            #expect(result.appName == "Web Browser")
             #expect(result.canonicalKey == "web:https://example.com/\(index)")
             #expect(script.lastScript?.contains("tell application \"\(browser.name)\"") == true)
             #expect(script.lastScript?.contains("if rawURL is missing value then set rawURL to \"\"") == true)

@@ -7,6 +7,8 @@ public enum SourceKind: String, Codable, Sendable, CaseIterable {
 }
 
 public struct Source: Identifiable, Hashable, Codable, Sendable {
+    public static let webBrowserAppName = "Web Browser"
+
     public var id: UUID
     public var kind: SourceKind
     public var canonicalKey: String
@@ -17,6 +19,10 @@ public struct Source: Identifiable, Hashable, Codable, Sendable {
     public var appBundleID: String
     public var createdAt: Date
     public var updatedAt: Date
+
+    public var displayAppName: String {
+        kind == .web ? Self.webBrowserAppName : appName
+    }
 
     public init(
         id: UUID = UUID(),
