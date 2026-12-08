@@ -1,0 +1,118 @@
+# JustHighlights 开发日志（DevLog）
+
+---
+
+## v1.0 开发总结（2026-12-07 ～ 2026-12-08）
+
+### 一、项目概览与交付成果
+
+**JustHighlights** 是一款本地优先、轻量级的原生 macOS 阅读高亮与笔记软件（目标平台 macOS 14.0 Sonoma+，非沙盒独立分发，面向先自用、后开源）。
+
+* **架构形态**：5 层单向依赖的纯 SwiftPM 工程 + 薄 `@main` 入口
+  * `JustHighlightsApp` → `JustHighlightsUI` → `CaptureCoordinator` →（`CaptureEngine`、`Storage`）→ `CoreModel`（仅依赖 `Foundation`）
+* **代码规模**：30 个 Swift 业务源文件、9 个 Swift Testing 测试文件、1 个本地化 MIT 依赖包（`Packages/KeyboardShortcuts`）、应用打包脚本与 `Info.plist`
+* **最终验证状态（`main` 分支 `7d482c6`）**：
+  * 全套 `swift test`（`-Xswiftc -strict-concurrency=complete`）：**99 / 99 全部通过**（`CoreModelTests` 19、`StorageTests` 23、`CaptureEngineTests` 22、`CaptureCoordinatorTests` 18、`JustHighlightsUITests` 17），**零项目 Swift 编译警告**。
+  * 应用打包：`./scripts/bundle-app.sh` 产出 `build/JustHighlights.app`，包含全部 SwiftPM 资源包并通过 `codesign --verify --deep --strict`。
+  * 真机实测：已在 macOS 本机完成 Chrome / Safari / Firefox 划词捕获、来源归并、主窗口与看板交互验证。
+
+---
+
+### 二、需求探索与设计演进
+
+1. **技术路线确定**：
+   * 评估了 macOS 跨应用划词截取的三种机制（Accessibility API、模拟 `⌘+C` + 剪贴板备份还原、`NSServices`）。因采用非 Mac App Store 独立分发路线，无需受 App Sandbox 限制，最终选择 **AX 优先 + `.maskCommand` 隔离模拟 `⌘+C` 兜底 + 无痕剪贴板还原** 的最佳实践。
+   * 对比了「原生 Swift 三栏主窗口 + 菜单栏常驻」「Tauri + 原生桥接」「纯 Spotlight 式浮窗」3 套方案，选定 **原生 Swift + SwiftUI + AppKit + SQLite（GRDB + FTS5）**。
+2. **核心交互与特色功能**：
+   * **双模式快捷捕获**：`⌥⇧H` 静默快存 + 右上角 2.5 秒不抢焦点 Toast（悬停暂停，提供「添加批注」和「撤销」）；`⌥⇧N` 捕获并弹出批注/标签浮窗（`⌘+Enter` 保存、`Esc` 保留正文关闭）。
+   * **原生三栏主窗口（`NavigationSplitView`）**：左栏按来源（网页/PDF）聚合 + 全部时间流/无批注/标签；中栏卡片流 + 实时中英文全文搜索 + `Export MD`；右栏可折叠详情编辑区（支持 `Copy Markdown`、`Open Source`、`Reveal in Finder`）。
+   * **聚焦看板模式（`⌘2`）**：设计阶段新增的高频阅读整理交互——一键自动折叠左右栏、切换为多列自适应卡片网格，支持**同来源卡片拖拽叠放合并**（以空行 `\n\n` 衔接、合并批注与标签并集）并接入原生 `UndoManager` 实现 `⌘Z` / `⇧⌘Z` 事务级无损撤销，双击卡片就地编辑。
+   * **本地优先存储与导出**：`~/Library/Application Support/JustHighlights/library.sqlite`（WAL + 外键 + FTS5 `trigram` + `<3` 字 `LIKE` 回退），支持单条 Markdown 引用复制与带 YAML Frontmatter 的整来源/全量 `.md` 文件导出。
+3. **沉淀的设计与计划文档**：
+   * 设计规格书：`docs/superpowers/specs/2026-12-07-justhighlights-v1-design.md`
+   * 实现计划（11 个可独立测试的 Task）：`docs/superpowers/plans/2026-12-07-justhighlights-v1.md`
+
+---
+
+### 三、开发流程与工程治理
+
+为保证代码质量与上下文清晰，开发前制定了项目级流程规范（`.agents/rules/rules.md`）并全程严格执行：
+
+1. **隔离开发**：创建隔离 worktree `.worktrees/v1-implementation` 与独立分支 `feat/v1-implementation`，不直接在 `main` 上写实现代码。
+2. **严格串行（Task 1 → 11）**：禁止并行开发，按依赖层级自底向上逐个 Task 推进，每完成并审查通过一个 Task 即暂停汇报、确认后再进入下一个。
+3. **单 Task 双独立 Subagent 闭环**：
+   * 每个 Task 由全新 **Implementer**（`inherit`）按 TDD 编写代码与测试并提交；
+   * 打包完整 diff 后，由全新 **Task Reviewer**（`inherit`）独立核验「规格符合度」与「代码质量」；
+   * 发现问题打回原 Implementer 修复，再由独立 **Re-Reviewer** 复核。
+4. **双模型交叉全局审查**：11 个 Task 全部完工后，先后由 **`inherit`（Gemini 4 Neon High）** 与 **`pro`** 两个独立审查者对整条分支做盲审交叉检查，合并全部高优问题进入一次性修复波次并独立复核，最后快进合并回 `main`、主目录全量复测并清理临时 worktree。
+
+---
+
+### 四、实现里程碑与提交时间线
+
+| 阶段 | Commit | 时间 | 内容摘要 | 测试累计 |
+| :--- | :--- | :--- | :--- | :---: |
+| 仓库与文档 | `94d6929` `378ca30` `a011b45` `47547f2` | 12-07 17:34–21:06 | 初始化仓库、提交 v1 设计规格书、实现计划与 `.gitignore`（含 `.worktrees/`） | — |
+| **Task 1** (`CoreModel`) | `795ccb6` | 12-07 21:17 | 搭建 SwiftPM 脚手架、核心领域实体、`PDFTextCleaner`（CRLF/连字符/中英文混排换行清洗）、`URLNormalizer` | 9 |
+| **Task 2** (`CoreModel`) | `e99a281` | 12-07 21:55 | 实现 `HighlightMerger`（拖拽定向 & 多选时间序合并）与 `MarkdownExporter`（单条引用、YAML Frontmatter、APFS 安全防重名） | 18 |
+| **Task 3** (`Storage`) | `e66fdd4` | 12-07 22:13 | 接入 `GRDB.swift` 6.29.3，实现 WAL/外键 5 表迁移、同 `canonicalKey` 来源自动归并、`HighlightRepository` CRUD 与同事务 FTS 同步 | 24 |
+| **Task 4** (`Storage`) | `63118a4` | 12-07 22:26 | 实现 `SearchQueryBuilder`：FTS5 `trigram` 安全引号转义 + `<3` 字符 `LIKE` 回退 | 32 |
+| **Task 5** (`Storage`) | `02c36d0` | 12-07 22:40 | 实现单事务合并、FK 安全无损快照 Undo 还原与 `ExportService` 磁盘批量导出 | 39 |
+| **Task 6** (`CaptureEngine`) | `c27666e` | 12-07 22:52 | 实现 `AccessibilityClient`、`PasteboardClient`、`KeyEventPoster` 与双通道 `TextExtractor`（AX 优先 + `.maskCommand` 隔离模拟复制 + `defer` 无痕剪贴板还原） | 48 |
+| **Task 7** (`CaptureEngine`) | `ff67066` `7a72f2b` | 12-07 23:12–23:16 | 本地化精简引入 `KeyboardShortcuts` 2.4.0；实现 Safari / Chromium 系 / Firefox / PDF 阅读器 / 通用来源适配器、`SourceResolver` 与 `HotkeyService` | 59 |
+| **Task 8** (`CaptureCoordinator`) | `5c4deaf` | 12-07 23:28 | 实现 `CaptureCoordinator`（权限拦截、PDF 清洗联动、3 秒防重、撤销清理）与 `AppSettings` | 75 |
+| **Task 9** (`JustHighlightsUI`) | `5d082c3` `02cdb1d` | 12-07 23:43–23:51 | 实现 `AppState`、不抢焦点 Toast、快捷批注浮窗、菜单栏、设置页、2 步权限引导与 `JustHighlightsApp`；第 1 轮审查修复 3 个运行时问题 | 75 |
+| **Task 10** (`JustHighlightsUI`) | `8e9b499` `0d66490` | 12-08 09:16–09:23 | 实现三栏 `NavigationSplitView` 主窗口、列表模式、右侧详情编辑区与 `LibraryViewModel`；第 1 轮审查修复 `MainWindowSession` `@StateObject` 生命周期分裂 | 87 |
+| **Task 11** (`Board & Bundle`) | `8c71353` | 12-08 09:33 | 实现聚焦看板 `BoardGridView`、拖拽合并与 `UndoManager`、双击编辑 Sheet、`Info.plist`、`scripts/bundle-app.sh` 与 `README.md` | 89 |
+| **全局审查修复波次** | `2224a1e` | 12-08 10:11 | 一次性修复双模型（`inherit` + `pro`）盲审发现的 1 Critical + 7 Important + 2 项润色，经独立 Re-Reviewer 10/10 复核通过 | 96 |
+| **真机实测迭代** | `7d482c6` | 12-08 13:32 | 统一浏览器来源展示为 `"Web Browser"`（兼容旧库记录），强化 Firefox URL 提取（`AXWebArea.AXURL` + 三级优先窗口 BFS + 无协议头 URL 识别） | 99 |
+
+---
+
+### 五、关键技术裁定与环境踩坑记录
+
+本机仅安装 **Apple Command Line Tools（Swift 6.4.2，无 `Xcode.app`）**，开发过程中解决了 3 个极具参考价值的纯 CLT 工具链坑：
+
+1. **Swift Testing 宏插件查找（Task 1）**：CLT 6.4.2 下 `swiftbuild` 编译 `import Testing` 目标时未自动传递 `TestingMacros` 插件目录。在 `Package.swift` 中为测试目标加入带条件守卫的 `testSwiftSettings`（仅在非 Xcode `.app` 的 CLT 环境下启用 `-plugin-path /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing`），不影响库产物与 Xcode 打开工程。
+2. **CLT 默认 `MacOSX27.2.sdk` 缺少 `SwiftUIMacros`（Task 7）**：`MacOSX27.2.sdk` 将 SwiftUI `@State` 改为依赖未随 CLT 分发的 `SwiftUIMacros.StateMacro`。改用同目录自带的 `SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk` 后 SwiftUI 全量目标编译通过，并已写入 `scripts/bundle-app.sh` 自动检测逻辑。
+3. **`KeyboardShortcuts` 2.4.0 的 `#Preview` 宏依赖（Task 7 — Ruling 4）**：上游 `Recorder.swift:172-185` 的 3 处 `#Preview` 依赖 Xcode 专属的 `PreviewsMacros` 插件。采取最小改动方案：将 MIT 协议的 `KeyboardShortcuts` 2.4.0（约 168 KB，保留完整 `license`）精简本地化到 `Packages/KeyboardShortcuts/`，仅移除该 3 处 `#Preview` 并对齐 `swift-tools-version: 5.10`。同时在 `scripts/bundle-app.sh` 中将 `GRDB_GRDB.bundle` 与 `KeyboardShortcuts_KeyboardShortcuts.bundle` 复制到 `JustHighlights.app/Contents/Resources/`，确保打包运行 `Bundle.module` 零崩溃。
+
+---
+
+### 六、审查与真机实测捕获的高价值问题回顾
+
+双独立审查机制与真机实测总共提前拦截了 **13 个真实运行时/体验缺陷**：
+
+* **单 Task 审查阶段（4 项）**：
+  * 引导窗 `orderOut` 未解绑 `contentView` 且无 `windowWillClose` 代理，导致 1 秒 `AXIsProcessTrusted()` 轮询任务关闭后仍永久泄漏；
+  * `QuickNotePanel` 在 `performKeyEquivalent` 无条件截获 `Esc`，导致中文输入法候选窗按 `Esc` 时直接关窗丢弃笔记；
+  * `MenuBarItemButtonStyle` 直接在 `ButtonStyle` 上声明 `@State` 导致悬停高亮失效与运行时警告；
+  * `MainWindowView` 的 `LibraryRevisionBridge` 与 `@StateObject` 实例分裂导致冗余刷新。
+* **双模型（`inherit` + `pro`）盲审交叉全局审查阶段（8 项）**：
+  * **[Critical]** `CaptureCoordinator` Swift Actor 在 `await textExtractor` 轮询剪贴板（最长 250ms）期间可重入，快速连按快捷键可能将临时文本当原剪贴板覆盖备份；已加 `isCapturing` 保护与并发回归单测。
+  * **[Important]** `WindowGroup(id: "main")` 每次点「打开主窗口」/ `⌘0` 都新建重复窗口 → 改为单实例 `Window("JustHighlights", id: "main")`。
+  * **[Important]** `LibraryViewModel` 注册 `UndoManager` 闭包强捕获 `undoManager` 造成引用循环 → 改为 `[weak undoManager]` 并补充筛选状态下的选区裁剪。
+  * **[Important]** `HighlightInspectorView` 外部删除后 flush 弹错误提示、清空正文自动保存空串、`Copy Markdown` 复制到防抖前旧内容、改回原值未取消防抖 → 全部修复。
+  * **[Important]** `LiveAppleScriptRunner` 持有 `OSAllocatedUnfairLock` 跨阻塞 IPC + Safari/Chromium `missing value` 触发 `-1700` 错误 → 改用 `NSLock` 并在 AppleScript 内先判空再拼接。
+  * **[Important]** 多词混搜含 1–2 字词（如 `"Go concurrency"`、`"系统 设计"`）退化为精确连续短语导致 0 命中 → 拆分为 `>=3` 字 FTS5 + `<3` 字 `LIKE` 联合匹配。
+  * **[Important]** Toast 点「撤销」删掉新来源唯一高亮后残留 `(0)` 条幽灵来源 → 新增 `deleteHighlightAndPruneEmptySource(id:)` 仅在 Toast 撤销时清理空来源。
+  * **[Important]** `Packages/KeyboardShortcuts/Package.swift` 声明 `6.1` 与 `README.md` 的 `5.10+` 冲突 → 统一对齐为 `Swift 5.10+`。
+* **首次真机实测阶段（2 项）**：
+  * **网页来源展示去具体浏览器化**：同一网页在 Chrome 与 Safari 捕获归并后显示首次建源的 `"Google Chrome"` 造成困惑；根据用户反馈将所有网页来源统一展示与导出为 `"Web Browser"`（PDF 与桌面应用保留原应用名）。
+  * **Firefox URL 提取失败**：因跳过 `AXWebArea`、默认隐藏 `https://` 前缀及标签页过多耗尽 BFS 配额导致降级分源；升级为优先回溯 `AXWebArea.AXURL` + 三级优先窗口 BFS + 无协议头域名补全，并兼容 Firefox 正式版 / Developer Edition / Nightly。
+
+---
+
+### 七、后续演进候选（Backlog）
+
+以下低优先级优化与增强已记录，留待 v1.1 / v2 按需推进：
+
+1. **体验与代码润色**：
+   * 抽取 4 处视图共用的 `"yyyy-MM-dd HH:mm"` `DateFormatter` 为单一内部工具；
+   * Firefox 嵌套 `<iframe>` 场景下，Path 1 `AXWebArea` 回溯取最外层而非首个 `AXWebArea` URL；Path 2 工具栏中优先 `urlbar-input` 再降级普通工具栏输入框；
+   * `MainWindowView` 中 `bannerNotice` 改用结构化 `(message, isError)` 替代字符串前缀判断；
+   * 补充自定义应用图标（`.icns`）与看板悬浮反馈区分同源/跨源状态。
+2. **分发与长期使用**：
+   * 在本机钥匙串配置固定自签名证书（`CODESIGN_IDENTITY="JustHighlights Dev" ./scripts/bundle-app.sh`），避免后续重编反复重新勾选辅助功能权限；
+   * 开源发布阶段接入 GitHub Releases、Homebrew Cask 及（可选）Apple Developer ID 公证（Notarization）。
+3. **推送远程**：当前本地 `main` 领先 `origin/main` 17 个提交，待确认后即可 `git push origin main`。
