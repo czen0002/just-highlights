@@ -31,6 +31,7 @@ public final class AppState: ObservableObject {
     @Published public var shouldPresentOnboarding: Bool
 
     public var onRequestOnboarding: (() -> Void)?
+    public var onOpenMainWindow: (() -> Void)?
 
     private let accessibility: any AccessibilityClient
     private let hotkeyService: any HotkeyServicing
@@ -158,6 +159,15 @@ public final class AppState: ObservableObject {
     public func triggerCapture(mode: CaptureMode) async {
         let event = await coordinator.handleCapture(mode: mode)
         handleCaptureEvent(event)
+    }
+
+    @discardableResult
+    public func handleApplicationReopen(hasVisibleWindows: Bool) -> Bool {
+        guard !hasVisibleWindows, let onOpenMainWindow else {
+            return true
+        }
+        onOpenMainWindow()
+        return false
     }
 
     // MARK: - Capture Event Handling
