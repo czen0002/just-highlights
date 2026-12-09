@@ -107,6 +107,71 @@ struct MainWindowLayoutAlignmentTests {
         )
     }
 
+    @Test("bundle-app.sh resolves deployment target from Info.plist and active SDK version from SDKROOT")
+    func bundleAppResolvesActiveMacOSSDKVersion() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let scriptURL = repoRoot.appendingPathComponent("scripts/bundle-app.sh")
+        let infoPlistURL = repoRoot.appendingPathComponent("AppSupport/Info.plist")
+
+        let plistData = try Data(contentsOf: infoPlistURL)
+        let plist = try #require(
+            try PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any]
+        )
+        let expectedMinOS = try #require(plist["LSMinimumSystemVersion"] as? String)
+
+        // Create a temporary fake SDK directory with SDKSettings.json to verify deterministic SDK resolution.
+        let tempSDKDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("justhighlights-sdk-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempSDKDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempSDKDir) }
+
+        let settingsJSON = Data(#"{"Version":"26.5"}"#.utf8)
+        try settingsJSON.write(to: tempSDKDir.appendingPathComponent("SDKSettings.json"))
+
+        let stdoutURL = tempSDKDir.appendingPathComponent("stdout.txt")
+        let stderrURL = tempSDKDir.appendingPathComponent("stderr.txt")
+        FileManager.default.createFile(atPath: stdoutURL.path, contents: nil)
+        FileManager.default.createFile(atPath: stderrURL.path, contents: nil)
+        let stdoutHandle = try FileHandle(forWritingTo: stdoutURL)
+        let stderrHandle = try FileHandle(forWritingTo: stderrURL)
+        defer {
+            try? stdoutHandle.close()
+            try? stderrHandle.close()
+        }
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/bash")
+        process.arguments = [scriptURL.path, "--print-platform-version"]
+        var env = ProcessInfo.processInfo.environment
+        env["SDKROOT"] = tempSDKDir.path
+        process.environment = env
+        process.standardOutput = stdoutHandle
+        process.standardError = stderrHandle
+
+        try process.run()
+        process.waitUntilExit()
+        try stdoutHandle.close()
+        try stderrHandle.close()
+
+        let stdout = String(
+            decoding: try Data(contentsOf: stdoutURL),
+            as: UTF8.self
+        ).trimmingCharacters(in: .whitespacesAndNewlines)
+        let stderr = String(
+            decoding: try Data(contentsOf: stderrURL),
+            as: UTF8.self
+        ).trimmingCharacters(in: .whitespacesAndNewlines)
+
+        #expect(
+            process.terminationStatus == 0,
+            "bundle-app.sh --print-platform-version failed with status \(process.terminationStatus): \(stderr)"
+        )
+        #expect(stdout == "minos=\(expectedMinOS) sdk=26.5")
+    }
+
     // MARK: - SwiftUI Modifier Inspection Helpers
 
     private func collectModifiers(in root: Any, matchingTypeNameContaining needle: String, depth: Int = 0) -> [Any] {
