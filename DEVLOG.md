@@ -133,3 +133,26 @@
   * 按项目轻量 Bug 修复流程在独立 worktree（`fix/dock-reopen`）经 TDD 实现与独立 Reviewer 审查通过，并完成本机真机实测后快进合入 `main`。
   * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**102 / 102 全部通过**，零项目编译警告。
   * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app` 并通过 `codesign --verify --deep --strict`。
+
+---
+
+## v1.0.2 修复记录（2026-12-09）
+
+### 修复：主窗口左中右三栏边界在非全屏与全屏模式下未对齐（`5833eb1`、`809195e`、`ec158cf`）
+
+* **问题现象**：
+  * 主窗口顶部标题栏区域，中栏白色标题栏色块向左突出覆盖左–中分割线约 `2–3pt`、右侧提前截断与中–右分割线之间露出约 `3pt` 竖缝，且右栏顶部未显示一致的标题栏背景；进入全屏模式后同样在顶部工具栏出现三栏错位白条。
+  * 选中高亮时，中栏 `headerBar` 与右栏 `actionToolbar` 下方的水平 `Divider()` 存在高度差，未能连成一条直线。
+* **根因**：
+  * SwiftPM（`swiftbuild`）打包 `JustHighlightsApp` 时在 Mach-O `LC_BUILD_VERSION` 中写入了 `minos 14.0, sdk 14.0`（而非实际构建 SDK 版本 `26.5`），导致 macOS 27.2.1 以旧版兼容模式渲染 `NavigationSplitView(...).inspector(...)`：兼容层下 `NSSplitDividerView` 宽 `4pt`（可视 1pt 竖线位于右缘），而 `NSTitlebarView` 仍按旧逻辑将中栏 `NSTitlebarBackgroundView` 整体左偏 `3pt`；在全屏模式下 `NSToolbarFullScreenWindow` 会忽略 `titlebarAppearsTransparent = true` 重新绘制不透明标题栏，使该兼容层偏移再次暴露。
+  * 中栏 `headerBar`（双行标题 + 垂直 padding，约 `50pt`）与右栏 `actionToolbar`（单行按钮 + 垂直 padding，约 `39pt`）未统一高度，导致下方分割线错位。
+* **修复方案**：
+  * `Sources/JustHighlightsUI/Views/MainWindowView.swift`：在 `NavigationSplitView(...).inspector(...)` 容器添加 `.toolbarBackground(.hidden, for: .windowToolbar)`（保持 `.inspector` 挂在 `NavigationSplitView` 上，窗口标题限定在中栏）；新增共享常量 `MainWindowLayout.paneHeaderHeight = 52` 并固定 `headerBar` 高度。
+  * `Sources/JustHighlightsUI/Views/HighlightInspectorView.swift`：将 `actionToolbar(for:)` 同步固定为 `MainWindowLayout.paneHeaderHeight`，使中/右栏水平 `Divider()` 精确对齐。
+  * `scripts/bundle-app.sh`：动态从 `AppSupport/Info.plist` 读取 `LSMinimumSystemVersion` 与当前活跃 SDK 的 `Version`（支持 `SDKSettings.json` / `SDKSettings.plist` / `xcrun --show-sdk-version`），链接时显式传入 `-Xlinker -platform_version -Xlinker macos -Xlinker <minos> -Xlinker <sdk>` 并在 `codesign` 前以 `otool -l` 强校验 `LC_BUILD_VERSION`（同时支持 `--print-platform-version` 供单测校验）。
+  * `AppSupport/Info.plist`：版本号升级为 `1.0.2`（`CFBundleVersion` 升至 `3`）。
+  * `Tests/JustHighlightsUITests/MainWindowLayoutAlignmentTests.swift`：新增 4 条 TDD 回归测试，覆盖窗口工具栏透明背景修饰、中/右栏水平分割线对齐、双行标题防裁切以及 `bundle-app.sh` SDK 版本解析。
+* **验证状态**：
+  * 按项目轻量 Bug 修复流程在独立 worktree（`fix/splitview-toolbar-alignment`）完成两轮 TDD 实现与全新独立 Reviewer 审查通过，经本机浅色/深色、非全屏与全屏真机实测验收后快进合入 `main`，并已清理临时 worktree 与修复分支。
+  * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**106 / 106 全部通过**，零项目 Swift 编译警告。
+  * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.0.2` build `3`，`LC_BUILD_VERSION: minos 14.0, sdk 26.5`），并通过 `codesign --verify --deep --strict`。
