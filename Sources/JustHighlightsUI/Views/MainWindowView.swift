@@ -2,6 +2,10 @@ import CoreModel
 import Storage
 import SwiftUI
 
+enum MainWindowLayout {
+    static let paneHeaderHeight: CGFloat = 52
+}
+
 public struct MainWindowView: View {
     @ObservedObject private var appState: AppState
     @StateObject private var session: MainWindowSession
@@ -20,7 +24,7 @@ public struct MainWindowView: View {
     }
 }
 
-private struct MainWindowContentView: View {
+struct MainWindowContentView: View {
     @ObservedObject var appState: AppState
     @ObservedObject var vm: LibraryViewModel
     let revisionBridge: LibraryRevisionBridge
@@ -36,6 +40,7 @@ private struct MainWindowContentView: View {
             HighlightInspectorView(vm: vm)
                 .inspectorColumnWidth(min: 280, ideal: 330, max: 440)
         }
+        .toolbarBackground(.hidden, for: .windowToolbar)
         .frame(minWidth: 840, minHeight: 540)
         .onAppear {
             vm.reload()
@@ -141,7 +146,7 @@ private struct MainWindowContentView: View {
             }
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .frame(height: MainWindowLayout.paneHeaderHeight)
     }
 
     private var searchField: some View {

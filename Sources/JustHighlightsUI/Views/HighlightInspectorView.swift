@@ -173,7 +173,7 @@ public struct HighlightInspectorView: View {
             .accessibilityLabel("Delete")
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .frame(height: MainWindowLayout.paneHeaderHeight)
     }
 
     private func quoteSection(for detail: HighlightDetail) -> some View {
