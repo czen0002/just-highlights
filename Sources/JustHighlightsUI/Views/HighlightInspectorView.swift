@@ -22,6 +22,7 @@ public struct HighlightInspectorView: View {
     @State private var sourceSaveTask: Task<Void, Never>?
     @State private var copiedFeedback: Bool = false
     @State private var isConfirmingDelete: Bool = false
+    @State private var pendingBatchDeleteIDs: Set<UUID>?
 
     public init(vm: LibraryViewModel) {
         self.vm = vm
@@ -54,6 +55,28 @@ public struct HighlightInspectorView: View {
         }
         .onDisappear {
             flushPendingEdits()
+        }
+        .alert(
+            "删除所选高亮",
+            isPresented: Binding(
+                get: { pendingBatchDeleteIDs != nil },
+                set: { presented in
+                    if !presented {
+                        pendingBatchDeleteIDs = nil
+                    }
+                }
+            ),
+            presenting: pendingBatchDeleteIDs
+        ) { ids in
+            Button("取消", role: .cancel) {
+                pendingBatchDeleteIDs = nil
+            }
+            Button("删除", role: .destructive) {
+                pendingBatchDeleteIDs = nil
+                vm.deleteHighlights(ids: ids)
+            }
+        } message: { ids in
+            Text("确定要删除所选的 \(ids.count) 条高亮吗？此操作无法撤销。")
         }
     }
 
@@ -103,6 +126,13 @@ public struct HighlightInspectorView: View {
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 230)
             }
+
+            Button("删除所选高亮", role: .destructive) {
+                let snapshot = vm.selectedHighlightIDs
+                guard snapshot.count > 1 else { return }
+                pendingBatchDeleteIDs = snapshot
+            }
+            .buttonStyle(.bordered)
         }
         .padding(24)
     }

@@ -500,6 +500,93 @@ struct LibraryViewModelAndBoardTests {
         vm.updateHighlight(id: UUID(), quote: "Deleted", note: "", tagNames: [], ignoreNotFound: false)
         #expect(vm.bannerNotice == "保存高亮失败：找不到指定的高亮记录")
     }
+
+    @Test("deleteHighlights removes cross-source selection, refreshes state, and fires onMutation once")
+    func batchDeleteHighlightsUpdatesStateSelectionAndMutationOnce() throws {
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let s1 = CapturedSource(kind: .web, title: "Site A", url: "https://a.example.com", filePath: nil, appName: "Safari", appBundleID: "safari", canonicalKey: "web:https://a.example.com")
+        let s2 = CapturedSource(kind: .pdf, title: "Doc B.pdf", url: nil, filePath: "/b.pdf", appName: "Preview", appBundleID: "preview", canonicalKey: "file:/b.pdf")
+
+        let h1 = try repo.saveCaptured(CapturedPayload(quote: "A1", source: s1, capturedAt: Date(timeIntervalSince1970: 10)), note: "n1", tagNames: ["alpha"])
+        let h2 = try repo.saveCaptured(CapturedPayload(quote: "A2", source: s1, capturedAt: Date(timeIntervalSince1970: 20)), note: "", tagNames: ["alpha"])
+        let h3 = try repo.saveCaptured(CapturedPayload(quote: "B1", source: s2, capturedAt: Date(timeIntervalSince1970: 30)), note: "", tagNames: ["beta"])
+        let h4 = try repo.saveCaptured(CapturedPayload(quote: "B2", source: s2, capturedAt: Date(timeIntervalSince1970: 40)), note: "n4", tagNames: ["beta"])
+
+        var mutationCount = 0
+        let vm = LibraryViewModel(repository: repo, onMutation: {
+            mutationCount += 1
+        })
+        vm.reload()
+        vm.selectedHighlightIDs = [h1.id, h3.id, h4.id]
+
+        vm.deleteHighlights(ids: [h1.id, h3.id])
+
+        #expect(mutationCount == 1)
+        #expect(vm.bannerNotice == nil)
+        #expect(Set(vm.highlights.map(\.id)) == Set([h2.id, h4.id]))
+        #expect(vm.selectedHighlightIDs == [h4.id])
+        #expect(vm.counts == (all: 2, unannotated: 1))
+        #expect(vm.sources.first(where: { $0.id == h1.source.id })?.highlightCount == 1)
+        #expect(vm.sources.first(where: { $0.id == h3.source.id })?.highlightCount == 1)
+    }
+
+    @Test("deleteHighlights resets active tag filter when orphan tag is pruned and ignores empty set")
+    func batchDeleteHighlightsResetsRemovedTagFilterAndIgnoresEmptySet() throws {
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let src = CapturedSource(kind: .web, title: "Guide", url: "https://guide.example.com", filePath: nil, appName: "Safari", appBundleID: "safari", canonicalKey: "web:https://guide.example.com")
+
+        let h1 = try repo.saveCaptured(CapturedPayload(quote: "Tagged 1", source: src, capturedAt: Date(timeIntervalSince1970: 10)), note: "", tagNames: ["ephemeral"])
+        let h2 = try repo.saveCaptured(CapturedPayload(quote: "Tagged 2", source: src, capturedAt: Date(timeIntervalSince1970: 20)), note: "", tagNames: ["ephemeral"])
+        let h3 = try repo.saveCaptured(CapturedPayload(quote: "Other", source: src, capturedAt: Date(timeIntervalSince1970: 30)), note: "", tagNames: ["keeper"])
+
+        var mutationCount = 0
+        let vm = LibraryViewModel(repository: repo, onMutation: {
+            mutationCount += 1
+        })
+        vm.reload()
+
+        // Empty set does nothing and does not notify mutation hook
+        vm.deleteHighlights(ids: [])
+        #expect(mutationCount == 0)
+        #expect(vm.highlights.count == 3)
+
+        let ephemeralTagID = try #require(vm.tags.first(where: { $0.tag.normalizedName == "ephemeral" })?.id)
+        vm.filter = .tag(ephemeralTagID)
+        vm.reload()
+        #expect(Set(vm.highlights.map(\.id)) == Set([h1.id, h2.id]))
+
+        vm.selectedHighlightIDs = [h1.id, h2.id]
+        vm.deleteHighlights(ids: [h1.id, h2.id])
+
+        #expect(mutationCount == 1)
+        #expect(vm.filter == .all)
+        #expect(vm.tags.map(\.tag.normalizedName) == ["keeper"])
+        #expect(vm.highlights.map(\.id) == [h3.id])
+        #expect(vm.selectedHighlightIDs.isEmpty)
+    }
+
+    @Test("deleteHighlights sets error banner and preserves selection when repository throws")
+    func batchDeleteHighlightsSetsBannerNoticeOnFailure() throws {
+        let inner = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let src = CapturedSource(kind: .web, title: "Guide", url: "https://fail.example.com", filePath: nil, appName: "Safari", appBundleID: "safari", canonicalKey: "web:https://fail.example.com")
+        let h1 = try inner.saveCaptured(CapturedPayload(quote: "Q1", source: src, capturedAt: Date(timeIntervalSince1970: 10)), note: "", tagNames: [])
+        let h2 = try inner.saveCaptured(CapturedPayload(quote: "Q2", source: src, capturedAt: Date(timeIntervalSince1970: 20)), note: "", tagNames: [])
+
+        let failingRepo = FailingDeleteRepository(inner: inner)
+        var mutationCount = 0
+        let vm = LibraryViewModel(repository: failingRepo, onMutation: {
+            mutationCount += 1
+        })
+        vm.reload()
+        vm.selectedHighlightIDs = [h1.id, h2.id]
+
+        vm.deleteHighlights(ids: [h1.id, h2.id])
+
+        #expect(mutationCount == 0)
+        #expect(vm.bannerNotice?.hasPrefix("删除高亮失败：") == true)
+        #expect(vm.selectedHighlightIDs == [h1.id, h2.id])
+        #expect(vm.highlights.count == 2)
+    }
 }
 
 private struct StubAccessibilityClient: AccessibilityClient, Sendable {
@@ -535,4 +622,96 @@ private struct StubSourceResolver: SourceResolving, Sendable {
 
 private struct StubHotkeyService: HotkeyServicing, Sendable {
     @MainActor func register(onTrigger: @escaping @Sendable (CaptureMode) -> Void) {}
+}
+
+private struct FailingDeleteRepository: HighlightRepository, Sendable {
+    private enum SimulatedFailure: Error, LocalizedError, Sendable {
+        case deleteFailed
+
+        var errorDescription: String? {
+            "模拟删除失败"
+        }
+    }
+
+    let inner: any HighlightRepository
+
+    func saveCaptured(_ payload: CapturedPayload, note: String, tagNames: [String]) throws -> HighlightDetail {
+        try inner.saveCaptured(payload, note: note, tagNames: tagNames)
+    }
+
+    func fetchHighlights(filter: HighlightFilter, searchQuery: String) throws -> [HighlightDetail] {
+        try inner.fetchHighlights(filter: filter, searchQuery: searchQuery)
+    }
+
+    func fetchHighlight(id: UUID) throws -> HighlightDetail? {
+        try inner.fetchHighlight(id: id)
+    }
+
+    func fetchRecentHighlights(limit: Int) throws -> [HighlightDetail] {
+        try inner.fetchRecentHighlights(limit: limit)
+    }
+
+    func updateHighlight(id: UUID, quote: String, note: String, tagNames: [String]) throws -> HighlightDetail {
+        try inner.updateHighlight(id: id, quote: quote, note: note, tagNames: tagNames)
+    }
+
+    func deleteHighlight(id: UUID) throws {
+        throw SimulatedFailure.deleteFailed
+    }
+
+    func deleteHighlights(ids: Set<UUID>) throws {
+        throw SimulatedFailure.deleteFailed
+    }
+
+    func deleteHighlightAndPruneEmptySource(id: UUID) throws {
+        try inner.deleteHighlightAndPruneEmptySource(id: id)
+    }
+
+    func fetchSourceSummaries() throws -> [SourceSummary] {
+        try inner.fetchSourceSummaries()
+    }
+
+    func fetchTagSummaries() throws -> [TagSummary] {
+        try inner.fetchTagSummaries()
+    }
+
+    func fetchCounts() throws -> (all: Int, unannotated: Int) {
+        try inner.fetchCounts()
+    }
+
+    func renameSource(id: UUID, newTitle: String) throws {
+        try inner.renameSource(id: id, newTitle: newTitle)
+    }
+
+    func updateSourceMetadata(id: UUID, title: String, url: String?, filePath: String?) throws {
+        try inner.updateSourceMetadata(id: id, title: title, url: url, filePath: filePath)
+    }
+
+    func resolveLocalFile(sourceID: UUID) throws -> LocalFileResolution {
+        try inner.resolveLocalFile(sourceID: sourceID)
+    }
+
+    func relocateSourceFile(id: UUID, newPath: String) throws -> Source {
+        try inner.relocateSourceFile(id: id, newPath: newPath)
+    }
+
+    func mergeSources(from sourceID: UUID, into targetSourceID: UUID) throws {
+        try inner.mergeSources(from: sourceID, into: targetSourceID)
+    }
+
+    func deleteSource(id: UUID) throws {
+        try inner.deleteSource(id: id)
+    }
+
+    func mergeHighlightsDrag(targetID: UUID, droppedID: UUID) throws -> (merged: HighlightDetail, snapshot: HighlightMergeSnapshot) {
+        try inner.mergeHighlightsDrag(targetID: targetID, droppedID: droppedID)
+    }
+
+    func mergeHighlightsSelection(ids: [UUID]) throws -> (merged: HighlightDetail, snapshot: HighlightMergeSnapshot) {
+        try inner.mergeHighlightsSelection(ids: ids)
+    }
+
+    func restoreMergeSnapshot(_ snapshot: HighlightMergeSnapshot) throws -> [HighlightDetail] {
+        try inner.restoreMergeSnapshot(snapshot)
+    }
 }

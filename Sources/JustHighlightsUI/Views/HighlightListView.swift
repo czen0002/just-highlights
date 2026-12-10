@@ -6,45 +6,74 @@ public struct HighlightListView: View {
     @ObservedObject private var vm: LibraryViewModel
     @Environment(\.undoManager) private var undoManager
 
+    @State private var pendingDeleteIDs: Set<UUID> = []
+    @State private var isConfirmingDelete: Bool = false
+
     public init(vm: LibraryViewModel) {
         self.vm = vm
     }
 
     public var body: some View {
-        if vm.highlights.isEmpty {
-            emptyStateView
-        } else {
-            List(vm.highlights, selection: $vm.selectedHighlightIDs) { detail in
-                HighlightListCardView(
-                    detail: detail,
-                    showSourceSubtitle: !vm.isSingleSourceFilter,
-                    isSelected: vm.selectedHighlightIDs.contains(detail.id)
-                )
-                .tag(detail.id)
-                .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 5, leading: 14, bottom: 5, trailing: 14))
-                .listRowBackground(Color.clear)
+        Group {
+            if vm.highlights.isEmpty {
+                emptyStateView
+            } else {
+                List(vm.highlights, selection: $vm.selectedHighlightIDs) { detail in
+                    HighlightListCardView(
+                        detail: detail,
+                        showSourceSubtitle: !vm.isSingleSourceFilter,
+                        isSelected: vm.selectedHighlightIDs.contains(detail.id)
+                    )
+                    .tag(detail.id)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 5, leading: 14, bottom: 5, trailing: 14))
+                    .listRowBackground(Color.clear)
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .contextMenu(forSelectionType: UUID.self) { selectedIDs in
+                    Button("合并所选高亮") {
+                        vm.selectedHighlightIDs = selectedIDs
+                        vm.mergeSelected(undoManager: undoManager)
+                    }
+                    .disabled(!vm.canMerge(ids: selectedIDs))
+
+                    if selectedIDs.count == 1, let id = selectedIDs.first {
+                        Divider()
+
+                        Button("Copy Text") {
+                            _ = vm.copyHighlightText(id: id)
+                        }
+
+                        Button("删除高亮", role: .destructive) {
+                            pendingDeleteIDs = [id]
+                            isConfirmingDelete = true
+                        }
+                    } else if selectedIDs.count > 1 {
+                        Divider()
+
+                        Button("删除所选高亮", role: .destructive) {
+                            pendingDeleteIDs = selectedIDs
+                            isConfirmingDelete = true
+                        }
+                    }
+                }
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .contextMenu(forSelectionType: UUID.self) { selectedIDs in
-                Button("合并所选高亮") {
-                    vm.selectedHighlightIDs = selectedIDs
-                    vm.mergeSelected(undoManager: undoManager)
-                }
-                .disabled(!vm.canMerge(ids: selectedIDs))
-
-                if selectedIDs.count == 1, let id = selectedIDs.first {
-                    Divider()
-
-                    Button("Copy Text") {
-                        _ = vm.copyHighlightText(id: id)
-                    }
-
-                    Button("删除高亮", role: .destructive) {
-                        vm.deleteHighlight(id: id)
-                    }
-                }
+        }
+        .alert(
+            pendingDeleteIDs.count > 1 ? "删除所选高亮" : "删除高亮",
+            isPresented: $isConfirmingDelete
+        ) {
+            Button("取消", role: .cancel) {}
+            Button("删除", role: .destructive) {
+                let ids = pendingDeleteIDs
+                vm.deleteHighlights(ids: ids)
+            }
+        } message: {
+            if pendingDeleteIDs.count > 1 {
+                Text("确定要删除所选的 \(pendingDeleteIDs.count) 条高亮吗？此操作无法撤销。")
+            } else {
+                Text("确定要删除这条高亮吗？此操作无法撤销。")
             }
         }
     }

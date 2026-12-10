@@ -8,6 +8,7 @@ public struct BoardGridView: View {
 
     @State private var targetedHighlightID: UUID?
     @State private var editingHighlight: HighlightDetail?
+    @State private var deletingHighlightID: UUID?
 
     private let columns = [
         GridItem(.adaptive(minimum: 260, maximum: 360), spacing: 16)
@@ -50,7 +51,7 @@ public struct BoardGridView: View {
                                     Divider()
 
                                     Button("删除高亮", role: .destructive) {
-                                        vm.deleteHighlight(id: detail.id)
+                                        deletingHighlightID = detail.id
                                     }
                                 }
                                 .draggable(detail.id.uuidString)
@@ -82,6 +83,28 @@ public struct BoardGridView: View {
                     tagNames: tagNames
                 )
             }
+        }
+        .alert(
+            "删除高亮",
+            isPresented: Binding(
+                get: { deletingHighlightID != nil },
+                set: { presented in
+                    if !presented {
+                        deletingHighlightID = nil
+                    }
+                }
+            ),
+            presenting: deletingHighlightID
+        ) { highlightID in
+            Button("取消", role: .cancel) {
+                deletingHighlightID = nil
+            }
+            Button("删除", role: .destructive) {
+                deletingHighlightID = nil
+                vm.deleteHighlight(id: highlightID)
+            }
+        } message: { _ in
+            Text("确定要删除这条高亮吗？此操作无法撤销。")
         }
     }
 

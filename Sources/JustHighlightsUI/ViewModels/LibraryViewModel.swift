@@ -260,9 +260,14 @@ public final class LibraryViewModel: ObservableObject {
     }
 
     public func deleteHighlight(id: UUID) {
+        deleteHighlights(ids: [id])
+    }
+
+    public func deleteHighlights(ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
         do {
-            try repository.deleteHighlight(id: id)
-            selectedHighlightIDs.remove(id)
+            try repository.deleteHighlights(ids: ids)
+            selectedHighlightIDs.subtract(ids)
             reload()
             onMutation?()
         } catch {
