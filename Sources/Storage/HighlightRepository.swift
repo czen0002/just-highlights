@@ -32,11 +32,20 @@ public enum HighlightFilter: Hashable, Sendable {
     case tag(UUID)
 }
 
+public enum LocalFileResolution: Equatable, Sendable {
+    case noFilePath
+    case available(path: String)
+    case relocated(oldPath: String, newPath: String)
+    case missing(lastKnownPath: String)
+}
+
 public enum StorageError: Error, LocalizedError, Equatable, Sendable {
     case highlightNotFound(UUID)
     case sourceNotFound(UUID)
     case invalidUUID(String)
     case invalidSourceKind(String)
+    case duplicateSourceCanonicalKey(String)
+    case invalidLocalFilePath(String)
     case notImplemented(String)
 
     public var errorDescription: String? {
@@ -49,6 +58,10 @@ public enum StorageError: Error, LocalizedError, Equatable, Sendable {
             return "无效的标识符：\(raw)"
         case .invalidSourceKind(let raw):
             return "无效的来源类型：\(raw)"
+        case .duplicateSourceCanonicalKey:
+            return "该本地文件已对应另一个来源，请在左侧使用「合并到其他来源…」整合高亮"
+        case .invalidLocalFilePath:
+            return "所选本地文件不存在或无法访问"
         case .notImplemented(let feature):
             return "功能尚未实现：\(feature)"
         }
@@ -68,6 +81,8 @@ public protocol HighlightRepository: Sendable {
     func fetchCounts() throws -> (all: Int, unannotated: Int)
     func renameSource(id: UUID, newTitle: String) throws
     func updateSourceMetadata(id: UUID, title: String, url: String?, filePath: String?) throws
+    func resolveLocalFile(sourceID: UUID) throws -> LocalFileResolution
+    func relocateSourceFile(id: UUID, newPath: String) throws -> Source
     func mergeSources(from sourceID: UUID, into targetSourceID: UUID) throws
     func deleteSource(id: UUID) throws
     func mergeHighlightsDrag(targetID: UUID, droppedID: UUID) throws -> (merged: HighlightDetail, snapshot: HighlightMergeSnapshot)

@@ -175,6 +175,14 @@ private final class FailingSaveRepository: HighlightRepository, Sendable {
         try inner.updateSourceMetadata(id: id, title: title, url: url, filePath: filePath)
     }
 
+    func resolveLocalFile(sourceID: UUID) throws -> LocalFileResolution {
+        try inner.resolveLocalFile(sourceID: sourceID)
+    }
+
+    func relocateSourceFile(id: UUID, newPath: String) throws -> Source {
+        try inner.relocateSourceFile(id: id, newPath: newPath)
+    }
+
     func mergeSources(from sourceID: UUID, into targetSourceID: UUID) throws {
         try inner.mergeSources(from: sourceID, into: targetSourceID)
     }

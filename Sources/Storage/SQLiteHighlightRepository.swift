@@ -4,9 +4,14 @@ import GRDB
 
 public final class SQLiteHighlightRepository: HighlightRepository, Sendable {
     internal let dbWriter: any DatabaseWriter
+    private let fileTracker: any LocalFileTracking
 
-    public init(dbWriter: any DatabaseWriter) {
+    public init(
+        dbWriter: any DatabaseWriter,
+        fileTracker: any LocalFileTracking = LiveLocalFileTracker()
+    ) {
         self.dbWriter = dbWriter
+        self.fileTracker = fileTracker
     }
 
     // MARK: - Capture & CRUD
@@ -259,6 +264,7 @@ public final class SQLiteHighlightRepository: HighlightRepository, Sendable {
                     s.title AS s_title,
                     s.url AS s_url,
                     s.file_path AS s_file_path,
+                    s.file_bookmark AS s_file_bookmark,
                     s.app_name AS s_app_name,
                     s.app_bundle_id AS s_app_bundle_id,
                     s.created_at AS s_created_at,
@@ -343,19 +349,217 @@ public final class SQLiteHighlightRepository: HighlightRepository, Sendable {
         filePath: String?
     ) throws {
         try dbWriter.write { db in
-            guard try fetchSource(db, id: id) != nil else {
+            guard let existing = try fetchSource(db, id: id) else {
                 throw StorageError.sourceNotFound(id)
             }
+            let now = Date()
+
+            if existing.kind == .pdf {
+                let existingNormalizedPath = normalizedMetadataFilePath(existing.filePath)
+                let incomingNormalizedPath = normalizedMetadataFilePath(filePath)
+
+                if existingNormalizedPath != incomingNormalizedPath {
+                    if let newPath = incomingNormalizedPath {
+                        let newCanonicalKey = URLNormalizer.canonicalKey(
+                            kind: .pdf,
+                            url: nil,
+                            filePath: newPath,
+                            appBundleID: existing.appBundleID,
+                            cleanedTitle: title
+                        )
+                        if try hasOtherSource(db, withCanonicalKey: newCanonicalKey, excludingID: id) {
+                            throw StorageError.duplicateSourceCanonicalKey(newCanonicalKey)
+                        }
+                        let newBookmark = fileTracker.createBookmark(forPath: newPath)
+                        try db.execute(
+                            sql: """
+                            UPDATE sources
+                            SET title = ?, url = ?, file_path = ?, file_bookmark = ?, canonical_key = ?, updated_at = ?
+                            WHERE id = ?
+                            """,
+                            arguments: [
+                                title,
+                                url,
+                                newPath,
+                                newBookmark,
+                                newCanonicalKey,
+                                now.timeIntervalSince1970,
+                                id.uuidString
+                            ]
+                        )
+                    } else {
+                        let fallbackKey = URLNormalizer.canonicalKey(
+                            kind: .pdf,
+                            url: nil,
+                            filePath: nil,
+                            appBundleID: existing.appBundleID,
+                            cleanedTitle: title
+                        )
+                        let hasCollision = try hasOtherSource(
+                            db,
+                            withCanonicalKey: fallbackKey,
+                            excludingID: id
+                        )
+                        let nextCanonicalKey = hasCollision ? existing.canonicalKey : fallbackKey
+                        try db.execute(
+                            sql: """
+                            UPDATE sources
+                            SET title = ?, url = ?, file_path = NULL, file_bookmark = NULL, canonical_key = ?, updated_at = ?
+                            WHERE id = ?
+                            """,
+                            arguments: [
+                                title,
+                                url,
+                                nextCanonicalKey,
+                                now.timeIntervalSince1970,
+                                id.uuidString
+                            ]
+                        )
+                    }
+                } else {
+                    try db.execute(
+                        sql: """
+                        UPDATE sources
+                        SET title = ?, url = ?, updated_at = ?
+                        WHERE id = ?
+                        """,
+                        arguments: [title, url, now.timeIntervalSince1970, id.uuidString]
+                    )
+                }
+            } else {
+                try db.execute(
+                    sql: """
+                    UPDATE sources
+                    SET title = ?, url = ?, file_path = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    arguments: [title, url, filePath, now.timeIntervalSince1970, id.uuidString]
+                )
+            }
+
+            try refreshFTSForSource(db, sourceID: id, sourceTitle: title)
+        }
+    }
+
+    public func resolveLocalFile(sourceID: UUID) throws -> LocalFileResolution {
+        try dbWriter.write { db in
+            guard let source = try fetchSource(db, id: sourceID) else {
+                throw StorageError.sourceNotFound(sourceID)
+            }
+            guard let rawFilePath = source.filePath,
+                  let currentPath = fileTracker.normalizePath(rawFilePath) else {
+                return .noFilePath
+            }
+
+            if fileTracker.isAccessibleLocalFile(atPath: currentPath) {
+                if source.kind == .pdf {
+                    let needsRefresh: Bool
+                    if let existingBookmark = source.fileBookmark {
+                        if let resolved = fileTracker.resolveBookmark(existingBookmark) {
+                            needsRefresh = resolved.isStale
+                                || !fileTracker.isSameFile(pathA: resolved.path, pathB: currentPath)
+                        } else {
+                            needsRefresh = true
+                        }
+                    } else {
+                        needsRefresh = true
+                    }
+
+                    if needsRefresh,
+                       let refreshedBookmark = fileTracker.createBookmark(forPath: currentPath),
+                       refreshedBookmark != source.fileBookmark {
+                        try db.execute(
+                            sql: "UPDATE sources SET file_bookmark = ? WHERE id = ?",
+                            arguments: [refreshedBookmark, source.id.uuidString]
+                        )
+                    }
+                }
+                return .available(path: currentPath)
+            }
+
+            if let bookmark = source.fileBookmark,
+               let resolved = fileTracker.resolveBookmark(bookmark) {
+                let newPath = resolved.path
+                let refreshedBookmark = resolved.isStale
+                    ? (fileTracker.createBookmark(forPath: newPath) ?? bookmark)
+                    : bookmark
+                let candidateKey = URLNormalizer.canonicalKey(
+                    kind: source.kind,
+                    url: source.url,
+                    filePath: newPath,
+                    appBundleID: source.appBundleID,
+                    cleanedTitle: source.title
+                )
+                let hasCollision = try hasOtherSource(
+                    db,
+                    withCanonicalKey: candidateKey,
+                    excludingID: source.id
+                )
+                let nextCanonicalKey = hasCollision ? source.canonicalKey : candidateKey
+
+                try db.execute(
+                    sql: """
+                    UPDATE sources
+                    SET file_path = ?, file_bookmark = ?, canonical_key = ?
+                    WHERE id = ?
+                    """,
+                    arguments: [
+                        newPath,
+                        refreshedBookmark,
+                        nextCanonicalKey,
+                        source.id.uuidString
+                    ]
+                )
+                return .relocated(oldPath: currentPath, newPath: newPath)
+            }
+
+            return .missing(lastKnownPath: currentPath)
+        }
+    }
+
+    public func relocateSourceFile(id: UUID, newPath: String) throws -> Source {
+        try dbWriter.write { db in
+            guard var existing = try fetchSource(db, id: id) else {
+                throw StorageError.sourceNotFound(id)
+            }
+            guard let normalizedNewPath = fileTracker.normalizePath(newPath),
+                  fileTracker.isAccessibleLocalFile(atPath: normalizedNewPath) else {
+                throw StorageError.invalidLocalFilePath(newPath)
+            }
+
+            let newCanonicalKey = URLNormalizer.canonicalKey(
+                kind: existing.kind,
+                url: existing.url,
+                filePath: normalizedNewPath,
+                appBundleID: existing.appBundleID,
+                cleanedTitle: existing.title
+            )
+            if try hasOtherSource(db, withCanonicalKey: newCanonicalKey, excludingID: id) {
+                throw StorageError.duplicateSourceCanonicalKey(newCanonicalKey)
+            }
+
+            let newBookmark = fileTracker.createBookmark(forPath: normalizedNewPath)
             let now = Date()
             try db.execute(
                 sql: """
                 UPDATE sources
-                SET title = ?, url = ?, file_path = ?, updated_at = ?
+                SET file_path = ?, file_bookmark = ?, canonical_key = ?, updated_at = ?
                 WHERE id = ?
                 """,
-                arguments: [title, url, filePath, now.timeIntervalSince1970, id.uuidString]
+                arguments: [
+                    normalizedNewPath,
+                    newBookmark,
+                    newCanonicalKey,
+                    now.timeIntervalSince1970,
+                    id.uuidString
+                ]
             )
-            try refreshFTSForSource(db, sourceID: id, sourceTitle: title)
+
+            existing.filePath = normalizedNewPath
+            existing.fileBookmark = newBookmark
+            existing.canonicalKey = newCanonicalKey
+            existing.updatedAt = now
+            return existing
         }
     }
 
@@ -567,6 +771,7 @@ public final class SQLiteHighlightRepository: HighlightRepository, Sendable {
         s.title AS s_title,
         s.url AS s_url,
         s.file_path AS s_file_path,
+        s.file_bookmark AS s_file_bookmark,
         s.app_name AS s_app_name,
         s.app_bundle_id AS s_app_bundle_id,
         s.created_at AS s_created_at,
@@ -586,6 +791,7 @@ public final class SQLiteHighlightRepository: HighlightRepository, Sendable {
                 title AS s_title,
                 url AS s_url,
                 file_path AS s_file_path,
+                file_bookmark AS s_file_bookmark,
                 app_name AS s_app_name,
                 app_bundle_id AS s_app_bundle_id,
                 created_at AS s_created_at,
@@ -598,28 +804,107 @@ public final class SQLiteHighlightRepository: HighlightRepository, Sendable {
             let mergedURL = existing.url ?? captured.url
             let mergedFilePath = existing.filePath ?? captured.filePath
             let mergedUpdatedAt = max(existing.updatedAt, timestamp)
+            var mergedBookmark = existing.fileBookmark
+            if existing.kind == .pdf,
+               mergedBookmark == nil,
+               let path = mergedFilePath,
+               !path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                mergedBookmark = fileTracker.createBookmark(forPath: path)
+            }
+
             if mergedURL != existing.url
                 || mergedFilePath != existing.filePath
+                || mergedBookmark != existing.fileBookmark
                 || mergedUpdatedAt != existing.updatedAt
             {
                 try db.execute(
                     sql: """
                     UPDATE sources
-                    SET url = ?, file_path = ?, updated_at = ?
+                    SET url = ?, file_path = ?, file_bookmark = ?, updated_at = ?
                     WHERE id = ?
                     """,
                     arguments: [
                         mergedURL,
                         mergedFilePath,
+                        mergedBookmark,
                         mergedUpdatedAt.timeIntervalSince1970,
                         existing.id.uuidString
                     ]
                 )
                 existing.url = mergedURL
                 existing.filePath = mergedFilePath
+                existing.fileBookmark = mergedBookmark
                 existing.updatedAt = mergedUpdatedAt
             }
             return existing
+        }
+
+        if captured.kind == .pdf,
+           let capturedPath = captured.filePath.flatMap(fileTracker.normalizePath) {
+            let candidatesSQL = """
+                SELECT
+                    id AS s_id,
+                    kind AS s_kind,
+                    canonical_key AS s_canonical_key,
+                    title AS s_title,
+                    url AS s_url,
+                    file_path AS s_file_path,
+                    file_bookmark AS s_file_bookmark,
+                    app_name AS s_app_name,
+                    app_bundle_id AS s_app_bundle_id,
+                    created_at AS s_created_at,
+                    updated_at AS s_updated_at
+                FROM sources
+                WHERE kind = 'pdf' AND file_bookmark IS NOT NULL
+                ORDER BY updated_at DESC
+                """
+            let candidateRows = try Row.fetchAll(db, sql: candidatesSQL)
+            for row in candidateRows {
+                var existing = try decodeSource(from: row, prefix: "s_")
+                guard let bookmark = existing.fileBookmark else {
+                    continue
+                }
+                if let existingFilePath = existing.filePath,
+                   fileTracker.isAccessibleLocalFile(atPath: existingFilePath),
+                   !fileTracker.isSameFile(pathA: existingFilePath, pathB: capturedPath) {
+                    continue
+                }
+                guard let resolved = fileTracker.resolveBookmark(bookmark),
+                      fileTracker.isSameFile(pathA: resolved.path, pathB: capturedPath) else {
+                    continue
+                }
+
+                let refreshedBookmark = fileTracker.createBookmark(forPath: capturedPath) ?? bookmark
+                let mergedUpdatedAt = max(existing.updatedAt, timestamp)
+                try db.execute(
+                    sql: """
+                    UPDATE sources
+                    SET file_path = ?, canonical_key = ?, file_bookmark = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    arguments: [
+                        capturedPath,
+                        captured.canonicalKey,
+                        refreshedBookmark,
+                        mergedUpdatedAt.timeIntervalSince1970,
+                        existing.id.uuidString
+                    ]
+                )
+                existing.filePath = capturedPath
+                existing.canonicalKey = captured.canonicalKey
+                existing.fileBookmark = refreshedBookmark
+                existing.updatedAt = mergedUpdatedAt
+                return existing
+            }
+        }
+
+        let initialBookmark: Data?
+        if captured.kind == .pdf,
+           let path = captured.filePath,
+           !path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            initialBookmark = fileTracker.createBookmark(forPath: path)
+        } else {
+            initialBookmark = nil
         }
 
         let newSource = Source(
@@ -629,6 +914,7 @@ public final class SQLiteHighlightRepository: HighlightRepository, Sendable {
             title: captured.title,
             url: captured.url,
             filePath: captured.filePath,
+            fileBookmark: initialBookmark,
             appName: captured.appName,
             appBundleID: captured.appBundleID,
             createdAt: timestamp,
@@ -637,10 +923,10 @@ public final class SQLiteHighlightRepository: HighlightRepository, Sendable {
         try db.execute(
             sql: """
             INSERT INTO sources (
-                id, kind, canonical_key, title, url, file_path,
+                id, kind, canonical_key, title, url, file_path, file_bookmark,
                 app_name, app_bundle_id, created_at, updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             arguments: [
                 newSource.id.uuidString,
@@ -649,6 +935,7 @@ public final class SQLiteHighlightRepository: HighlightRepository, Sendable {
                 newSource.title,
                 newSource.url,
                 newSource.filePath,
+                newSource.fileBookmark,
                 newSource.appName,
                 newSource.appBundleID,
                 newSource.createdAt.timeIntervalSince1970,
@@ -656,6 +943,29 @@ public final class SQLiteHighlightRepository: HighlightRepository, Sendable {
             ]
         )
         return newSource
+    }
+
+    private func normalizedMetadataFilePath(_ raw: String?) -> String? {
+        guard let raw else {
+            return nil
+        }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return nil
+        }
+        return fileTracker.normalizePath(trimmed) ?? trimmed
+    }
+
+    private func hasOtherSource(
+        _ db: Database,
+        withCanonicalKey canonicalKey: String,
+        excludingID id: UUID
+    ) throws -> Bool {
+        try Bool.fetchOne(
+            db,
+            sql: "SELECT EXISTS(SELECT 1 FROM sources WHERE canonical_key = ? AND id != ?)",
+            arguments: [canonicalKey, id.uuidString]
+        ) ?? false
     }
 
     private func fetchSource(_ db: Database, id: UUID) throws -> Source? {
@@ -667,6 +977,7 @@ public final class SQLiteHighlightRepository: HighlightRepository, Sendable {
                 title AS s_title,
                 url AS s_url,
                 file_path AS s_file_path,
+                file_bookmark AS s_file_bookmark,
                 app_name AS s_app_name,
                 app_bundle_id AS s_app_bundle_id,
                 created_at AS s_created_at,
@@ -1002,6 +1313,7 @@ public final class SQLiteHighlightRepository: HighlightRepository, Sendable {
             title: row["\(prefix)title"],
             url: row["\(prefix)url"],
             filePath: row["\(prefix)file_path"],
+            fileBookmark: row["\(prefix)file_bookmark"],
             appName: row["\(prefix)app_name"],
             appBundleID: row["\(prefix)app_bundle_id"],
             createdAt: Date(timeIntervalSince1970: createdAt),
