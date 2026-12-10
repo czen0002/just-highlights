@@ -198,3 +198,25 @@
   * 经本机 PDF Expert + Finder 真机实测（同盘移动改名自动跟随、移动后再捕获不分裂、移入废纸篓提示与重新定位/冲突保护）全部通过后快进合入 `main`，并已清理临时 worktree 与特性分支。
   * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**138 / 138 全部通过**（`CoreModelTests` 19、`StorageTests` 37、`CaptureEngineTests` 32、`CaptureCoordinatorTests` 18、`JustHighlightsUITests` 32），零项目 Swift 编译警告。
   * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.1.0` build `5`），并通过 `codesign --verify --deep --strict`。
+
+
+---
+
+## v1.2.0 功能迭代记录（2026-12-11）
+
+### 变更：单条高亮复制改为原样纯文本 `Copy Text`（`811f63d`、`6be1a60`、`315c0af`、`d54234e`、`2b9ffa2`）
+
+* **背景与目标**：此前点击单条高亮的 `Copy Markdown` 会附加 `>` 引用符号、`批注：...`、标签与来源尾注，实际单条复制场景只需要高亮正文纯文本本身；本次将单条复制改为原样复制 `highlight.quote`，同时完整保留单来源 / 全库「导出为 Markdown」文件导出功能。
+* **设计与规划文档**：
+  * 设计规格书：`docs/superpowers/specs/2026-12-11-copy-highlight-text-design.md`
+  * 串行实现计划：`docs/superpowers/plans/2026-12-11-copy-highlight-text.md`
+* **实现摘要**：
+  * **`JustHighlightsUI`（`315c0af`）**：`LibraryViewModel.copySingleMarkdown(id:)` 替换为 `copyHighlightText(id:)`，原样返回并写入 `detail.highlight.quote`（保留内存查找 → 仓库回退及缺失 ID 返回 `nil` 且不写剪贴板行为）；详情栏工具条（保留 `flushPendingEdits()` 与 1.5 秒 `已复制` 反馈）、中间列表右键菜单与看板卡片右键菜单 3 处文案统一改为 **`Copy Text`**。
+  * **`CoreModel`（`315c0af`）**：移除已无调用方的 `MarkdownExporter.formatSingle(_:)` 及 4 个仅服务于它的私有链接格式化辅助方法，完整保留 `formatSource`、`safeFileName` 与 `ExportService`。
+  * **测试与文档（`315c0af`、`d54234e`）**：在 `LibraryViewModelAndBoardTests` 新增 `copyHighlightTextReturnsPlainQuote` 覆盖多段落原文复制、筛选回退查找与缺失 ID；在 `HighlightMergerAndMarkdownTests` 移除旧 `formatSingle` 用例并在 `sourceExportEdgeCases` 保留 `blockquote(_:)` 的 `\r\n` / `\r` / 空行覆盖；根据全分支全局审查意见同步更新 `README.md` 中的两处旧 `Copy Markdown` 说明。
+  * **版本升级（`2b9ffa2`）**：`AppSupport/Info.plist` 版本号升级为 `1.2.0`（`CFBundleVersion` 升至 `6`）。
+* **审查与验证状态**：
+  * 按项目规范在独立 worktree（`.worktrees/feat-copy-highlight-text`，分支 `feat/copy-highlight-text`）完成 Task 1 TDD 双独立 Subagent（Implementer + Task Reviewer）闭环与最终整分支 **Global Reviewer** 审查（捕获 `README.md` 2 处遗留旧文案并经修复波次独立 Re-Reviewer 复核通过）。
+  * 经本机真机实测通过后快进合入 `main`，并已清理临时 worktree 与特性分支。
+  * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**136 / 136 全部通过**（`CoreModelTests` 17、`StorageTests` 37、`CaptureEngineTests` 32、`CaptureCoordinatorTests` 18、`JustHighlightsUITests` 32），零项目 Swift 编译警告。
+  * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.2.0` build `6`），并通过 `codesign --verify --deep --strict`。
