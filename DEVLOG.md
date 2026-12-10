@@ -156,3 +156,24 @@
   * 按项目轻量 Bug 修复流程在独立 worktree（`fix/splitview-toolbar-alignment`）完成两轮 TDD 实现与全新独立 Reviewer 审查通过，经本机浅色/深色、非全屏与全屏真机实测验收后快进合入 `main`，并已清理临时 worktree 与修复分支。
   * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**106 / 106 全部通过**，零项目 Swift 编译警告。
   * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.0.2` build `3`，`LC_BUILD_VERSION: minos 14.0, sdk 26.5`），并通过 `codesign --verify --deep --strict`。
+
+---
+
+## v1.0.3 修复记录（2026-12-10）
+
+### 修复：PDF 来源（PDF Expert 等）划词捕获无法提取本地文件路径（`ec5dde4`、`e331f43`）
+
+* **问题现象**：在 PDF Expert 中划词捕获高亮时，来源虽正确识别为 `pdf` 且右侧出现「本地文件」一栏，但文件路径为空、`canonical_key` 退化为 `app:com.readdle.PDFExpert-Mac:<title>`，导致无法使用「Open Source」与「Reveal in Finder」。
+* **根因**：
+  * `PDFReaderAdapter` 此前仅通过 `LiveAccessibilityClient.focusedWindowDocumentPath(pid:)` 读取 `kAXFocusedWindowAttribute` 上的 `kAXDocumentAttribute`（且仅按 `String` 解析）。
+  * 本机实测证实 `PDF Expert 3.13.6` 未使用标准 `NSDocument` / `NSWindow.representedURL` / `accessibilityDocument`，也不提供 AppleScript 字典（同类问题亦见于 Zotero、Adobe Acrobat 等多标签 PDF 阅读器），因此 `AXDocument` 恒为 `nil`。
+* **修复方案**：
+  * `Sources/CaptureEngine/AccessibilityClient.swift`：加固 `focusedWindowDocumentPath(pid:)`，保持 `AXDocument` 第一优先级，在 `kAXFocusedWindowAttribute` 未命中时回退检查 `kAXMainWindowAttribute`（`CFEqual` 去重），并改用 `urlAttribute` 同时兼容 `CFString` 与 `CFURL`。
+  * `Sources/CaptureEngine/ProcessOpenFileInspector.swift`：新增 `ProcessOpenFileInspecting` 协议与基于 Darwin `libproc`（`PROC_PIDLISTFDS` + `PROC_PIDFDVNODEPATHINFO` 以及带安全边界的 `PROC_PIDREGIONPATHINFO` 内存映射遍历）的 `LiveProcessOpenFileInspector`，过滤 `/System/`、`.app/Contents/`、`/Library/Caches/` 等非文档路径，完整保留 `~/Library/Mobile Documents/` 等用户云文档路径。
+  * `Sources/CaptureEngine/PDFAndGenericAdapters.swift`、`SourceAdapter.swift`、`SourceResolver.swift`：当 `AXDocument` 返回 `nil` 时回退查询进程打开的 `.pdf` 文件，结合清理后的窗口标题按三层消歧规则（Unicode NFC 规范化 + 大小写不敏感）匹配：精确匹配文件名/去 `.pdf` stem（同名冲突保守返回 `nil`）→ 带页码/状态分隔符后缀的最长唯一前缀匹配 → 唯一打开 PDF 兜底。
+  * `Tests/CaptureEngineTests/SourceResolverTests.swift`：新增 10 条 TDD 回归测试，覆盖 iCloud `Mobile Documents` 路径、多标签消歧、后缀匹配、Unicode NFD/NFC、同名冲突保守降级、`AXDocument` 优先跳过检测与 `libproc` 实测。
+  * `AppSupport/Info.plist`：版本号升级为 `1.0.3`（`CFBundleVersion` 升至 `4`）。
+* **验证状态**：
+  * 按项目轻量 Bug 修复流程在独立 worktree（`fix/pdf-file-path`）完成 TDD 实现与全新独立 Reviewer 审查（`APPROVE`，0 Critical / 0 Important），经本机 PDF Expert 真机实测验收通过后快进合入 `main`，并已清理临时 worktree 与修复分支。
+  * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**116 / 116 全部通过**，零项目 Swift 编译警告。
+  * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.0.3` build `4`），并通过 `codesign --verify --deep --strict`。
