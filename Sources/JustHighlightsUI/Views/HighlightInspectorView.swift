@@ -39,10 +39,14 @@ public struct HighlightInspectorView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
+            refreshLocalFileStatusIfApplicable(for: vm.primarySelectedHighlight?.source)
             loadDrafts(from: vm.primarySelectedHighlight)
         }
         .onChange(of: vm.primarySelectedHighlight) { oldValue, newValue in
             handleSelectionChange(from: oldValue, to: newValue)
+        }
+        .onChange(of: vm.primarySelectedHighlight?.source.id) { _, _ in
+            refreshLocalFileStatusIfApplicable(for: vm.primarySelectedHighlight?.source)
         }
         .onDisappear {
             flushPendingEdits()
@@ -398,15 +402,45 @@ public struct HighlightInspectorView: View {
                 }
 
                 if source.kind == .pdf || !sourceFilePathDraft.isEmpty {
+                    let fileStatus = vm.localFileStatus(for: source.id)
+                    let hasPath = !sourceFilePathDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
                     VStack(alignment: .leading, spacing: 4) {
-                        HStack {
+                        HStack(spacing: 6) {
                             Text("本地文件")
                                 .font(.system(size: 10.5, weight: .medium))
                                 .foregroundStyle(.secondary)
+
+                            if case .missing = fileStatus {
+                                Label("文件不存在", systemImage: "exclamationmark.triangle.fill")
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundStyle(Color.justHighlightsAmber)
+                            }
+
                             Spacer()
-                            if let fileURL = resolvedFileURL(from: sourceFilePathDraft) {
+
+                            if case .missing(let lastKnownPath) = fileStatus {
+                                Button("重新定位…") {
+                                    flushPendingEdits()
+                                    if let chosenURL = LibraryFilePanels.choosePDFFile(initialPath: lastKnownPath) {
+                                        vm.relocateSourceFile(id: source.id, to: chosenURL)
+                                    }
+                                }
+                                .buttonStyle(.link)
+                                .font(.system(size: 10.5))
+                            } else if !hasPath && source.kind == .pdf {
+                                Button("关联文件…") {
+                                    flushPendingEdits()
+                                    if let chosenURL = LibraryFilePanels.choosePDFFile(initialPath: nil) {
+                                        vm.relocateSourceFile(id: source.id, to: chosenURL)
+                                    }
+                                }
+                                .buttonStyle(.link)
+                                .font(.system(size: 10.5))
+                            } else if hasPath {
                                 Button("Reveal in Finder") {
-                                    NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+                                    flushPendingEdits()
+                                    vm.revealLocalFileInFinder(for: source.id)
                                 }
                                 .buttonStyle(.link)
                                 .font(.system(size: 10.5))
@@ -422,6 +456,13 @@ public struct HighlightInspectorView: View {
                             .onChange(of: sourceFilePathDraft) { _, _ in
                                 scheduleSourceSaveIfNeeded(for: source)
                             }
+
+                        if case .missing = fileStatus {
+                            Text("原文件已被移动或删除，已有高亮不受影响，可点击「重新定位…」绑定新路径。")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
             }
@@ -681,20 +722,30 @@ public struct HighlightInspectorView: View {
 
     // MARK: - Open Source / Finder Helpers
 
+    private func refreshLocalFileStatusIfApplicable(for source: Source?) {
+        guard let source else { return }
+        let hasFilePath = !(source.filePath ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard source.kind == .pdf || hasFilePath else { return }
+        vm.refreshLocalFileStatus(for: source.id)
+    }
+
     private func canOpenSource(_ source: Source) -> Bool {
         resolvedWebURL(from: sourceURLDraft) != nil
             || resolvedWebURL(from: source.url ?? "") != nil
-            || resolvedFileURL(from: sourceFilePathDraft) != nil
-            || resolvedFileURL(from: source.filePath ?? "") != nil
+            || !sourceFilePathDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !(source.filePath ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func openSource(_ source: Source) {
+        flushPendingEdits()
         if let url = resolvedWebURL(from: sourceURLDraft) ?? resolvedWebURL(from: source.url ?? "") {
             NSWorkspace.shared.open(url)
             return
         }
-        if let fileURL = resolvedFileURL(from: sourceFilePathDraft) ?? resolvedFileURL(from: source.filePath ?? "") {
-            NSWorkspace.shared.open(fileURL)
+        let hasDraftPath = !sourceFilePathDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasSavedPath = !(source.filePath ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if hasDraftPath || hasSavedPath {
+            vm.openLocalFile(for: source.id)
         }
     }
 
@@ -708,13 +759,6 @@ public struct HighlightInspectorView: View {
             return nil
         }
         return url
-    }
-
-    private func resolvedFileURL(from raw: String) -> URL? {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let expanded = (trimmed as NSString).expandingTildeInPath
-        return URL(fileURLWithPath: expanded, isDirectory: false)
     }
 
     private static let dateFormatter: DateFormatter = {

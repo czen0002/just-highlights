@@ -62,9 +62,13 @@ struct MainWindowContentView: View {
         }
     }
 
+    internal static func isErrorNotice(_ notice: String) -> Bool {
+        !(notice.hasPrefix("已导出") || notice.hasPrefix("已更新"))
+    }
+
     private func forwardBannerNoticeIfNeeded(_ notice: String?) {
         guard let notice else { return }
-        let isError = !notice.hasPrefix("已导出")
+        let isError = Self.isErrorNotice(notice)
         appState.toastController.showNotice(notice, isError: isError)
         vm.dismissBanner()
     }

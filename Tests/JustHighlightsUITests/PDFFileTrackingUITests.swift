@@ -1,0 +1,321 @@
+import Foundation
+import Testing
+@testable import CoreModel
+@testable import JustHighlightsUI
+@testable import Storage
+
+@Suite("PDF File Tracking UI & ViewModel")
+@MainActor
+struct PDFFileTrackingUITests {
+    private static let missingFileNotice = "本地文件不存在，可能已被移动或删除，请点击「重新定位…」更新路径。"
+    private static let relocatedSuccessNotice = "已更新本地文件路径"
+    private static let duplicateCanonicalKeyNotice = "该本地文件已对应另一个来源，请在左侧使用「合并到其他来源…」整合高亮"
+    private static let invalidLocalFileNotice = "所选本地文件不存在或无法访问"
+
+    private func makeTemporaryDirectory() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .resolvingSymlinksInPath()
+            .appendingPathComponent("JustHighlights-Task3-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private func writeTempPDF(in dir: URL, name: String, body: String = "%PDF-1.4\n%sample\n") throws -> URL {
+        let fileURL = dir.appendingPathComponent(name, isDirectory: false)
+        try Data(body.utf8).write(to: fileURL)
+        return fileURL.resolvingSymlinksInPath()
+    }
+
+    private func savePDFHighlight(
+        in repo: SQLiteHighlightRepository,
+        title: String,
+        fileURL: URL?,
+        quote: String = "Important excerpt"
+    ) throws -> HighlightDetail {
+        let path = fileURL?.path(percentEncoded: false)
+        let canonicalKey = URLNormalizer.canonicalKey(
+            kind: .pdf,
+            url: nil,
+            filePath: path,
+            appBundleID: "com.apple.Preview",
+            cleanedTitle: title
+        )
+        let source = CapturedSource(
+            kind: .pdf,
+            title: title,
+            url: nil,
+            filePath: path,
+            appName: "Preview",
+            appBundleID: "com.apple.Preview",
+            canonicalKey: canonicalKey
+        )
+        return try repo.saveCaptured(
+            CapturedPayload(quote: quote, source: source, capturedAt: Date()),
+            note: "",
+            tagNames: []
+        )
+    }
+
+    @Test("refreshLocalFileStatus auto-heals a moved PDF, updates cached status and source path without changing title")
+    func refreshLocalFileStatusAutoHealsMovedPDF() throws {
+        let dir = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let originalURL = try writeTempPDF(in: dir, name: "Original.pdf")
+        let movedDir = dir.appendingPathComponent("Moved", isDirectory: true)
+        try FileManager.default.createDirectory(at: movedDir, withIntermediateDirectories: true)
+        let movedURL = movedDir.appendingPathComponent("Renamed.pdf", isDirectory: false)
+
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let detail = try savePDFHighlight(in: repo, title: "Original Title", fileURL: originalURL)
+
+        try FileManager.default.moveItem(at: originalURL, to: movedURL)
+        let expectedMovedPath = movedURL.resolvingSymlinksInPath().path(percentEncoded: false)
+
+        var mutationCount = 0
+        let vm = LibraryViewModel(
+            repository: repo,
+            onMutation: { mutationCount += 1 }
+        )
+        vm.reload()
+
+        vm.refreshLocalFileStatus(for: detail.source.id)
+
+        #expect(vm.localFileStatus(for: detail.source.id) == .available(path: expectedMovedPath))
+        #expect(mutationCount == 1)
+        #expect(vm.sources.first(where: { $0.id == detail.source.id })?.source.filePath == expectedMovedPath)
+        #expect(vm.highlights.first(where: { $0.id == detail.id })?.source.filePath == expectedMovedPath)
+        #expect(vm.sources.first(where: { $0.id == detail.source.id })?.source.title == "Original Title")
+        #expect(vm.bannerNotice == nil)
+    }
+
+    @Test("openLocalFile and revealLocalFileInFinder report missing status and Chinese notice without invoking workspace callbacks")
+    func openAndRevealMissingPDFSetsMissingStatusAndNoticeWithoutInvokingCallbacks() throws {
+        let dir = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let pdfURL = try writeTempPDF(in: dir, name: "WillDelete.pdf")
+        let expectedLastKnownPath = pdfURL.path(percentEncoded: false)
+
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let detail = try savePDFHighlight(in: repo, title: "Deleted Paper", fileURL: pdfURL)
+        let noPathDetail = try savePDFHighlight(in: repo, title: "Pathless PDF", fileURL: nil)
+
+        try FileManager.default.removeItem(at: pdfURL)
+
+        var openedURLs: [URL] = []
+        var revealedURLs: [URL] = []
+        let vm = LibraryViewModel(
+            repository: repo,
+            onOpenURL: { openedURLs.append($0) },
+            onRevealFile: { revealedURLs.append($0) }
+        )
+        vm.reload()
+
+        vm.openLocalFile(for: detail.source.id)
+        #expect(openedURLs.isEmpty)
+        #expect(vm.localFileStatus(for: detail.source.id) == .missing(lastKnownPath: expectedLastKnownPath))
+        #expect(vm.bannerNotice == Self.missingFileNotice)
+
+        vm.dismissBanner()
+        vm.revealLocalFileInFinder(for: detail.source.id)
+        #expect(revealedURLs.isEmpty)
+        #expect(vm.localFileStatus(for: detail.source.id) == .missing(lastKnownPath: expectedLastKnownPath))
+        #expect(vm.bannerNotice == Self.missingFileNotice)
+
+        // Also cover .noFilePath fallback when clicking open/reveal on a source with no path.
+        vm.dismissBanner()
+        vm.openLocalFile(for: noPathDetail.source.id)
+        #expect(openedURLs.isEmpty)
+        #expect(vm.localFileStatus(for: noPathDetail.source.id) == .unknown)
+        #expect(vm.bannerNotice == Self.missingFileNotice)
+
+        vm.dismissBanner()
+        vm.revealLocalFileInFinder(for: noPathDetail.source.id)
+        #expect(revealedURLs.isEmpty)
+        #expect(vm.localFileStatus(for: noPathDetail.source.id) == .unknown)
+        #expect(vm.bannerNotice == Self.missingFileNotice)
+    }
+
+    @Test("openLocalFile and revealLocalFileInFinder auto-heal moved PDFs and invoke callbacks with the new path")
+    func openAndRevealMovedPDFAutoHealsAndInvokesCallbackWithNewPath() throws {
+        let dir = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let pdfA = try writeTempPDF(in: dir, name: "A.pdf")
+        let pdfB = try writeTempPDF(in: dir, name: "B.pdf")
+        let subDir = dir.appendingPathComponent("Archive", isDirectory: true)
+        try FileManager.default.createDirectory(at: subDir, withIntermediateDirectories: true)
+        let movedA = subDir.appendingPathComponent("A-moved.pdf", isDirectory: false)
+        let movedB = subDir.appendingPathComponent("B-moved.pdf", isDirectory: false)
+
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let detailA = try savePDFHighlight(in: repo, title: "Doc One", fileURL: pdfA, quote: "Quote A")
+        let detailB = try savePDFHighlight(in: repo, title: "Doc Two", fileURL: pdfB, quote: "Quote B")
+
+        try FileManager.default.moveItem(at: pdfA, to: movedA)
+        try FileManager.default.moveItem(at: pdfB, to: movedB)
+        let movedAPath = movedA.resolvingSymlinksInPath().path(percentEncoded: false)
+        let movedBPath = movedB.resolvingSymlinksInPath().path(percentEncoded: false)
+
+        var mutationCount = 0
+        var openedURLs: [URL] = []
+        var revealedURLs: [URL] = []
+        let vm = LibraryViewModel(
+            repository: repo,
+            onMutation: { mutationCount += 1 },
+            onOpenURL: { openedURLs.append($0) },
+            onRevealFile: { revealedURLs.append($0) }
+        )
+        vm.reload()
+
+        vm.openLocalFile(for: detailA.source.id)
+        #expect(openedURLs == [URL(fileURLWithPath: movedAPath, isDirectory: false)])
+        #expect(vm.localFileStatus(for: detailA.source.id) == .available(path: movedAPath))
+        #expect(vm.sources.first(where: { $0.id == detailA.source.id })?.source.filePath == movedAPath)
+        #expect(vm.sources.first(where: { $0.id == detailA.source.id })?.source.title == "Doc One")
+        #expect(mutationCount == 1)
+        #expect(vm.bannerNotice == nil)
+
+        vm.revealLocalFileInFinder(for: detailB.source.id)
+        #expect(revealedURLs == [URL(fileURLWithPath: movedBPath, isDirectory: false)])
+        #expect(vm.localFileStatus(for: detailB.source.id) == .available(path: movedBPath))
+        #expect(vm.sources.first(where: { $0.id == detailB.source.id })?.source.filePath == movedBPath)
+        #expect(vm.sources.first(where: { $0.id == detailB.source.id })?.source.title == "Doc Two")
+        #expect(mutationCount == 2)
+        #expect(vm.bannerNotice == nil)
+    }
+
+    @Test("relocateSourceFile succeeds, preserves title, and surfaces duplicate source conflict and invalid path errors")
+    func relocateSourceFileSucceedsAndHandlesDuplicateSourceConflict() throws {
+        let dir = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let oldURL = try writeTempPDF(in: dir, name: "Old.pdf")
+        let relocatedURL = try writeTempPDF(in: dir, name: "Relocated.pdf")
+        let otherURL = try writeTempPDF(in: dir, name: "Other.pdf")
+        let expectedRelocatedPath = relocatedURL.path(percentEncoded: false)
+
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let detailA = try savePDFHighlight(in: repo, title: "Custom A", fileURL: oldURL, quote: "Quote A")
+        _ = try savePDFHighlight(in: repo, title: "Other B", fileURL: otherURL, quote: "Quote B")
+
+        try FileManager.default.removeItem(at: oldURL)
+
+        var mutationCount = 0
+        let vm = LibraryViewModel(
+            repository: repo,
+            onMutation: { mutationCount += 1 }
+        )
+        vm.reload()
+
+        vm.refreshLocalFileStatus(for: detailA.source.id)
+        #expect(vm.localFileStatus(for: detailA.source.id) == .missing(lastKnownPath: oldURL.path(percentEncoded: false)))
+
+        vm.relocateSourceFile(id: detailA.source.id, to: relocatedURL)
+        #expect(vm.localFileStatus(for: detailA.source.id) == .available(path: expectedRelocatedPath))
+        #expect(vm.bannerNotice == Self.relocatedSuccessNotice)
+        #expect(vm.sources.first(where: { $0.id == detailA.source.id })?.source.filePath == expectedRelocatedPath)
+        #expect(vm.sources.first(where: { $0.id == detailA.source.id })?.source.title == "Custom A")
+        #expect(mutationCount == 1)
+
+        // Duplicate canonical key conflict with source B.
+        vm.dismissBanner()
+        vm.relocateSourceFile(id: detailA.source.id, to: otherURL)
+        #expect(vm.bannerNotice == Self.duplicateCanonicalKeyNotice)
+        #expect(vm.sources.first(where: { $0.id == detailA.source.id })?.source.filePath == expectedRelocatedPath)
+        #expect(vm.localFileStatus(for: detailA.source.id) == .available(path: expectedRelocatedPath))
+        #expect(mutationCount == 1)
+
+        // Invalid nonexistent target file.
+        vm.dismissBanner()
+        let nonexistentURL = dir.appendingPathComponent("DoesNotExist.pdf", isDirectory: false)
+        vm.relocateSourceFile(id: detailA.source.id, to: nonexistentURL)
+        #expect(vm.bannerNotice == Self.invalidLocalFileNotice)
+        #expect(vm.sources.first(where: { $0.id == detailA.source.id })?.source.filePath == expectedRelocatedPath)
+        #expect(mutationCount == 1)
+    }
+
+    @Test("MainWindowContentView.isErrorNotice treats exported and updated notices as non-error")
+    func mainWindowNoticeClassificationTreatsUpdatedAndExportedAsNonError() {
+        #expect(MainWindowContentView.isErrorNotice(Self.relocatedSuccessNotice) == false)
+        #expect(MainWindowContentView.isErrorNotice("已导出 Book.md") == false)
+        #expect(MainWindowContentView.isErrorNotice("已导出 3 个 Markdown 文件") == false)
+        #expect(MainWindowContentView.isErrorNotice(Self.missingFileNotice) == true)
+        #expect(MainWindowContentView.isErrorNotice(Self.duplicateCanonicalKeyNotice) == true)
+        #expect(MainWindowContentView.isErrorNotice("打开本地文件失败：权限不足") == true)
+    }
+
+    @Test("updateSourceMetadata refreshes local file status, handles canonical key conflict, and delete/merge prune cache")
+    func updateSourceMetadataRefreshesLocalFileStatusAndHandlesConflict() throws {
+        let dir = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let valid1 = try writeTempPDF(in: dir, name: "Valid1.pdf")
+        let valid2 = try writeTempPDF(in: dir, name: "Valid2.pdf")
+        let missingPath = dir.appendingPathComponent("Missing.pdf", isDirectory: false).path(percentEncoded: false)
+
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let detailA = try savePDFHighlight(in: repo, title: "Source A", fileURL: valid1, quote: "A")
+        let detailB = try savePDFHighlight(in: repo, title: "Source B", fileURL: valid2, quote: "B")
+
+        let vm = LibraryViewModel(repository: repo)
+        vm.reload()
+
+        // Edit path to nonexistent file -> .missing
+        vm.updateSourceMetadata(
+            id: detailA.source.id,
+            title: "Source A",
+            url: nil,
+            filePath: missingPath
+        )
+        #expect(vm.localFileStatus(for: detailA.source.id) == .missing(lastKnownPath: missingPath))
+
+        // Edit path back to valid file -> .available
+        vm.updateSourceMetadata(
+            id: detailA.source.id,
+            title: "Source A",
+            url: nil,
+            filePath: valid1.path(percentEncoded: false)
+        )
+        #expect(vm.localFileStatus(for: detailA.source.id) == .available(path: valid1.path(percentEncoded: false)))
+
+        // Clear path -> .unknown
+        vm.updateSourceMetadata(
+            id: detailA.source.id,
+            title: "Source A",
+            url: nil,
+            filePath: ""
+        )
+        #expect(vm.localFileStatus(for: detailA.source.id) == .unknown)
+
+        // Colliding path -> friendly Chinese notice without extra prefix
+        vm.dismissBanner()
+        vm.updateSourceMetadata(
+            id: detailA.source.id,
+            title: "Source A",
+            url: nil,
+            filePath: valid2.path(percentEncoded: false)
+        )
+        #expect(vm.bannerNotice == Self.duplicateCanonicalKeyNotice)
+
+        // Restore status on A and B, then verify mergeSources and deleteSource clean up sourceFileStatuses.
+        vm.updateSourceMetadata(
+            id: detailA.source.id,
+            title: "Source A",
+            url: nil,
+            filePath: valid1.path(percentEncoded: false)
+        )
+        vm.refreshLocalFileStatus(for: detailB.source.id)
+        #expect(vm.sourceFileStatuses[detailA.source.id] != nil)
+        #expect(vm.sourceFileStatuses[detailB.source.id] != nil)
+
+        vm.mergeSources(from: detailA.source.id, into: detailB.source.id)
+        #expect(vm.sourceFileStatuses[detailA.source.id] == nil)
+        #expect(vm.localFileStatus(for: detailA.source.id) == .unknown)
+
+        vm.deleteSource(id: detailB.source.id)
+        #expect(vm.sourceFileStatuses[detailB.source.id] == nil)
+        #expect(vm.localFileStatus(for: detailB.source.id) == .unknown)
+    }
+}

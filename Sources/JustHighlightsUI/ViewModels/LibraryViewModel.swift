@@ -10,6 +10,12 @@ public enum MiddleViewMode: Equatable, Sendable {
     case board
 }
 
+public enum SourceLocalFileStatus: Equatable, Sendable {
+    case unknown
+    case available(path: String)
+    case missing(lastKnownPath: String)
+}
+
 extension Color {
     static let justHighlightsAmber = Color(
         red: 0xD9 / 255.0,
@@ -43,6 +49,7 @@ public final class LibraryViewModel: ObservableObject {
     @Published public private(set) var counts: (all: Int, unannotated: Int) = (0, 0)
     @Published public private(set) var highlights: [HighlightDetail] = []
     @Published public var selectedHighlightIDs: Set<UUID> = []
+    @Published public private(set) var sourceFileStatuses: [UUID: SourceLocalFileStatus] = [:]
     @Published public var bannerNotice: String?
 
     public var primarySelectedHighlight: HighlightDetail? {
@@ -86,9 +93,14 @@ public final class LibraryViewModel: ObservableObject {
         canMerge(ids: selectedHighlightIDs)
     }
 
+    private static let missingLocalFileNotice = "本地文件不存在，可能已被移动或删除，请点击「重新定位…」更新路径。"
+    private static let relocatedLocalFileNotice = "已更新本地文件路径"
+
     private let repository: any HighlightRepository
     private let onMutation: (@MainActor () -> Void)?
     private let onCopyText: (@MainActor (String) -> Void)?
+    private let onOpenURL: @MainActor (URL) -> Void
+    private let onRevealFile: @MainActor (URL) -> Void
 
     private var priorColumnVisibility: NavigationSplitViewVisibility = .all
     private var priorInspectorVisible: Bool = true
@@ -96,11 +108,19 @@ public final class LibraryViewModel: ObservableObject {
     public init(
         repository: any HighlightRepository,
         onMutation: (@MainActor () -> Void)? = nil,
-        onCopyText: (@MainActor (String) -> Void)? = nil
+        onCopyText: (@MainActor (String) -> Void)? = nil,
+        onOpenURL: (@MainActor (URL) -> Void)? = nil,
+        onRevealFile: (@MainActor (URL) -> Void)? = nil
     ) {
         self.repository = repository
         self.onMutation = onMutation
         self.onCopyText = onCopyText
+        self.onOpenURL = onOpenURL ?? { url in
+            NSWorkspace.shared.open(url)
+        }
+        self.onRevealFile = onRevealFile ?? { url in
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
     }
 
     // MARK: - Loading & Navigation
@@ -243,10 +263,123 @@ public final class LibraryViewModel: ObservableObject {
             )
             reload()
             onMutation?()
+            refreshLocalFileStatus(for: id)
         } catch StorageError.sourceNotFound where ignoreNotFound {
             // Target source was deleted before a pending debounced edit flushed.
+            sourceFileStatuses.removeValue(forKey: id)
+        } catch let error as StorageError {
+            switch error {
+            case .duplicateSourceCanonicalKey, .invalidLocalFilePath:
+                bannerNotice = error.localizedDescription
+            default:
+                bannerNotice = "更新来源信息失败：\(error.localizedDescription)"
+            }
         } catch {
             bannerNotice = "更新来源信息失败：\(error.localizedDescription)"
+        }
+    }
+
+    // MARK: - Local File Resolution & Relocation
+
+    public func localFileStatus(for sourceID: UUID) -> SourceLocalFileStatus {
+        sourceFileStatuses[sourceID] ?? .unknown
+    }
+
+    public func refreshLocalFileStatus(for sourceID: UUID) {
+        do {
+            let resolution = try repository.resolveLocalFile(sourceID: sourceID)
+            switch resolution {
+            case .available(let path):
+                setLocalFileStatus(.available(path: path), for: sourceID)
+            case .relocated(_, let newPath):
+                setLocalFileStatus(.available(path: newPath), for: sourceID)
+                reload()
+                onMutation?()
+            case .missing(let lastKnownPath):
+                setLocalFileStatus(.missing(lastKnownPath: lastKnownPath), for: sourceID)
+            case .noFilePath:
+                clearLocalFileStatus(for: sourceID)
+            }
+        } catch StorageError.sourceNotFound {
+            clearLocalFileStatus(for: sourceID)
+        } catch {
+            // Passive status refresh does not surface transient errors as user banners.
+        }
+    }
+
+    public func openLocalFile(for sourceID: UUID) {
+        resolveAndPerformLocalFileAction(
+            for: sourceID,
+            failurePrefix: "打开本地文件失败",
+            action: onOpenURL
+        )
+    }
+
+    public func revealLocalFileInFinder(for sourceID: UUID) {
+        resolveAndPerformLocalFileAction(
+            for: sourceID,
+            failurePrefix: "定位本地文件失败",
+            action: onRevealFile
+        )
+    }
+
+    public func relocateSourceFile(id sourceID: UUID, to fileURL: URL) {
+        let newPath = fileURL.path(percentEncoded: false)
+        do {
+            let updated = try repository.relocateSourceFile(id: sourceID, newPath: newPath)
+            setLocalFileStatus(.available(path: updated.filePath ?? newPath), for: sourceID)
+            reload()
+            onMutation?()
+            bannerNotice = Self.relocatedLocalFileNotice
+        } catch let error as StorageError {
+            switch error {
+            case .duplicateSourceCanonicalKey, .invalidLocalFilePath:
+                bannerNotice = error.localizedDescription
+            default:
+                bannerNotice = "更新本地文件路径失败：\(error.localizedDescription)"
+            }
+        } catch {
+            bannerNotice = "更新本地文件路径失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func resolveAndPerformLocalFileAction(
+        for sourceID: UUID,
+        failurePrefix: String,
+        action: @MainActor (URL) -> Void
+    ) {
+        do {
+            let resolution = try repository.resolveLocalFile(sourceID: sourceID)
+            switch resolution {
+            case .available(let path):
+                setLocalFileStatus(.available(path: path), for: sourceID)
+                action(URL(fileURLWithPath: path, isDirectory: false))
+            case .relocated(_, let newPath):
+                setLocalFileStatus(.available(path: newPath), for: sourceID)
+                reload()
+                onMutation?()
+                action(URL(fileURLWithPath: newPath, isDirectory: false))
+            case .missing(let lastKnownPath):
+                setLocalFileStatus(.missing(lastKnownPath: lastKnownPath), for: sourceID)
+                bannerNotice = Self.missingLocalFileNotice
+            case .noFilePath:
+                clearLocalFileStatus(for: sourceID)
+                bannerNotice = Self.missingLocalFileNotice
+            }
+        } catch {
+            bannerNotice = "\(failurePrefix)：\(error.localizedDescription)"
+        }
+    }
+
+    private func setLocalFileStatus(_ status: SourceLocalFileStatus, for sourceID: UUID) {
+        if sourceFileStatuses[sourceID] != status {
+            sourceFileStatuses[sourceID] = status
+        }
+    }
+
+    private func clearLocalFileStatus(for sourceID: UUID) {
+        if sourceFileStatuses[sourceID] != nil {
+            sourceFileStatuses.removeValue(forKey: sourceID)
         }
     }
 
@@ -254,6 +387,7 @@ public final class LibraryViewModel: ObservableObject {
         guard sourceID != targetSourceID else { return }
         do {
             try repository.mergeSources(from: sourceID, into: targetSourceID)
+            clearLocalFileStatus(for: sourceID)
             if filter == .source(sourceID) {
                 filter = .source(targetSourceID)
             }
@@ -267,6 +401,7 @@ public final class LibraryViewModel: ObservableObject {
     public func deleteSource(id: UUID) {
         do {
             try repository.deleteSource(id: id)
+            clearLocalFileStatus(for: id)
             if filter == .source(id) {
                 filter = .all
             }
@@ -466,5 +601,30 @@ enum LibraryExportPanels {
         if panel.runModal() == .OK, let directoryURL = panel.url {
             vm.exportAllSources(to: directoryURL)
         }
+    }
+}
+
+@MainActor
+enum LibraryFilePanels {
+    static func choosePDFFile(initialPath: String?) -> URL? {
+        let panel = NSOpenPanel()
+        panel.title = "选择本地 PDF 文件"
+        panel.prompt = "选择"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.pdf]
+        if let initialPath {
+            let expanded = (initialPath as NSString).expandingTildeInPath
+            let parentDir = URL(fileURLWithPath: expanded).deletingLastPathComponent()
+            var isDir: ObjCBool = false
+            if FileManager.default.fileExists(
+                atPath: parentDir.path(percentEncoded: false),
+                isDirectory: &isDir
+            ), isDir.boolValue {
+                panel.directoryURL = parentDir
+            }
+        }
+        return panel.runModal() == .OK ? panel.url : nil
     }
 }
