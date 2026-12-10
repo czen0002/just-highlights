@@ -177,3 +177,24 @@
   * 按项目轻量 Bug 修复流程在独立 worktree（`fix/pdf-file-path`）完成 TDD 实现与全新独立 Reviewer 审查（`APPROVE`，0 Critical / 0 Important），经本机 PDF Expert 真机实测验收通过后快进合入 `main`，并已清理临时 worktree 与修复分支。
   * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**116 / 116 全部通过**，零项目 Swift 编译警告。
   * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.0.3` build `4`），并通过 `codesign --verify --deep --strict`。
+
+---
+
+## v1.1.0 功能迭代记录（2026-12-10）
+
+### 新增：本地 PDF 移动/重命名同盘自动追踪、删除提示与手动重新定位（`1ad8d84`、`41d08ba`、`d7fe85d`、`ace344a`、`9a578df`、`c1573bd`、`5380527`、`bc5ea19`、`f6cd146`）
+
+* **背景与目标**：当本地 PDF 在 Finder 中被移动、重命名或删除/移入废纸篓时，保障已有高亮与批注永不丢失，同时实现同盘移动/改名自动跟随与再捕获防分裂、删除/废纸篓明确反馈以及一键「重新定位…」，且全程保持原来源标题不变、零后台常驻监控与零新增系统权限。
+* **设计与规划文档**：
+  * 设计规格书：`docs/superpowers/specs/2026-12-10-pdf-file-tracking-design.md`
+  * 串行实现计划：`docs/superpowers/plans/2026-12-10-pdf-file-tracking.md`
+* **实现摘要**：
+  * **Task 1（`CoreModel` & `Storage` 基础层，`d7fe85d`）**：`Source` 新增可空 `fileBookmark: Data?`；GRDB 新增无损迁移 `v2_source_file_bookmark`（`sources.file_bookmark BLOB`）；新增 `Sources/Storage/LocalFileTracker.swift`（`LocalFileTracking` / `LiveLocalFileTracker`），支持 `.minimalBookmark` 创建与 `[.withoutUI, .withoutMounting]` 解析、`FileManager.getRelationship(..., of: .trashDirectory, ...)` + `.Trash`/`.Trashes` 废纸篓判定以及基于 `fileResourceIdentifierKey` 与软链展开的 `isSameFile` 比对。
+  * **Task 2（`Storage` 仓库层，`ace344a`、`9a578df`）**：扩展 `HighlightRepository`（`LocalFileResolution`、`StorageError.duplicateSourceCanonicalKey` / `.invalidLocalFilePath`、`resolveLocalFile`、`relocateSourceFile`）；在 `SQLiteHighlightRepository` 实现捕获时惰性补建 Bookmark 与移动/改名自动归并（保留原标题）、按需 `resolveLocalFile` 路径优先（兼容原子保存并刷新失效 Bookmark）+ Bookmark 自愈（冲突不抛错），以及手动重定位/编辑路径时的唯一键冲突保护；经独立 Reviewer 审查将文件与 Bookmark I/O 移出 SQLite 独占写锁并加乐观并发校验。
+  * **Task 3（`JustHighlightsUI` 展示与交互层，`c1573bd`、`5380527`、`bc5ea19`）**：`LibraryViewModel` 新增 `SourceLocalFileStatus` 状态缓存、点击即时校验打开/定位、`relocateSourceFile` 与 `reloadAfterExternalChange()` 外部捕获状态刷新；`HighlightInspectorView` 在缺失态展示橙色「文件不存在」标识、「重新定位…」`NSOpenPanel` 与说明（无路径 PDF 提供「关联文件…」），支持保存冲突时自动回滚草稿并保留冲突提示；`MainWindowView` 将「已更新…」识别为非错误轻提示。
+  * **版本升级（`f6cd146`）**：`AppSupport/Info.plist` 版本号升级为 `1.1.0`（`CFBundleVersion` 升至 `5`）。
+* **审查与验证状态**：
+  * 严格按项目规范在独立 worktree（`.worktrees/feat-pdf-file-tracking`，分支 `feat/pdf-file-tracking`）串行完成 Task 1 → 3 双独立 Subagent（TDD Implementer + 独立 Reviewer）闭环与最终整分支 `inherit` **Global Reviewer** 端到端审查（累计提前拦截 5 个 Important 并发/状态同步边界问题并全部回归补测，最终给出 **`APPROVE`**）。
+  * 经本机 PDF Expert + Finder 真机实测（同盘移动改名自动跟随、移动后再捕获不分裂、移入废纸篓提示与重新定位/冲突保护）全部通过后快进合入 `main`，并已清理临时 worktree 与特性分支。
+  * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**138 / 138 全部通过**（`CoreModelTests` 19、`StorageTests` 37、`CaptureEngineTests` 32、`CaptureCoordinatorTests` 18、`JustHighlightsUITests` 32），零项目 Swift 编译警告。
+  * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.1.0` build `5`），并通过 `codesign --verify --deep --strict`。
