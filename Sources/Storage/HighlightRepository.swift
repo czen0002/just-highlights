@@ -75,6 +75,7 @@ public protocol HighlightRepository: Sendable {
     func fetchRecentHighlights(limit: Int) throws -> [HighlightDetail]
     func updateHighlight(id: UUID, quote: String, note: String, tagNames: [String]) throws -> HighlightDetail
     func deleteHighlight(id: UUID) throws
+    func deleteHighlights(ids: Set<UUID>) throws
     func deleteHighlightAndPruneEmptySource(id: UUID) throws
     func fetchSourceSummaries() throws -> [SourceSummary]
     func fetchTagSummaries() throws -> [TagSummary]

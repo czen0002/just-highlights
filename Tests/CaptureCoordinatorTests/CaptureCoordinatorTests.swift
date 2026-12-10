@@ -151,6 +151,10 @@ private final class FailingSaveRepository: HighlightRepository, Sendable {
         try inner.deleteHighlight(id: id)
     }
 
+    func deleteHighlights(ids: Set<UUID>) throws {
+        try inner.deleteHighlights(ids: ids)
+    }
+
     func deleteHighlightAndPruneEmptySource(id: UUID) throws {
         try inner.deleteHighlightAndPruneEmptySource(id: id)
     }

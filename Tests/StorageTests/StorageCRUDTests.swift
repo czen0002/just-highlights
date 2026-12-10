@@ -327,4 +327,124 @@ struct StorageCRUDTests {
             try repo.mergeSources(from: missingSourceID, into: missingSourceID)
         }
     }
+
+    @Test("deleteHighlights removes same-source and cross-source highlights, syncs FTS5, cleans orphan tags, keeps sources, and is idempotent")
+    func batchDeleteHighlightsTransactionsFTSAndOrphanTags() throws {
+        let db = try DatabaseManager.openInMemory()
+        let repo = SQLiteHighlightRepository(dbWriter: db.dbWriter)
+
+        let s1 = CapturedSource(
+            kind: .web,
+            title: "Source One",
+            url: "https://one.example.com",
+            filePath: nil,
+            appName: "Safari",
+            appBundleID: "com.apple.Safari",
+            canonicalKey: "web:https://one.example.com"
+        )
+        let s2 = CapturedSource(
+            kind: .pdf,
+            title: "Source Two",
+            url: nil,
+            filePath: "/tmp/two.pdf",
+            appName: "Preview",
+            appBundleID: "com.apple.Preview",
+            canonicalKey: "file:/tmp/two.pdf"
+        )
+
+        let h1 = try repo.saveCaptured(
+            CapturedPayload(quote: "One alpha", source: s1, capturedAt: Date(timeIntervalSince1970: 10)),
+            note: "note 1",
+            tagNames: ["orphan-a", "shared"]
+        )
+        let h2 = try repo.saveCaptured(
+            CapturedPayload(quote: "One beta", source: s1, capturedAt: Date(timeIntervalSince1970: 20)),
+            note: "",
+            tagNames: ["orphan-b"]
+        )
+        let h3 = try repo.saveCaptured(
+            CapturedPayload(quote: "Two gamma", source: s2, capturedAt: Date(timeIntervalSince1970: 30)),
+            note: "note 3",
+            tagNames: ["orphan-c", "shared"]
+        )
+        let h4 = try repo.saveCaptured(
+            CapturedPayload(quote: "Two delta", source: s2, capturedAt: Date(timeIntervalSince1970: 40)),
+            note: "",
+            tagNames: ["shared", "survivor"]
+        )
+
+        // Empty set is a safe no-op
+        try repo.deleteHighlights(ids: [])
+        #expect(try repo.fetchCounts().all == 4)
+
+        // Delete h1, h2 (all of s1), h3 (part of s2), plus a nonexistent UUID
+        try repo.deleteHighlights(ids: [h1.id, h2.id, h3.id, UUID()])
+
+        #expect(try repo.fetchHighlight(id: h1.id) == nil)
+        #expect(try repo.fetchHighlight(id: h2.id) == nil)
+        #expect(try repo.fetchHighlight(id: h3.id) == nil)
+        #expect(try repo.fetchHighlight(id: h4.id)?.id == h4.id)
+        #expect(try repo.fetchCounts() == (all: 1, unannotated: 1))
+
+        // Both sources stay present (s1 now has highlightCount == 0)
+        let sourceSummaries = try repo.fetchSourceSummaries()
+        #expect(sourceSummaries.count == 2)
+        #expect(sourceSummaries.first(where: { $0.id == h1.source.id })?.highlightCount == 0)
+        #expect(sourceSummaries.first(where: { $0.id == h4.source.id })?.highlightCount == 1)
+
+        // Orphan tags removed; shared and survivor tags preserved
+        let remainingTags = try repo.fetchTagSummaries()
+        #expect(Set(remainingTags.map(\.tag.normalizedName)) == Set(["shared", "survivor"]))
+        #expect(remainingTags.first(where: { $0.tag.normalizedName == "shared" })?.highlightCount == 1)
+
+        // FTS5 rows cleared for deleted highlights and preserved for h4
+        let ftsIDs: Set<String> = try db.dbWriter.read { db in
+            Set(try String.fetchAll(db, sql: "SELECT highlight_id FROM highlights_fts"))
+        }
+        #expect(ftsIDs == Set([h4.id.uuidString]))
+    }
+
+    @Test("deleteHighlights chunks batches larger than 500 IDs cleanly in one transaction")
+    func batchDeleteHighlightsChunksOver500IDs() throws {
+        let db = try DatabaseManager.openInMemory()
+        let repo = SQLiteHighlightRepository(dbWriter: db.dbWriter)
+
+        let src = CapturedSource(
+            kind: .app,
+            title: "Bulk Source",
+            url: nil,
+            filePath: nil,
+            appName: "Notes",
+            appBundleID: "com.apple.Notes",
+            canonicalKey: "app:com.apple.Notes:Bulk Source"
+        )
+
+        var savedIDs: [UUID] = []
+        savedIDs.reserveCapacity(505)
+        for index in 0..<505 {
+            let saved = try repo.saveCaptured(
+                CapturedPayload(
+                    quote: "Quote \(index)",
+                    source: src,
+                    capturedAt: Date(timeIntervalSince1970: TimeInterval(index))
+                ),
+                note: "",
+                tagNames: []
+            )
+            savedIDs.append(saved.id)
+        }
+
+        let idsToDelete = Set(savedIDs.prefix(503))
+        let expectedRemaining = Set(savedIDs.suffix(2))
+
+        try repo.deleteHighlights(ids: idsToDelete)
+
+        let remaining = try repo.fetchHighlights(filter: .all, searchQuery: "")
+        #expect(Set(remaining.map(\.id)) == expectedRemaining)
+
+        let ftsIDs: Set<String> = try db.dbWriter.read { db in
+            Set(try String.fetchAll(db, sql: "SELECT highlight_id FROM highlights_fts"))
+        }
+        #expect(ftsIDs == Set(expectedRemaining.map(\.uuidString)))
+    }
 }

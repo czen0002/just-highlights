@@ -212,12 +212,32 @@ public final class SQLiteHighlightRepository: HighlightRepository, Sendable {
     }
 
     public func deleteHighlight(id: UUID) throws {
+        try deleteHighlights(ids: [id])
+    }
+
+    public func deleteHighlights(ids: Set<UUID>) throws {
+        guard !ids.isEmpty else {
+            return
+        }
+        let rawIDs = ids.map(\.uuidString)
+        let chunkSize = 500
         try dbWriter.write { db in
-            try db.execute(
-                sql: "DELETE FROM highlights WHERE id = ?",
-                arguments: [id.uuidString]
-            )
-            try deleteFTS(db, highlightID: id)
+            var startIndex = 0
+            while startIndex < rawIDs.count {
+                let endIndex = min(startIndex + chunkSize, rawIDs.count)
+                let chunk = Array(rawIDs[startIndex..<endIndex])
+                let placeholders = Array(repeating: "?", count: chunk.count).joined(separator: ", ")
+                let arguments = StatementArguments(chunk)
+                try db.execute(
+                    sql: "DELETE FROM highlights WHERE id IN (\(placeholders))",
+                    arguments: arguments
+                )
+                try db.execute(
+                    sql: "DELETE FROM highlights_fts WHERE highlight_id IN (\(placeholders))",
+                    arguments: arguments
+                )
+                startIndex = endIndex
+            }
             try cleanupOrphanTags(db)
         }
     }
