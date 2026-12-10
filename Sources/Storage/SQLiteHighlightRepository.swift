@@ -442,60 +442,75 @@ public final class SQLiteHighlightRepository: HighlightRepository, Sendable {
     }
 
     public func resolveLocalFile(sourceID: UUID) throws -> LocalFileResolution {
-        try dbWriter.write { db in
-            guard let source = try fetchSource(db, id: sourceID) else {
-                throw StorageError.sourceNotFound(sourceID)
-            }
-            guard let rawFilePath = source.filePath,
-                  let currentPath = fileTracker.normalizePath(rawFilePath) else {
-                return .noFilePath
-            }
+        guard let source = try dbWriter.read({ db in
+            try fetchSource(db, id: sourceID)
+        }) else {
+            throw StorageError.sourceNotFound(sourceID)
+        }
+        guard let rawFilePath = source.filePath,
+              let currentPath = fileTracker.normalizePath(rawFilePath) else {
+            return .noFilePath
+        }
 
-            if fileTracker.isAccessibleLocalFile(atPath: currentPath) {
-                if source.kind == .pdf {
-                    let needsRefresh: Bool
-                    if let existingBookmark = source.fileBookmark {
-                        if let resolved = fileTracker.resolveBookmark(existingBookmark) {
-                            needsRefresh = resolved.isStale
-                                || !fileTracker.isSameFile(pathA: resolved.path, pathB: currentPath)
-                        } else {
-                            needsRefresh = true
-                        }
+        if fileTracker.isAccessibleLocalFile(atPath: currentPath) {
+            if source.kind == .pdf {
+                let needsRefresh: Bool
+                if let existingBookmark = source.fileBookmark {
+                    if let resolved = fileTracker.resolveBookmark(existingBookmark) {
+                        needsRefresh = resolved.isStale
+                            || !fileTracker.isSameFile(pathA: resolved.path, pathB: currentPath)
                     } else {
                         needsRefresh = true
                     }
+                } else {
+                    needsRefresh = true
+                }
 
-                    if needsRefresh,
-                       let refreshedBookmark = fileTracker.createBookmark(forPath: currentPath),
-                       refreshedBookmark != source.fileBookmark {
+                if needsRefresh,
+                   let refreshedBookmark = fileTracker.createBookmark(forPath: currentPath),
+                   refreshedBookmark != source.fileBookmark {
+                    try dbWriter.write { db in
+                        guard let latest = try fetchSource(db, id: source.id),
+                              latest.filePath == source.filePath,
+                              latest.fileBookmark == source.fileBookmark else {
+                            return
+                        }
                         try db.execute(
                             sql: "UPDATE sources SET file_bookmark = ? WHERE id = ?",
-                            arguments: [refreshedBookmark, source.id.uuidString]
+                            arguments: [refreshedBookmark, latest.id.uuidString]
                         )
                     }
                 }
-                return .available(path: currentPath)
             }
+            return .available(path: currentPath)
+        }
 
-            if let bookmark = source.fileBookmark,
-               let resolved = fileTracker.resolveBookmark(bookmark) {
-                let newPath = resolved.path
-                let refreshedBookmark = resolved.isStale
-                    ? (fileTracker.createBookmark(forPath: newPath) ?? bookmark)
-                    : bookmark
+        if let bookmark = source.fileBookmark,
+           let resolved = fileTracker.resolveBookmark(bookmark) {
+            let newPath = fileTracker.normalizePath(resolved.path) ?? resolved.path
+            let refreshedBookmark = resolved.isStale
+                ? (fileTracker.createBookmark(forPath: newPath) ?? bookmark)
+                : bookmark
+
+            let persisted: Bool = try dbWriter.write { db in
+                guard let latest = try fetchSource(db, id: source.id),
+                      latest.filePath == source.filePath,
+                      latest.fileBookmark == source.fileBookmark else {
+                    return false
+                }
                 let candidateKey = URLNormalizer.canonicalKey(
-                    kind: source.kind,
-                    url: source.url,
+                    kind: latest.kind,
+                    url: latest.url,
                     filePath: newPath,
-                    appBundleID: source.appBundleID,
-                    cleanedTitle: source.title
+                    appBundleID: latest.appBundleID,
+                    cleanedTitle: latest.title
                 )
                 let hasCollision = try hasOtherSource(
                     db,
                     withCanonicalKey: candidateKey,
-                    excludingID: source.id
+                    excludingID: latest.id
                 )
-                let nextCanonicalKey = hasCollision ? source.canonicalKey : candidateKey
+                let nextCanonicalKey = hasCollision ? latest.canonicalKey : candidateKey
 
                 try db.execute(
                     sql: """
@@ -507,24 +522,50 @@ public final class SQLiteHighlightRepository: HighlightRepository, Sendable {
                         newPath,
                         refreshedBookmark,
                         nextCanonicalKey,
-                        source.id.uuidString
+                        latest.id.uuidString
                     ]
                 )
+                return true
+            }
+
+            if persisted {
                 return .relocated(oldPath: currentPath, newPath: newPath)
             }
 
-            return .missing(lastKnownPath: currentPath)
+            guard let latest = try dbWriter.read({ db in
+                try fetchSource(db, id: sourceID)
+            }) else {
+                throw StorageError.sourceNotFound(sourceID)
+            }
+            guard let latestRawPath = latest.filePath,
+                  let latestPath = fileTracker.normalizePath(latestRawPath) else {
+                return .noFilePath
+            }
+            if fileTracker.isAccessibleLocalFile(atPath: latestPath) {
+                return .available(path: latestPath)
+            }
+            return .missing(lastKnownPath: latestPath)
         }
+
+        return .missing(lastKnownPath: currentPath)
     }
 
     public func relocateSourceFile(id: UUID, newPath: String) throws -> Source {
-        try dbWriter.write { db in
+        guard try dbWriter.read({ db in
+            try fetchSource(db, id: id) != nil
+        }) else {
+            throw StorageError.sourceNotFound(id)
+        }
+        guard let normalizedNewPath = fileTracker.normalizePath(newPath),
+              fileTracker.isAccessibleLocalFile(atPath: normalizedNewPath) else {
+            throw StorageError.invalidLocalFilePath(newPath)
+        }
+
+        let newBookmark = fileTracker.createBookmark(forPath: normalizedNewPath)
+
+        return try dbWriter.write { db in
             guard var existing = try fetchSource(db, id: id) else {
                 throw StorageError.sourceNotFound(id)
-            }
-            guard let normalizedNewPath = fileTracker.normalizePath(newPath),
-                  fileTracker.isAccessibleLocalFile(atPath: normalizedNewPath) else {
-                throw StorageError.invalidLocalFilePath(newPath)
             }
 
             let newCanonicalKey = URLNormalizer.canonicalKey(
@@ -538,7 +579,6 @@ public final class SQLiteHighlightRepository: HighlightRepository, Sendable {
                 throw StorageError.duplicateSourceCanonicalKey(newCanonicalKey)
             }
 
-            let newBookmark = fileTracker.createBookmark(forPath: normalizedNewPath)
             let now = Date()
             try db.execute(
                 sql: """

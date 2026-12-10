@@ -11,12 +11,18 @@ private final class StubLocalFileTracker: LocalFileTracking, Sendable {
         var bookmarksByPath: [String: Data] = [:]
         var resolvedByBookmark: [Data: ResolvedLocalFile] = [:]
         var sameFilePairs: Set<String> = []
+        var createBookmarkCallCount: Int = 0
+        var onResolveBookmark: (@Sendable () -> Void)? = nil
     }
 
     private let state: OSAllocatedUnfairLock<State>
 
     init(initialState: State = State()) {
         self.state = OSAllocatedUnfairLock(initialState: initialState)
+    }
+
+    var createBookmarkCallCount: Int {
+        state.withLock { $0.createBookmarkCallCount }
     }
 
     func update(_ body: @Sendable (inout State) -> Void) {
@@ -48,6 +54,7 @@ private final class StubLocalFileTracker: LocalFileTracking, Sendable {
             return nil
         }
         return state.withLock { state in
+            state.createBookmarkCallCount += 1
             guard state.accessiblePaths.contains(normalized) else {
                 return nil
             }
@@ -56,7 +63,9 @@ private final class StubLocalFileTracker: LocalFileTracking, Sendable {
     }
 
     func resolveBookmark(_ data: Data) -> ResolvedLocalFile? {
-        state.withLock { $0.resolvedByBookmark[data] }
+        let (resolved, hook) = state.withLock { ($0.resolvedByBookmark[data], $0.onResolveBookmark) }
+        hook?()
+        return resolved
     }
 
     func isSameFile(pathA: String, pathB: String) -> Bool {
@@ -668,7 +677,7 @@ struct StorageLocalFileTrackingTests {
             tagNames: []
         )
 
-        // 1. Title-only edit preserves fileBookmark and canonicalKey
+        // 1. Title-only edit preserves fileBookmark and canonicalKey and refreshes FTS
         let originalBookmark = try #require(detail1.source.fileBookmark)
         let originalKey = detail1.source.canonicalKey
         try repo.updateSourceMetadata(
@@ -681,6 +690,8 @@ struct StorageLocalFileTrackingTests {
         #expect(afterTitleEdit.title == "Meta One Edited")
         #expect(afterTitleEdit.fileBookmark == originalBookmark)
         #expect(afterTitleEdit.canonicalKey == originalKey)
+        let ftsAfterTitleEdit = try repo.fetchHighlights(filter: .all, searchQuery: "Meta One Edited")
+        #expect(ftsAfterTitleEdit.map(\.id) == [detail1.id])
 
         // 2. Editing PDF path to another valid file updates filePath, fileBookmark, and canonicalKey
         let normalized3 = try #require(tracker.normalizePath(pdf3.path(percentEncoded: false)))
@@ -696,6 +707,31 @@ struct StorageLocalFileTrackingTests {
         let updatedBookmark = try #require(afterPathEdit.fileBookmark)
         let resolvedUpdated = try #require(tracker.resolveBookmark(updatedBookmark))
         #expect(tracker.isSameFile(pathA: resolvedUpdated.path, pathB: normalized3))
+
+        // 2b. Editing PDF path to a non-existent absolute path clears fileBookmark while syncing canonicalKey & FTS
+        let nonexistentPath = tempDir.appendingPathComponent("TypedMissing.pdf").path(percentEncoded: false)
+        let normalizedNonexistent = try #require(tracker.normalizePath(nonexistentPath))
+        try repo.updateSourceMetadata(
+            id: detail1.source.id,
+            title: "Typed Missing Paper",
+            url: nil,
+            filePath: nonexistentPath
+        )
+        let afterMissingEdit = try #require(try repo.fetchHighlight(id: detail1.id)?.source)
+        #expect(afterMissingEdit.title == "Typed Missing Paper")
+        #expect(afterMissingEdit.filePath == normalizedNonexistent)
+        #expect(afterMissingEdit.fileBookmark == nil)
+        #expect(afterMissingEdit.canonicalKey == "file:\(normalizedNonexistent)")
+        let ftsAfterMissingEdit = try repo.fetchHighlights(filter: .all, searchQuery: "Typed Missing Paper")
+        #expect(ftsAfterMissingEdit.map(\.id) == [detail1.id])
+
+        // Restore valid path before collision test
+        try repo.updateSourceMetadata(
+            id: detail1.source.id,
+            title: "Meta One Edited",
+            url: nil,
+            filePath: pdf3.path(percentEncoded: false)
+        )
 
         // 3. Editing PDF path to collide with Source 2 throws duplicateSourceCanonicalKey without mutation
         let normalized2 = try #require(tracker.normalizePath(pdf2.path(percentEncoded: false)))
@@ -738,5 +774,66 @@ struct StorageLocalFileTrackingTests {
         #expect(afterCollidingClear.filePath == nil)
         #expect(afterCollidingClear.fileBookmark == nil)
         #expect(afterCollidingClear.canonicalKey == source2KeyBeforeClear)
+    }
+
+    @Test("resolveLocalFile performs steady-state checks without writes and does not clobber concurrent relocation")
+    func resolveLocalFileSteadyStateAndConcurrentRelocationSafety() throws {
+        let db = try DatabaseManager.openInMemory()
+        let pathOld = "/Users/example/Docs/Old.pdf"
+        let pathAutoHealed = "/Users/example/Docs/AutoHealed.pdf"
+        let pathManualRelocate = "/Users/example/Docs/ManualRelocate.pdf"
+        let bmOld = Data("bm-old".utf8)
+        let bmManual = Data("bm-manual".utf8)
+
+        let stubTracker = StubLocalFileTracker(
+            initialState: .init(
+                accessiblePaths: [pathOld, pathManualRelocate],
+                bookmarksByPath: [pathOld: bmOld, pathManualRelocate: bmManual],
+                resolvedByBookmark: [
+                    bmOld: ResolvedLocalFile(path: pathOld, isStale: false),
+                    bmManual: ResolvedLocalFile(path: pathManualRelocate, isStale: false)
+                ]
+            )
+        )
+        let repo = SQLiteHighlightRepository(dbWriter: db.dbWriter, fileTracker: stubTracker)
+        let capturedAt = Date(timeIntervalSince1970: 1_700_000_800)
+
+        let saved = try repo.saveCaptured(
+            CapturedPayload(
+                quote: "Steady quote",
+                source: makePDFCapturedSource(path: pathOld, title: "Steady Paper"),
+                capturedAt: capturedAt
+            ),
+            note: "",
+            tagNames: []
+        )
+        let callsAfterSave = stubTracker.createBookmarkCallCount
+
+        // 1. Steady-state resolveLocalFile does not regenerate bookmark or mutate updatedAt
+        let steady = try repo.resolveLocalFile(sourceID: saved.source.id)
+        #expect(steady == .available(path: pathOld))
+        #expect(stubTracker.createBookmarkCallCount == callsAfterSave)
+        let steadySource = try #require(try repo.fetchSourceSummaries().first(where: { $0.id == saved.source.id })?.source)
+        #expect(steadySource.fileBookmark == bmOld)
+        #expect(steadySource.updatedAt == capturedAt)
+
+        // 2. Bookmark resolution runs outside dbWriter.write and does not clobber a concurrent relocateSourceFile
+        let sourceID = saved.source.id
+        stubTracker.update { state in
+            state.accessiblePaths.remove(pathOld)
+            state.resolvedByBookmark[bmOld] = ResolvedLocalFile(path: pathAutoHealed, isStale: false)
+            state.onResolveBookmark = {
+                // This executes while resolveBookmark is running; succeeds only because no DB lock is held
+                _ = try? repo.relocateSourceFile(id: sourceID, newPath: pathManualRelocate)
+            }
+        }
+
+        let resolution = try repo.resolveLocalFile(sourceID: sourceID)
+        #expect(resolution == .available(path: pathManualRelocate))
+
+        let latestSource = try #require(try repo.fetchSourceSummaries().first(where: { $0.id == sourceID })?.source)
+        #expect(latestSource.filePath == pathManualRelocate)
+        #expect(latestSource.fileBookmark == bmManual)
+        #expect(latestSource.canonicalKey == "file:\(pathManualRelocate)")
     }
 }
