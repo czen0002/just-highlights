@@ -48,7 +48,7 @@ struct MainWindowContentView: View {
         }
         .onChange(of: appState.libraryRevision) { _, newRevision in
             if revisionBridge.shouldReload(for: newRevision) {
-                vm.reload()
+                vm.reloadAfterExternalChange()
             }
         }
         .onChange(of: vm.filter) { _, _ in

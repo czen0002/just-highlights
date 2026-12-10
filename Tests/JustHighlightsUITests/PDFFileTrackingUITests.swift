@@ -397,4 +397,64 @@ struct PDFFileTrackingUITests {
                 == dir.path(percentEncoded: false)
         )
     }
+
+    @Test("reload invalidates stale path status and reloadAfterExternalChange refreshes moved or restored PDFs")
+    func reloadAndExternalChangeRefreshStaleMissingStatusForMovedOrRestoredPDF() throws {
+        let dir = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let trashDir = dir.appendingPathComponent(".Trash", isDirectory: true)
+        let archiveDir = dir.appendingPathComponent("Archive", isDirectory: true)
+        try FileManager.default.createDirectory(at: trashDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: archiveDir, withIntermediateDirectories: true)
+
+        let originalURL = try writeTempPDF(in: dir, name: "A.pdf")
+        let originalPath = originalURL.path(percentEncoded: false)
+        let trashedURL = trashDir.appendingPathComponent("A.pdf", isDirectory: false)
+        let movedURL = archiveDir.appendingPathComponent("B.pdf", isDirectory: false)
+
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let firstHighlight = try savePDFHighlight(in: repo, title: "Tracked Book", fileURL: originalURL, quote: "H1")
+
+        let vm = LibraryViewModel(repository: repo)
+        vm.reload()
+        vm.selectedHighlightIDs = [firstHighlight.id]
+
+        // 1. Trash A.pdf so the source is cached as .missing(lastKnownPath: originalPath).
+        try FileManager.default.moveItem(at: originalURL, to: trashedURL)
+        vm.refreshLocalFileStatus(for: firstHighlight.source.id)
+        #expect(vm.localFileStatus(for: firstHighlight.source.id) == .missing(lastKnownPath: originalPath))
+
+        // Restore A.pdf to a new location Archive/B.pdf and capture a new highlight via saveCaptured (auto-merged into S1).
+        try FileManager.default.moveItem(at: trashedURL, to: movedURL)
+        let movedPath = movedURL.resolvingSymlinksInPath().path(percentEncoded: false)
+        let movedCapture = try savePDFHighlight(in: repo, title: "B.pdf", fileURL: movedURL, quote: "H2")
+        #expect(movedCapture.source.id == firstHighlight.source.id)
+        #expect(movedCapture.source.filePath == movedPath)
+
+        // Plain reload() must drop the stale .missing(originalPath) cache entry because stored filePath changed.
+        vm.reload()
+        #expect(vm.sourceFileStatuses[firstHighlight.source.id] == nil)
+        #expect(vm.localFileStatus(for: firstHighlight.source.id) == .unknown)
+
+        // reloadAfterExternalChange() refreshes the selected PDF source directly to .available(movedPath).
+        vm.reloadAfterExternalChange()
+        #expect(vm.localFileStatus(for: firstHighlight.source.id) == .available(path: movedPath))
+        #expect(vm.sources.first(where: { $0.id == firstHighlight.source.id })?.source.title == "Tracked Book")
+
+        // 2. Trash Archive/B.pdf so status becomes .missing(lastKnownPath: movedPath), then restore to the SAME path.
+        let trashedAgainURL = trashDir.appendingPathComponent("B.pdf", isDirectory: false)
+        try FileManager.default.moveItem(at: movedURL, to: trashedAgainURL)
+        vm.refreshLocalFileStatus(for: firstHighlight.source.id)
+        #expect(vm.localFileStatus(for: firstHighlight.source.id) == .missing(lastKnownPath: movedPath))
+
+        try FileManager.default.moveItem(at: trashedAgainURL, to: movedURL)
+        let restoredCapture = try savePDFHighlight(in: repo, title: "B.pdf", fileURL: movedURL, quote: "H3")
+        #expect(restoredCapture.source.id == firstHighlight.source.id)
+        #expect(vm.selectedHighlightIDs == [firstHighlight.id])
+
+        // Even though source.id and source.filePath are unchanged, reloadAfterExternalChange() refreshes to .available.
+        vm.reloadAfterExternalChange()
+        #expect(vm.localFileStatus(for: firstHighlight.source.id) == .available(path: movedPath))
+    }
 }

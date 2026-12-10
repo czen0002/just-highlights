@@ -135,8 +135,30 @@ public final class LibraryViewModel: ObservableObject {
             tags = fetchedTags
             counts = fetchedCounts
 
-            let validSourceIDs = Set(fetchedSources.map(\.id))
-            let prunedStatuses = sourceFileStatuses.filter { validSourceIDs.contains($0.key) }
+            let storedPathsBySourceID: [UUID: String?] = Dictionary(
+                uniqueKeysWithValues: fetchedSources.map { summary in
+                    let trimmed = summary.source.filePath?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let nonEmpty = (trimmed?.isEmpty == false) ? trimmed : nil
+                    return (summary.id, nonEmpty)
+                }
+            )
+            let prunedStatuses = sourceFileStatuses.filter { sourceID, status in
+                guard let storedPathEntry = storedPathsBySourceID[sourceID] else {
+                    return false
+                }
+                switch status {
+                case .unknown:
+                    return false
+                case .available(let cachedPath), .missing(let cachedPath):
+                    guard let storedPath = storedPathEntry else {
+                        return false
+                    }
+                    return Self.cachedPathMatchesStoredPath(
+                        cachedPath: cachedPath,
+                        storedPath: storedPath
+                    )
+                }
+            }
             if prunedStatuses != sourceFileStatuses {
                 sourceFileStatuses = prunedStatuses
             }
@@ -164,6 +186,23 @@ public final class LibraryViewModel: ObservableObject {
         } catch {
             bannerNotice = "加载高亮失败：\(error.localizedDescription)"
         }
+    }
+
+    public func reloadAfterExternalChange() {
+        reload()
+        guard let source = primarySelectedHighlight?.source else { return }
+        let hasFilePath = !(source.filePath ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard source.kind == .pdf || hasFilePath else { return }
+        refreshLocalFileStatus(for: source.id)
+    }
+
+    private static func cachedPathMatchesStoredPath(cachedPath: String, storedPath: String) -> Bool {
+        if cachedPath == storedPath {
+            return true
+        }
+        let expanded = (storedPath as NSString).expandingTildeInPath
+        let standardized = (expanded as NSString).standardizingPath
+        return cachedPath == standardized
     }
 
     public func toggleBoardMode() {

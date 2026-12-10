@@ -48,6 +48,10 @@ public struct HighlightInspectorView: View {
         .onChange(of: vm.primarySelectedHighlight?.source.id) { _, _ in
             refreshLocalFileStatusIfApplicable(for: vm.primarySelectedHighlight?.source)
         }
+        .onChange(of: vm.primarySelectedHighlight?.source.filePath) { _, _ in
+            guard sourceSaveTask == nil else { return }
+            refreshLocalFileStatusIfApplicable(for: vm.primarySelectedHighlight?.source)
+        }
         .onDisappear {
             flushPendingEdits()
         }
