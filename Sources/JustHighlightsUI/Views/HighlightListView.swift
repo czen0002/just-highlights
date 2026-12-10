@@ -37,8 +37,8 @@ public struct HighlightListView: View {
                 if selectedIDs.count == 1, let id = selectedIDs.first {
                     Divider()
 
-                    Button("Copy Markdown") {
-                        _ = vm.copySingleMarkdown(id: id)
+                    Button("Copy Text") {
+                        _ = vm.copyHighlightText(id: id)
                     }
 
                     Button("删除高亮", role: .destructive) {

@@ -1,28 +1,6 @@
 import Foundation
 
 public enum MarkdownExporter {
-    public static func formatSingle(_ detail: HighlightDetail) -> String {
-        var sections: [String] = [blockquote(detail.highlight.quote)]
-
-        let trimmedNote = detail.highlight.note.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedNote.isEmpty {
-            sections.append("批注：\(trimmedNote)")
-        }
-
-        var footerLines: [String] = []
-        let tagTokens = detail.tags
-            .map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-            .map { "#\($0)" }
-        if !tagTokens.isEmpty {
-            footerLines.append(tagTokens.joined(separator: " "))
-        }
-        footerLines.append("— \(sourceReference(for: detail.source))")
-        sections.append(footerLines.joined(separator: "\n"))
-
-        return sections.joined(separator: "\n\n")
-    }
-
     public static func formatSource(
         _ source: Source,
         highlights: [HighlightDetail],
@@ -176,40 +154,6 @@ public enum MarkdownExporter {
             .replacingOccurrences(of: "\n", with: " ")
             .replacingOccurrences(of: "\r", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private static func sourceReference(for source: Source) -> String {
-        let displayTitle = singleLine(source.title)
-        let escapedTitle = escapeMarkdownLinkText(displayTitle)
-
-        if let rawURL = source.url?.trimmingCharacters(in: .whitespacesAndNewlines), !rawURL.isEmpty {
-            return "[\(escapedTitle)](\(escapeMarkdownLinkDestination(rawURL)))"
-        }
-
-        if let rawFilePath = source.filePath?.trimmingCharacters(in: .whitespacesAndNewlines), !rawFilePath.isEmpty {
-            return "[\(escapedTitle)](\(fileURLString(forPath: rawFilePath)))"
-        }
-
-        return displayTitle
-    }
-
-    private static func escapeMarkdownLinkText(_ text: String) -> String {
-        text
-            .replacingOccurrences(of: "[", with: "\\[")
-            .replacingOccurrences(of: "]", with: "\\]")
-    }
-
-    private static func escapeMarkdownLinkDestination(_ destination: String) -> String {
-        destination
-            .replacingOccurrences(of: " ", with: "%20")
-            .replacingOccurrences(of: "(", with: "%28")
-            .replacingOccurrences(of: ")", with: "%29")
-    }
-
-    private static func fileURLString(forPath path: String) -> String {
-        let expanded = (path as NSString).expandingTildeInPath
-        let raw = URL(fileURLWithPath: expanded, isDirectory: false).absoluteString
-        return escapeMarkdownLinkDestination(raw)
     }
 
     private static func formatISO8601(_ date: Date) -> String {

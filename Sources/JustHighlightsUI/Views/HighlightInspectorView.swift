@@ -141,7 +141,7 @@ public struct HighlightInspectorView: View {
         HStack(spacing: 8) {
             Button {
                 flushPendingEdits()
-                _ = vm.copySingleMarkdown(id: detail.id)
+                _ = vm.copyHighlightText(id: detail.id)
                 copiedFeedback = true
                 Task { @MainActor in
                     try? await Task.sleep(for: .seconds(1.5))
@@ -149,7 +149,7 @@ public struct HighlightInspectorView: View {
                 }
             } label: {
                 Label(
-                    copiedFeedback ? "已复制" : "Copy Markdown",
+                    copiedFeedback ? "已复制" : "Copy Text",
                     systemImage: copiedFeedback ? "checkmark" : "doc.on.doc"
                 )
                 .font(.system(size: 12))

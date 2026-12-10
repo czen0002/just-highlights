@@ -43,8 +43,8 @@ public struct BoardGridView: View {
                                         editingHighlight = detail
                                     }
 
-                                    Button("Copy Markdown") {
-                                        _ = vm.copySingleMarkdown(id: detail.id)
+                                    Button("Copy Text") {
+                                        _ = vm.copyHighlightText(id: detail.id)
                                     }
 
                                     Divider()

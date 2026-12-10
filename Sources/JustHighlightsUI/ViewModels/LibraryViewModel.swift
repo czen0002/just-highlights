@@ -488,18 +488,18 @@ public final class LibraryViewModel: ObservableObject {
         }
     }
 
-    // MARK: - Markdown Copy & Export
+    // MARK: - Copy & Markdown Export
 
     @discardableResult
-    public func copySingleMarkdown(id: UUID) -> String? {
+    public func copyHighlightText(id: UUID) -> String? {
         let detail = highlights.first(where: { $0.id == id })
             ?? (try? repository.fetchHighlight(id: id))
         guard let detail else {
             return nil
         }
-        let markdown = MarkdownExporter.formatSingle(detail)
-        onCopyText?(markdown)
-        return markdown
+        let text = detail.highlight.quote
+        onCopyText?(text)
+        return text
     }
 
     public func exportSource(_ sourceID: UUID, to fileURL: URL) {

@@ -49,26 +49,6 @@ struct HighlightMergerAndMarkdownTests {
         }
     }
 
-    @Test("MarkdownExporter formats single highlight copy and omits empty note/tags")
-    func singleMarkdownFormat() {
-        let src = Source(id: UUID(), kind: .pdf, canonicalKey: "file:/Users/u/DDIA.pdf", title: "DDIA.pdf", url: nil, filePath: "/Users/u/DDIA.pdf", appName: "PDF Expert", appBundleID: "b", createdAt: Date(), updatedAt: Date())
-        let detail = HighlightDetail(
-            highlight: Highlight(id: UUID(), sourceID: src.id, quote: "Line 1\n\nLine 2", note: "Thought", createdAt: Date(), updatedAt: Date()),
-            source: src,
-            tags: [Tag(id: UUID(), name: "sys", normalizedName: "sys")]
-        )
-        let md = MarkdownExporter.formatSingle(detail)
-        #expect(md.contains("> Line 1\n>\n> Line 2"))
-        #expect(md.contains("批注：Thought"))
-        #expect(md.contains("#sys"))
-        #expect(md.contains("— [DDIA.pdf](file:///Users/u/DDIA.pdf)"))
-
-        let minimal = HighlightDetail(highlight: Highlight(id: UUID(), sourceID: src.id, quote: "Solo", note: "", createdAt: Date(), updatedAt: Date()), source: src, tags: [])
-        let minimalMD = MarkdownExporter.formatSingle(minimal)
-        #expect(!minimalMD.contains("批注："))
-        #expect(!minimalMD.contains("#"))
-    }
-
     @Test("MarkdownExporter formats source document with YAML frontmatter and safe collision-free filenames")
     func sourceExportAndSafeFileNames() {
         let src = Source(id: UUID(), kind: .web, canonicalKey: "web:https://x.com", title: "A/B:C \"Quote\"", url: "https://x.com", filePath: nil, appName: "Safari", appBundleID: "s", createdAt: Date(timeIntervalSince1970: 1000), updatedAt: Date(timeIntervalSince1970: 1000))
@@ -137,38 +117,6 @@ struct HighlightMergerAndMarkdownTests {
         #expect(emptyNotesMerged.note == "")
     }
 
-    @Test("MarkdownExporter encodes file URLs, formats web/app sources, and preserves multi-paragraph CRLF quotes")
-    func singleMarkdownEdgeCases() {
-        let spacedPDF = Source(
-            id: UUID(),
-            kind: .pdf,
-            canonicalKey: "file:/Users/u/My Books/DDIA (2024) 笔记.pdf",
-            title: "DDIA (2024) 笔记.pdf",
-            url: nil,
-            filePath: "/Users/u/My Books/DDIA (2024) 笔记.pdf",
-            appName: "Preview",
-            appBundleID: "com.apple.Preview"
-        )
-        let pdfDetail = HighlightDetail(
-            highlight: Highlight(id: UUID(), sourceID: spacedPDF.id, quote: "P1\r\n   \r\nP2\rP3", note: "  Trimmed note  "),
-            source: spacedPDF,
-            tags: [Tag(name: "distributed-systems", normalizedName: "distributed-systems"), Tag(name: "architecture", normalizedName: "architecture")]
-        )
-        let pdfMD = MarkdownExporter.formatSingle(pdfDetail)
-        #expect(pdfMD.contains("> P1\n>\n> P2\n> P3"))
-        #expect(pdfMD.contains("批注：Trimmed note"))
-        #expect(pdfMD.contains("#distributed-systems #architecture"))
-        #expect(pdfMD.contains("file:///Users/u/My%20Books/DDIA%20%282024%29%20%E7%AC%94%E8%AE%B0.pdf"))
-
-        let webSrc = Source(id: UUID(), kind: .web, canonicalKey: "web:https://example.com/a", title: "Example [Post]", url: "https://example.com/a", filePath: nil, appName: "Safari", appBundleID: "com.apple.Safari")
-        let webMD = MarkdownExporter.formatSingle(HighlightDetail(highlight: Highlight(sourceID: webSrc.id, quote: "Web quote"), source: webSrc, tags: []))
-        #expect(webMD.contains("— [Example \\[Post\\]](https://example.com/a)"))
-
-        let appSrc = Source(id: UUID(), kind: .app, canonicalKey: "app:com.apple.Notes:Scratch", title: "Scratchpad", url: nil, filePath: nil, appName: "Notes", appBundleID: "com.apple.Notes")
-        let appMD = MarkdownExporter.formatSingle(HighlightDetail(highlight: Highlight(sourceID: appSrc.id, quote: "App quote", note: "   "), source: appSrc, tags: []))
-        #expect(appMD == "> App quote\n\n— Scratchpad")
-    }
-
     @Test("MarkdownExporter escapes YAML fields, sorts source highlights and tags, and handles empty lists")
     func sourceExportEdgeCases() {
         let src = Source(
@@ -187,7 +135,7 @@ struct HighlightMergerAndMarkdownTests {
             tags: [Tag(name: "zebra", normalizedName: "zebra"), Tag(name: "a:b", normalizedName: "a:b")]
         )
         let hEarly = HighlightDetail(
-            highlight: Highlight(id: UUID(), sourceID: src.id, quote: "First\n\nPara", note: "Early note", createdAt: Date(timeIntervalSince1970: 1000), updatedAt: Date(timeIntervalSince1970: 1000)),
+            highlight: Highlight(id: UUID(), sourceID: src.id, quote: "First\r\n   \r\nPara\rTail", note: "Early note", createdAt: Date(timeIntervalSince1970: 1000), updatedAt: Date(timeIntervalSince1970: 1000)),
             source: src,
             tags: [Tag(name: "alpha", normalizedName: "alpha"), Tag(name: "zebra", normalizedName: "zebra")]
         )
@@ -200,7 +148,7 @@ struct HighlightMergerAndMarkdownTests {
         #expect(doc.contains("app: \"PDF \\\"Pro\\\"\\tReader\""))
         #expect(doc.contains("tags: [\"a:b\", alpha, zebra]"))
         #expect(doc.contains("exported_at: \"1970-01-01T00:50:00Z\""))
-        #expect(doc.contains("> First\n>\n> Para"))
+        #expect(doc.contains("> First\n>\n> Para\n> Tail"))
         #expect(doc.contains("**Note:** Early note"))
         #expect(doc.contains("\n---\n\n> Second"))
 

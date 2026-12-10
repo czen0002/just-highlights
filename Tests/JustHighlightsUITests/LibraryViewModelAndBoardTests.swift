@@ -193,20 +193,45 @@ struct LibraryViewModelAndBoardTests {
         #expect(vm.highlights.isEmpty)
     }
 
-    @Test("copySingleMarkdown returns formatted Markdown and forwards to pasteboard callback")
-    func copySingleMarkdownFormatting() throws {
+    @Test("copyHighlightText copies verbatim quote, falls back to repository, and ignores missing IDs")
+    func copyHighlightTextReturnsPlainQuote() throws {
         let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
-        let src = CapturedSource(kind: .web, title: "Swift Guide", url: "https://swift.org/guide", filePath: nil, appName: "Safari", appBundleID: "safari", canonicalKey: "web:https://swift.org/guide")
-        let saved = try repo.saveCaptured(CapturedPayload(quote: "Value semantics simplify reasoning.", source: src, capturedAt: Date(timeIntervalSince1970: 10)), note: "Remember structs", tagNames: ["swift"])
+        let src = CapturedSource(
+            kind: .web,
+            title: "Swift Guide",
+            url: "https://swift.org/guide",
+            filePath: nil,
+            appName: "Safari",
+            appBundleID: "safari",
+            canonicalKey: "web:https://swift.org/guide"
+        )
+        let multiParagraphQuote = "Value semantics simplify reasoning.\n\nKeep state local."
+        let saved = try repo.saveCaptured(
+            CapturedPayload(quote: multiParagraphQuote, source: src, capturedAt: Date(timeIntervalSince1970: 10)),
+            note: "Remember structs",
+            tagNames: ["swift", "design"]
+        )
 
-        var copiedText: String?
-        let vm = LibraryViewModel(repository: repo, onCopyText: { copiedText = $0 })
+        var copiedTexts: [String] = []
+        let vm = LibraryViewModel(repository: repo, onCopyText: { copiedTexts.append($0) })
         vm.reload()
 
-        let markdown = vm.copySingleMarkdown(id: saved.id)
-        #expect(markdown == MarkdownExporter.formatSingle(saved))
-        #expect(copiedText == markdown)
-        #expect(vm.copySingleMarkdown(id: UUID()) == nil)
+        let copied = vm.copyHighlightText(id: saved.id)
+        #expect(copied == multiParagraphQuote)
+        #expect(copiedTexts == [multiParagraphQuote])
+
+        // Filtered out from in-memory highlights: must still fall back to repository lookup
+        vm.searchQuery = "no-such-match-xyz"
+        vm.reload()
+        #expect(vm.highlights.isEmpty)
+
+        let fallbackCopied = vm.copyHighlightText(id: saved.id)
+        #expect(fallbackCopied == multiParagraphQuote)
+        #expect(copiedTexts == [multiParagraphQuote, multiParagraphQuote])
+
+        // Missing ID returns nil and does not invoke pasteboard callback
+        #expect(vm.copyHighlightText(id: UUID()) == nil)
+        #expect(copiedTexts.count == 2)
     }
 
     @Test("mergeSelected rejects cross-source selection with exact notice")
