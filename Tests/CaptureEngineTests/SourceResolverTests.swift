@@ -305,6 +305,309 @@ struct SourceResolverTests {
         #expect(enDash.title == "Roadmap")
     }
 
+    @Test("PDF Expert falls back to open PDF inspector when AXDocument is unavailable")
+    func pdfExpertOpenFileInspectorFallbackSingleAndMobileDocuments() {
+        let iCloudPath = "/Users/czen/Library/Mobile Documents/3L68KQB4HG~com~readdle~CommonDocuments/Documents/2025/Fundamentals of Software Engineering (Author).pdf"
+        let ax = StubAX(
+            windowTitle: "Fundamentals of Software Engineering (Author)",
+            docPath: nil,
+            firefoxURL: nil
+        )
+        let inspector = RecordingOpenFileInspector(paths: [iCloudPath])
+        let resolver = SourceResolver.makeDefault(
+            ax: ax,
+            scriptRunner: StubScript(output: nil),
+            openFileInspector: inspector
+        )
+
+        let res = resolver.resolve(
+            app: FrontmostAppInfo(pid: 401, name: "PDF Expert", bundleID: "com.readdle.PDFExpert-Mac")
+        )
+        #expect(res.kind == .pdf)
+        #expect(res.title == "Fundamentals of Software Engineering (Author)")
+        #expect(res.filePath == iCloudPath)
+        #expect(res.canonicalKey == "file:\(iCloudPath)")
+        #expect(inspector.callCount == 1)
+    }
+
+    @Test("PDF fallback disambiguates multi-tab PDFs by exact stem and exact filename")
+    func pdfMultiTabExactStemAndFilenameMatching() {
+        let candidates = [
+            "/Users/czen/Books/DDIA.pdf",
+            "/Users/czen/Books/Operating Systems.pdf",
+            "/Users/czen/Books/Database Internals.pdf"
+        ]
+
+        // Exact stem match (window title omits .pdf)
+        let axStem = StubAX(windowTitle: "Operating Systems - PDF Expert", docPath: nil, firefoxURL: nil)
+        let resolverStem = SourceResolver.makeDefault(
+            ax: axStem,
+            scriptRunner: StubScript(output: nil),
+            openFileInspector: RecordingOpenFileInspector(paths: candidates)
+        )
+        let stemRes = resolverStem.resolve(
+            app: FrontmostAppInfo(pid: 402, name: "PDF Expert", bundleID: "com.readdle.PDFExpert-Mac")
+        )
+        #expect(stemRes.filePath == "/Users/czen/Books/Operating Systems.pdf")
+        #expect(stemRes.canonicalKey == "file:/Users/czen/Books/Operating Systems.pdf")
+        #expect(stemRes.title == "Operating Systems")
+
+        // Exact filename match (window title includes .pdf)
+        let axFile = StubAX(windowTitle: "DDIA.pdf — PDF Expert", docPath: nil, firefoxURL: nil)
+        let resolverFile = SourceResolver.makeDefault(
+            ax: axFile,
+            scriptRunner: StubScript(output: nil),
+            openFileInspector: RecordingOpenFileInspector(paths: candidates)
+        )
+        let fileRes = resolverFile.resolve(
+            app: FrontmostAppInfo(pid: 403, name: "PDF Expert", bundleID: "com.readdle.PDFExpert-Mac")
+        )
+        #expect(fileRes.filePath == "/Users/czen/Books/DDIA.pdf")
+        #expect(fileRes.canonicalKey == "file:/Users/czen/Books/DDIA.pdf")
+        #expect(fileRes.title == "DDIA.pdf")
+    }
+
+    @Test("PDF fallback matches trailing page/status suffixes and prefers longest stem prefix")
+    func pdfMultiTabTrailingSuffixAndLongestPrefix() {
+        let paperCandidates = [
+            "/Users/czen/Papers/Other.pdf",
+            "/Users/czen/Papers/Paper.pdf"
+        ]
+
+        #expect(
+            PDFReaderAdapter.matchOpenPDFPath(
+                candidates: paperCandidates,
+                cleanedWindowTitle: "Paper.pdf (page 3 of 12)"
+            ) == "/Users/czen/Papers/Paper.pdf"
+        )
+        #expect(
+            PDFReaderAdapter.matchOpenPDFPath(
+                candidates: paperCandidates,
+                cleanedWindowTitle: "Paper — Edited"
+            ) == "/Users/czen/Papers/Paper.pdf"
+        )
+        #expect(
+            PDFReaderAdapter.matchOpenPDFPath(
+                candidates: paperCandidates,
+                cleanedWindowTitle: "Paper [Read-Only]"
+            ) == "/Users/czen/Papers/Paper.pdf"
+        )
+        #expect(
+            PDFReaderAdapter.matchOpenPDFPath(
+                candidates: paperCandidates,
+                cleanedWindowTitle: "Paper - Page 2"
+            ) == "/Users/czen/Papers/Paper.pdf"
+        )
+        #expect(
+            PDFReaderAdapter.matchOpenPDFPath(
+                candidates: paperCandidates,
+                cleanedWindowTitle: "Paper – Annotated"
+            ) == "/Users/czen/Papers/Paper.pdf"
+        )
+
+        // Longer stem prefix wins over shorter prefix when both match a suffix delimiter
+        let prefixCandidates = [
+            "/Users/czen/Reports/Report.pdf",
+            "/Users/czen/Reports/Report 2026.pdf",
+            "/Users/czen/Reports/Report (2026).pdf"
+        ]
+        #expect(
+            PDFReaderAdapter.matchOpenPDFPath(
+                candidates: prefixCandidates,
+                cleanedWindowTitle: "Report 2026 — Edited"
+            ) == "/Users/czen/Reports/Report 2026.pdf"
+        )
+        #expect(
+            PDFReaderAdapter.matchOpenPDFPath(
+                candidates: prefixCandidates,
+                cleanedWindowTitle: "Report (2026) (page 3 of 12)"
+            ) == "/Users/czen/Reports/Report (2026).pdf"
+        )
+    }
+
+    @Test("PDF fallback handles Unicode NFD paths vs NFC titles and case-insensitive .PDF extension")
+    func pdfUnicodeNormalizationAndCaseInsensitiveExtension() {
+        let nfdPath = "/Users/czen/Docs/Cafe\u{0301}.PDF"
+        let otherPath = "/Users/czen/Docs/Other.pdf"
+
+        let matched = PDFReaderAdapter.matchOpenPDFPath(
+            candidates: [otherPath, nfdPath],
+            cleanedWindowTitle: "Café"
+        )
+        #expect(matched == nfdPath)
+
+        let matchedWithExt = PDFReaderAdapter.matchOpenPDFPath(
+            candidates: [otherPath, nfdPath],
+            cleanedWindowTitle: "Café.pdf"
+        )
+        #expect(matchedWithExt == nfdPath)
+    }
+
+    @Test("PDF fallback returns nil for ambiguous duplicate filenames in different directories")
+    func pdfAmbiguousDuplicateFilenamesDegradeSafely() {
+        let candidates = [
+            "/Users/czen/dirA/paper.pdf",
+            "/Users/czen/dirB/paper.pdf"
+        ]
+
+        // Tier 1 ambiguous exact match
+        let axExact = StubAX(windowTitle: "paper - PDF Expert", docPath: nil, firefoxURL: nil)
+        let resolver = SourceResolver.makeDefault(
+            ax: axExact,
+            scriptRunner: StubScript(output: nil),
+            openFileInspector: RecordingOpenFileInspector(paths: candidates)
+        )
+        let res = resolver.resolve(
+            app: FrontmostAppInfo(pid: 404, name: "PDF Expert", bundleID: "com.readdle.PDFExpert-Mac")
+        )
+        #expect(res.kind == .pdf)
+        #expect(res.filePath == nil)
+        #expect(res.title == "paper")
+        #expect(res.canonicalKey == "app:com.readdle.PDFExpert-Mac:paper")
+
+        // Tier 2 ambiguous suffix match
+        #expect(
+            PDFReaderAdapter.matchOpenPDFPath(
+                candidates: candidates,
+                cleanedWindowTitle: "paper (page 4 of 10)"
+            ) == nil
+        )
+    }
+
+    @Test("PDF fallback uses single open PDF when title is metadata title, nil, or app-name-only")
+    func pdfSingleOpenFallbackWithMetadataOrMissingTitle() {
+        let singlePath = "/Users/czen/Papers/1706.03762v7.pdf"
+
+        // Internal PDF metadata title that doesn't match filename
+        let axMetadata = StubAX(windowTitle: "Attention Is All You Need", docPath: nil, firefoxURL: nil)
+        let metadataResolver = SourceResolver.makeDefault(
+            ax: axMetadata,
+            scriptRunner: StubScript(output: nil),
+            openFileInspector: RecordingOpenFileInspector(paths: [singlePath])
+        )
+        let metaRes = metadataResolver.resolve(
+            app: FrontmostAppInfo(pid: 405, name: "PDF Expert", bundleID: "com.readdle.PDFExpert-Mac")
+        )
+        #expect(metaRes.filePath == singlePath)
+        #expect(metaRes.title == "Attention Is All You Need")
+        #expect(metaRes.canonicalKey == "file:\(singlePath)")
+
+        // Nil window title -> resolves single open PDF and uses basename as title
+        let axNil = StubAX(windowTitle: nil, docPath: nil, firefoxURL: nil)
+        let nilResolver = SourceResolver.makeDefault(
+            ax: axNil,
+            scriptRunner: StubScript(output: nil),
+            openFileInspector: RecordingOpenFileInspector(paths: [singlePath])
+        )
+        let nilRes = nilResolver.resolve(
+            app: FrontmostAppInfo(pid: 406, name: "PDF Expert", bundleID: "com.readdle.PDFExpert-Mac")
+        )
+        #expect(nilRes.filePath == singlePath)
+        #expect(nilRes.title == "1706.03762v7.pdf")
+        #expect(nilRes.canonicalKey == "file:\(singlePath)")
+
+        // App-name-only window title -> treated as nil cleaned title, resolves single open PDF and uses basename
+        let axAppNameOnly = StubAX(windowTitle: "PDF Expert", docPath: nil, firefoxURL: nil)
+        let appNameResolver = SourceResolver.makeDefault(
+            ax: axAppNameOnly,
+            scriptRunner: StubScript(output: nil),
+            openFileInspector: RecordingOpenFileInspector(paths: [singlePath])
+        )
+        let appNameRes = appNameResolver.resolve(
+            app: FrontmostAppInfo(pid: 407, name: "PDF Expert", bundleID: "com.readdle.PDFExpert-Mac")
+        )
+        #expect(appNameRes.filePath == singlePath)
+        #expect(appNameRes.title == "1706.03762v7.pdf")
+        #expect(appNameRes.canonicalKey == "file:\(singlePath)")
+    }
+
+    @Test("PDF fallback returns nil when multiple open PDFs match none of the window title")
+    func pdfMultipleOpenUnmatchedReturnsNil() {
+        let candidates = [
+            "/Users/czen/Papers/1706.03762v7.pdf",
+            "/Users/czen/Papers/2303.08774.pdf"
+        ]
+        #expect(
+            PDFReaderAdapter.matchOpenPDFPath(
+                candidates: candidates,
+                cleanedWindowTitle: "Attention Is All You Need"
+            ) == nil
+        )
+        #expect(
+            PDFReaderAdapter.matchOpenPDFPath(
+                candidates: candidates,
+                cleanedWindowTitle: nil
+            ) == nil
+        )
+    }
+
+    @Test("ProcessOpenFileInspector candidate filtering excludes system/app/cache/non-PDF and keeps user cloud paths")
+    func openFileCandidateFiltering() {
+        let rawPaths = [
+            "   ",
+            "relative/path/book.pdf",
+            "/Users/czen/Notes/readme.txt",
+            "/System/Library/Frameworks/PDFKit.framework/Sample.pdf",
+            "/Applications/PDF Expert.app/Contents/Resources/Welcome.pdf",
+            "/Users/czen/Library/Caches/com.readdle.PDFExpert-Mac/thumb.pdf",
+            "  /Users/czen/Library/Mobile Documents/3L68KQB4HG~com~readdle~CommonDocuments/Documents/Book.pdf  ",
+            "/Users/czen/Library/Mobile Documents/3L68KQB4HG~com~readdle~CommonDocuments/Documents/./Book.pdf",
+            "/Users/czen/Zotero/storage/ABCD1234/Paper.PDF",
+            "/Volumes/External/Books/Manual.pdf"
+        ]
+
+        let filtered = LiveProcessOpenFileInspector.filterCandidatePDFPaths(rawPaths)
+        #expect(
+            filtered == [
+                "/Users/czen/Library/Mobile Documents/3L68KQB4HG~com~readdle~CommonDocuments/Documents/Book.pdf",
+                "/Users/czen/Zotero/storage/ABCD1234/Paper.PDF",
+                "/Volumes/External/Books/Manual.pdf"
+            ]
+        )
+    }
+
+    @Test("AXDocument takes precedence over openFileInspector and skips invoking inspector")
+    func axDocumentPrioritySkipsOpenFileInspector() {
+        let ax = StubAX(
+            windowTitle: "Other.pdf - Preview",
+            docPath: "/Users/czen/Books/FromAXDocument.pdf",
+            firefoxURL: nil
+        )
+        let inspector = RecordingOpenFileInspector(paths: ["/Users/czen/Books/Other.pdf"])
+        let resolver = SourceResolver.makeDefault(
+            ax: ax,
+            scriptRunner: StubScript(output: nil),
+            openFileInspector: inspector
+        )
+
+        let res = resolver.resolve(
+            app: FrontmostAppInfo(pid: 408, name: "Preview", bundleID: "com.apple.Preview")
+        )
+        #expect(res.kind == .pdf)
+        #expect(res.filePath == "/Users/czen/Books/FromAXDocument.pdf")
+        #expect(res.canonicalKey == "file:/Users/czen/Books/FromAXDocument.pdf")
+        #expect(inspector.callCount == 0)
+    }
+
+    @Test("LiveProcessOpenFileInspector handles invalid pids and detects an open PDF in current process")
+    func liveProcessOpenFileInspectorSelfProcess() throws {
+        let inspector = LiveProcessOpenFileInspector()
+        #expect(inspector.openPDFFilePaths(pid: 0).isEmpty)
+        #expect(inspector.openPDFFilePaths(pid: -1).isEmpty)
+
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("JustHighlightsTest-\(UUID().uuidString).pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: tempURL)
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+
+        let handle = try FileHandle(forReadingFrom: tempURL)
+        defer { try? handle.close() }
+
+        let openPDFs = inspector.openPDFFilePaths(pid: getpid())
+        let expectedFileName = tempURL.lastPathComponent
+        #expect(openPDFs.contains { ($0 as NSString).lastPathComponent == expectedFileName })
+    }
+
     @Test("HotkeyService defines expected default shortcuts Option+Shift+H and Option+Shift+N")
     func hotkeyDefaultShortcuts() {
         #expect(
@@ -356,5 +659,23 @@ private final class RecordingScript: AppleScriptRunner, Sendable {
     func run(_ script: String) -> String? {
         recorded.withLock { $0 = script }
         return output
+    }
+}
+
+private final class RecordingOpenFileInspector: ProcessOpenFileInspecting, Sendable {
+    private let paths: [String]
+    private let invocations = OSAllocatedUnfairLock<Int>(initialState: 0)
+
+    init(paths: [String]) {
+        self.paths = paths
+    }
+
+    var callCount: Int {
+        invocations.withLock { $0 }
+    }
+
+    func openPDFFilePaths(pid: pid_t) -> [String] {
+        invocations.withLock { $0 += 1 }
+        return paths
     }
 }

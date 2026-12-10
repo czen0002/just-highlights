@@ -80,12 +80,19 @@ internal enum SourceAdapterUtilities {
         strippingAppNames appNames: [String],
         fallback: String
     ) -> String {
+        cleanWindowTitleOptional(rawTitle, strippingAppNames: appNames) ?? fallback
+    }
+
+    static func cleanWindowTitleOptional(
+        _ rawTitle: String?,
+        strippingAppNames appNames: [String]
+    ) -> String? {
         guard let rawTitle else {
-            return fallback
+            return nil
         }
         let trimmed = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            return fallback
+            return nil
         }
 
         var uniqueNames: [String] = []
@@ -97,9 +104,12 @@ internal enum SourceAdapterUtilities {
         }
 
         for name in uniqueNames {
+            if trimmed == name {
+                return nil
+            }
             for prefix in leadingSeparatorPrefixes {
                 if trimmed == "\(prefix)\(name)" {
-                    return fallback
+                    return nil
                 }
             }
             for separator in titleSeparators {
@@ -107,7 +117,10 @@ internal enum SourceAdapterUtilities {
                 if trimmed.hasSuffix(suffix) {
                     let stripped = String(trimmed.dropLast(suffix.count))
                         .trimmingCharacters(in: .whitespacesAndNewlines)
-                    return stripped.isEmpty ? fallback : stripped
+                    if stripped.isEmpty || uniqueNames.contains(stripped) {
+                        return nil
+                    }
+                    return stripped
                 }
             }
         }

@@ -25,14 +25,15 @@ public final class SourceResolver: SourceResolving, Sendable {
 
     public static func makeDefault(
         ax: any AccessibilityClient = LiveAccessibilityClient(),
-        scriptRunner: any AppleScriptRunner = LiveAppleScriptRunner()
+        scriptRunner: any AppleScriptRunner = LiveAppleScriptRunner(),
+        openFileInspector: any ProcessOpenFileInspecting = LiveProcessOpenFileInspector()
     ) -> SourceResolver {
         SourceResolver(
             adapters: [
                 SafariAdapter(),
                 ChromiumAdapter(),
                 FirefoxAdapter(),
-                PDFReaderAdapter(),
+                PDFReaderAdapter(openFileInspector: openFileInspector),
                 GenericWindowAdapter()
             ],
             ax: ax,

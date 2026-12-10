@@ -47,11 +47,23 @@ public struct LiveAccessibilityClient: AccessibilityClient, Sendable {
 
     public func focusedWindowDocumentPath(pid: pid_t) -> String? {
         let appElement = AXUIElementCreateApplication(pid)
-        guard let window = elementAttribute(kAXFocusedWindowAttribute, on: appElement),
-              let rawDocument = stringAttribute(kAXDocumentAttribute, on: window) else {
-            return nil
+        var candidateWindows: [AXUIElement] = []
+
+        if let focusedWindow = elementAttribute(kAXFocusedWindowAttribute, on: appElement) {
+            candidateWindows.append(focusedWindow)
         }
-        return Self.decodeDocumentPath(rawDocument)
+        if let mainWindow = elementAttribute(kAXMainWindowAttribute, on: appElement),
+           !candidateWindows.contains(where: { CFEqual($0, mainWindow) }) {
+            candidateWindows.append(mainWindow)
+        }
+
+        for window in candidateWindows {
+            if let rawDocument = urlAttribute(kAXDocumentAttribute, on: window),
+               let decoded = Self.decodeDocumentPath(rawDocument) {
+                return decoded
+            }
+        }
+        return nil
     }
 
     public func firefoxAddressBarURL(pid: pid_t) -> String? {
