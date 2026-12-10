@@ -135,6 +135,12 @@ public final class LibraryViewModel: ObservableObject {
             tags = fetchedTags
             counts = fetchedCounts
 
+            let validSourceIDs = Set(fetchedSources.map(\.id))
+            let prunedStatuses = sourceFileStatuses.filter { validSourceIDs.contains($0.key) }
+            if prunedStatuses != sourceFileStatuses {
+                sourceFileStatuses = prunedStatuses
+            }
+
             switch filter {
             case .source(let sourceID) where !fetchedSources.contains(where: { $0.id == sourceID }):
                 filter = .all
@@ -239,15 +245,16 @@ public final class LibraryViewModel: ObservableObject {
         }
     }
 
+    @discardableResult
     public func updateSourceMetadata(
         id: UUID,
         title: String,
         url: String?,
         filePath: String?,
         ignoreNotFound: Bool = false
-    ) {
+    ) -> Bool {
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedTitle.isEmpty else { return }
+        guard !trimmedTitle.isEmpty else { return false }
 
         let normalizedURL = url?.trimmingCharacters(in: .whitespacesAndNewlines)
         let finalURL = (normalizedURL?.isEmpty == false) ? normalizedURL : nil
@@ -264,9 +271,11 @@ public final class LibraryViewModel: ObservableObject {
             reload()
             onMutation?()
             refreshLocalFileStatus(for: id)
+            return true
         } catch StorageError.sourceNotFound where ignoreNotFound {
             // Target source was deleted before a pending debounced edit flushed.
-            sourceFileStatuses.removeValue(forKey: id)
+            clearLocalFileStatus(for: id)
+            return false
         } catch let error as StorageError {
             switch error {
             case .duplicateSourceCanonicalKey, .invalidLocalFilePath:
@@ -274,8 +283,10 @@ public final class LibraryViewModel: ObservableObject {
             default:
                 bannerNotice = "更新来源信息失败：\(error.localizedDescription)"
             }
+            return false
         } catch {
             bannerNotice = "更新来源信息失败：\(error.localizedDescription)"
+            return false
         }
     }
 
@@ -298,7 +309,7 @@ public final class LibraryViewModel: ObservableObject {
             case .missing(let lastKnownPath):
                 setLocalFileStatus(.missing(lastKnownPath: lastKnownPath), for: sourceID)
             case .noFilePath:
-                clearLocalFileStatus(for: sourceID)
+                applyNoFilePathStatus(for: sourceID)
             }
         } catch StorageError.sourceNotFound {
             clearLocalFileStatus(for: sourceID)
@@ -363,12 +374,38 @@ public final class LibraryViewModel: ObservableObject {
                 setLocalFileStatus(.missing(lastKnownPath: lastKnownPath), for: sourceID)
                 bannerNotice = Self.missingLocalFileNotice
             case .noFilePath:
-                clearLocalFileStatus(for: sourceID)
+                applyNoFilePathStatus(for: sourceID)
                 bannerNotice = Self.missingLocalFileNotice
             }
         } catch {
             bannerNotice = "\(failurePrefix)：\(error.localizedDescription)"
         }
+    }
+
+    private func applyNoFilePathStatus(for sourceID: UUID) {
+        if let rawPath = storedTrimmedFilePath(for: sourceID) {
+            setLocalFileStatus(.missing(lastKnownPath: rawPath), for: sourceID)
+        } else {
+            clearLocalFileStatus(for: sourceID)
+        }
+    }
+
+    private func storedTrimmedFilePath(for sourceID: UUID) -> String? {
+        let rawPath: String?
+        if let summary = sources.first(where: { $0.id == sourceID }) {
+            rawPath = summary.source.filePath
+        } else if let detail = highlights.first(where: { $0.source.id == sourceID }) {
+            rawPath = detail.source.filePath
+        } else {
+            rawPath = (try? repository.fetchSourceSummaries())?
+                .first(where: { $0.id == sourceID })?
+                .source.filePath
+        }
+        guard let trimmed = rawPath?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
     }
 
     private func setLocalFileStatus(_ status: SourceLocalFileStatus, for sourceID: UUID) {
@@ -606,6 +643,23 @@ enum LibraryExportPanels {
 
 @MainActor
 enum LibraryFilePanels {
+    static func initialDirectoryURL(for initialPath: String?) -> URL? {
+        guard let initialPath else { return nil }
+        let trimmed = initialPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let expanded = (trimmed as NSString).expandingTildeInPath
+        guard expanded.hasPrefix("/") else { return nil }
+        let parentDir = URL(fileURLWithPath: expanded).deletingLastPathComponent()
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(
+            atPath: parentDir.path(percentEncoded: false),
+            isDirectory: &isDir
+        ), isDir.boolValue else {
+            return nil
+        }
+        return parentDir
+    }
+
     static func choosePDFFile(initialPath: String?) -> URL? {
         let panel = NSOpenPanel()
         panel.title = "选择本地 PDF 文件"
@@ -614,16 +668,8 @@ enum LibraryFilePanels {
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         panel.allowedContentTypes = [.pdf]
-        if let initialPath {
-            let expanded = (initialPath as NSString).expandingTildeInPath
-            let parentDir = URL(fileURLWithPath: expanded).deletingLastPathComponent()
-            var isDir: ObjCBool = false
-            if FileManager.default.fileExists(
-                atPath: parentDir.path(percentEncoded: false),
-                isDirectory: &isDir
-            ), isDir.boolValue {
-                panel.directoryURL = parentDir
-            }
+        if let directoryURL = initialDirectoryURL(for: initialPath) {
+            panel.directoryURL = directoryURL
         }
         return panel.runModal() == .OK ? panel.url : nil
     }

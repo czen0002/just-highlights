@@ -421,7 +421,7 @@ public struct HighlightInspectorView: View {
 
                             if case .missing(let lastKnownPath) = fileStatus {
                                 Button("重新定位…") {
-                                    flushPendingEdits()
+                                    guard flushPendingEdits() else { return }
                                     if let chosenURL = LibraryFilePanels.choosePDFFile(initialPath: lastKnownPath) {
                                         vm.relocateSourceFile(id: source.id, to: chosenURL)
                                     }
@@ -430,7 +430,7 @@ public struct HighlightInspectorView: View {
                                 .font(.system(size: 10.5))
                             } else if !hasPath && source.kind == .pdf {
                                 Button("关联文件…") {
-                                    flushPendingEdits()
+                                    guard flushPendingEdits() else { return }
                                     if let chosenURL = LibraryFilePanels.choosePDFFile(initialPath: nil) {
                                         vm.relocateSourceFile(id: source.id, to: chosenURL)
                                     }
@@ -439,8 +439,12 @@ public struct HighlightInspectorView: View {
                                 .font(.system(size: 10.5))
                             } else if hasPath {
                                 Button("Reveal in Finder") {
-                                    flushPendingEdits()
-                                    vm.revealLocalFileInFinder(for: source.id)
+                                    guard flushPendingEdits() else { return }
+                                    let latestSource = vm.primarySelectedHighlight?.source ?? source
+                                    guard !(latestSource.filePath ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                                        return
+                                    }
+                                    vm.revealLocalFileInFinder(for: latestSource.id)
                                 }
                                 .buttonStyle(.link)
                                 .font(.system(size: 10.5))
@@ -669,21 +673,27 @@ public struct HighlightInspectorView: View {
         }
     }
 
-    private func flushSourceSave(for sourceID: UUID) {
+    @discardableResult
+    private func flushSourceSave(for sourceID: UUID) -> Bool {
         sourceSaveTask?.cancel()
         sourceSaveTask = nil
         let trimmedTitle = sourceTitleDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedTitle.isEmpty else { return }
-        vm.updateSourceMetadata(
+        guard !trimmedTitle.isEmpty else { return false }
+        let succeeded = vm.updateSourceMetadata(
             id: sourceID,
             title: trimmedTitle,
             url: sourceURLDraft,
             filePath: sourceFilePathDraft,
             ignoreNotFound: true
         )
+        if !succeeded {
+            revertSourceDrafts(for: sourceID)
+        }
+        return succeeded
     }
 
-    private func flushPendingEdits() {
+    @discardableResult
+    private func flushPendingEdits() -> Bool {
         if let task = highlightSaveTask, let highlightID = editingHighlightID {
             task.cancel()
             highlightSaveTask = nil
@@ -697,20 +707,53 @@ public struct HighlightInspectorView: View {
                 )
             }
         }
-        if let task = sourceSaveTask, let sourceID = editingSourceID {
-            task.cancel()
-            sourceSaveTask = nil
-            let trimmedTitle = sourceTitleDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmedTitle.isEmpty {
-                vm.updateSourceMetadata(
-                    id: sourceID,
-                    title: trimmedTitle,
-                    url: sourceURLDraft,
-                    filePath: sourceFilePathDraft,
-                    ignoreNotFound: true
-                )
-            }
+        guard let sourceID = editingSourceID else {
+            return true
         }
+
+        let hasPendingTask = sourceSaveTask != nil
+        let hasDirtySourceDrafts: Bool
+        if let persistedSource = vm.primarySelectedHighlight?.source, persistedSource.id == sourceID {
+            hasDirtySourceDrafts = sourceTitleDraft != persistedSource.title
+                || sourceURLDraft != (persistedSource.url ?? "")
+                || sourceFilePathDraft != (persistedSource.filePath ?? "")
+        } else {
+            hasDirtySourceDrafts = false
+        }
+
+        guard hasPendingTask || hasDirtySourceDrafts else {
+            return true
+        }
+
+        sourceSaveTask?.cancel()
+        sourceSaveTask = nil
+        let trimmedTitle = sourceTitleDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTitle.isEmpty else {
+            return true
+        }
+
+        let succeeded = vm.updateSourceMetadata(
+            id: sourceID,
+            title: trimmedTitle,
+            url: sourceURLDraft,
+            filePath: sourceFilePathDraft,
+            ignoreNotFound: true
+        )
+        if !succeeded {
+            revertSourceDrafts(for: sourceID)
+        }
+        return succeeded
+    }
+
+    private func revertSourceDrafts(for sourceID: UUID) {
+        guard editingSourceID == sourceID,
+              let persistedSource = vm.primarySelectedHighlight?.source,
+              persistedSource.id == sourceID else {
+            return
+        }
+        sourceTitleDraft = persistedSource.title
+        sourceURLDraft = persistedSource.url ?? ""
+        sourceFilePathDraft = persistedSource.filePath ?? ""
     }
 
     private func cancelPendingTasks() {
@@ -737,15 +780,14 @@ public struct HighlightInspectorView: View {
     }
 
     private func openSource(_ source: Source) {
-        flushPendingEdits()
-        if let url = resolvedWebURL(from: sourceURLDraft) ?? resolvedWebURL(from: source.url ?? "") {
+        guard flushPendingEdits() else { return }
+        let latestSource = vm.primarySelectedHighlight?.source ?? source
+        if let url = resolvedWebURL(from: latestSource.url ?? "") {
             NSWorkspace.shared.open(url)
             return
         }
-        let hasDraftPath = !sourceFilePathDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let hasSavedPath = !(source.filePath ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if hasDraftPath || hasSavedPath {
-            vm.openLocalFile(for: source.id)
+        if !(latestSource.filePath ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            vm.openLocalFile(for: latestSource.id)
         }
     }
 

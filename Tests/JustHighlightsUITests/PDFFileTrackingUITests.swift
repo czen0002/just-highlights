@@ -246,69 +246,94 @@ struct PDFFileTrackingUITests {
         #expect(MainWindowContentView.isErrorNotice("打开本地文件失败：权限不足") == true)
     }
 
-    @Test("updateSourceMetadata refreshes local file status, handles canonical key conflict, and delete/merge prune cache")
+    @Test("updateSourceMetadata returns Bool status, refreshes local file status, handles conflicts, and reload/delete/merge prune cache")
     func updateSourceMetadataRefreshesLocalFileStatusAndHandlesConflict() throws {
         let dir = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
 
         let valid1 = try writeTempPDF(in: dir, name: "Valid1.pdf")
         let valid2 = try writeTempPDF(in: dir, name: "Valid2.pdf")
+        let valid3 = try writeTempPDF(in: dir, name: "Valid3.pdf")
         let missingPath = dir.appendingPathComponent("Missing.pdf", isDirectory: false).path(percentEncoded: false)
 
         let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
         let detailA = try savePDFHighlight(in: repo, title: "Source A", fileURL: valid1, quote: "A")
         let detailB = try savePDFHighlight(in: repo, title: "Source B", fileURL: valid2, quote: "B")
+        let detailC = try savePDFHighlight(in: repo, title: "Source C", fileURL: valid3, quote: "C")
 
         let vm = LibraryViewModel(repository: repo)
         vm.reload()
 
-        // Edit path to nonexistent file -> .missing
-        vm.updateSourceMetadata(
+        // Empty title guard returns false without mutating.
+        let emptyTitleSaved = vm.updateSourceMetadata(
+            id: detailA.source.id,
+            title: "   ",
+            url: nil,
+            filePath: missingPath
+        )
+        #expect(emptyTitleSaved == false)
+
+        // Edit path to nonexistent file -> returns true and marks .missing
+        let missingSaved = vm.updateSourceMetadata(
             id: detailA.source.id,
             title: "Source A",
             url: nil,
             filePath: missingPath
         )
+        #expect(missingSaved == true)
         #expect(vm.localFileStatus(for: detailA.source.id) == .missing(lastKnownPath: missingPath))
 
-        // Edit path back to valid file -> .available
-        vm.updateSourceMetadata(
+        // Edit path back to valid file -> returns true and marks .available
+        let validSaved = vm.updateSourceMetadata(
             id: detailA.source.id,
             title: "Source A",
             url: nil,
             filePath: valid1.path(percentEncoded: false)
         )
+        #expect(validSaved == true)
         #expect(vm.localFileStatus(for: detailA.source.id) == .available(path: valid1.path(percentEncoded: false)))
 
-        // Clear path -> .unknown
-        vm.updateSourceMetadata(
+        // Clear path -> returns true and marks .unknown
+        let clearedSaved = vm.updateSourceMetadata(
             id: detailA.source.id,
             title: "Source A",
             url: nil,
             filePath: ""
         )
+        #expect(clearedSaved == true)
         #expect(vm.localFileStatus(for: detailA.source.id) == .unknown)
 
-        // Colliding path -> friendly Chinese notice without extra prefix
+        // Colliding path -> returns false and sets friendly Chinese notice without extra prefix
         vm.dismissBanner()
-        vm.updateSourceMetadata(
+        let conflictSaved = vm.updateSourceMetadata(
             id: detailA.source.id,
             title: "Source A",
             url: nil,
             filePath: valid2.path(percentEncoded: false)
         )
+        #expect(conflictSaved == false)
         #expect(vm.bannerNotice == Self.duplicateCanonicalKeyNotice)
 
-        // Restore status on A and B, then verify mergeSources and deleteSource clean up sourceFileStatuses.
-        vm.updateSourceMetadata(
-            id: detailA.source.id,
-            title: "Source A",
-            url: nil,
-            filePath: valid1.path(percentEncoded: false)
+        // Restore status on A, B, and C, then verify reload(), mergeSources, and deleteSource prune sourceFileStatuses.
+        #expect(
+            vm.updateSourceMetadata(
+                id: detailA.source.id,
+                title: "Source A",
+                url: nil,
+                filePath: valid1.path(percentEncoded: false)
+            ) == true
         )
         vm.refreshLocalFileStatus(for: detailB.source.id)
+        vm.refreshLocalFileStatus(for: detailC.source.id)
         #expect(vm.sourceFileStatuses[detailA.source.id] != nil)
         #expect(vm.sourceFileStatuses[detailB.source.id] != nil)
+        #expect(vm.sourceFileStatuses[detailC.source.id] != nil)
+
+        // Direct external deletion in repository + reload() prunes stale cached status.
+        try repo.deleteSource(id: detailC.source.id)
+        vm.reload()
+        #expect(vm.sourceFileStatuses[detailC.source.id] == nil)
+        #expect(vm.localFileStatus(for: detailC.source.id) == .unknown)
 
         vm.mergeSources(from: detailA.source.id, into: detailB.source.id)
         #expect(vm.sourceFileStatuses[detailA.source.id] == nil)
@@ -317,5 +342,59 @@ struct PDFFileTrackingUITests {
         vm.deleteSource(id: detailB.source.id)
         #expect(vm.sourceFileStatuses[detailB.source.id] == nil)
         #expect(vm.localFileStatus(for: detailB.source.id) == .unknown)
+    }
+
+    @Test("Relative local file path resolves as missing on refresh/open/reveal without invoking callbacks or CWD panel directory")
+    func relativeFilePathResolvesAsMissingAndIgnoresRelativeInitialDirectory() throws {
+        let dir = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let validPDF = try writeTempPDF(in: dir, name: "Book.pdf")
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let detail = try savePDFHighlight(in: repo, title: "Relative Path Doc", fileURL: validPDF, quote: "Excerpt")
+
+        var openedURLs: [URL] = []
+        var revealedURLs: [URL] = []
+        let vm = LibraryViewModel(
+            repository: repo,
+            onOpenURL: { openedURLs.append($0) },
+            onRevealFile: { revealedURLs.append($0) }
+        )
+        vm.reload()
+
+        // Edit path to a relative path -> status immediately becomes .missing(lastKnownPath: "docs/a.pdf")
+        let updated = vm.updateSourceMetadata(
+            id: detail.source.id,
+            title: "Relative Path Doc",
+            url: nil,
+            filePath: "docs/a.pdf"
+        )
+        #expect(updated == true)
+        #expect(vm.localFileStatus(for: detail.source.id) == .missing(lastKnownPath: "docs/a.pdf"))
+
+        // Explicit passive refresh keeps .missing(lastKnownPath: "docs/a.pdf")
+        vm.refreshLocalFileStatus(for: detail.source.id)
+        #expect(vm.localFileStatus(for: detail.source.id) == .missing(lastKnownPath: "docs/a.pdf"))
+
+        // Open and Reveal keep .missing(lastKnownPath: "docs/a.pdf"), show missing notice, and do not invoke callbacks
+        vm.openLocalFile(for: detail.source.id)
+        #expect(openedURLs.isEmpty)
+        #expect(vm.localFileStatus(for: detail.source.id) == .missing(lastKnownPath: "docs/a.pdf"))
+        #expect(vm.bannerNotice == Self.missingFileNotice)
+
+        vm.dismissBanner()
+        vm.revealLocalFileInFinder(for: detail.source.id)
+        #expect(revealedURLs.isEmpty)
+        #expect(vm.localFileStatus(for: detail.source.id) == .missing(lastKnownPath: "docs/a.pdf"))
+        #expect(vm.bannerNotice == Self.missingFileNotice)
+
+        // LibraryFilePanels ignores relative or empty paths and uses parent directory only for absolute existing dirs
+        #expect(LibraryFilePanels.initialDirectoryURL(for: "docs/a.pdf") == nil)
+        #expect(LibraryFilePanels.initialDirectoryURL(for: "   ") == nil)
+        #expect(LibraryFilePanels.initialDirectoryURL(for: nil) == nil)
+        #expect(
+            LibraryFilePanels.initialDirectoryURL(for: validPDF.path(percentEncoded: false))?.path(percentEncoded: false)
+                == dir.path(percentEncoded: false)
+        )
     }
 }
