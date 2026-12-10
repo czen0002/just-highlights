@@ -220,3 +220,29 @@
   * 经本机真机实测通过后快进合入 `main`，并已清理临时 worktree 与特性分支。
   * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**136 / 136 全部通过**（`CoreModelTests` 17、`StorageTests` 37、`CaptureEngineTests` 32、`CaptureCoordinatorTests` 18、`JustHighlightsUITests` 32），零项目 Swift 编译警告。
   * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.2.0` build `6`），并通过 `codesign --verify --deep --strict`。
+
+
+---
+
+## v1.3.0 功能迭代记录（2026-12-11）
+
+### 变更：多选批量删除高亮与右键删除防误删确认（`ee88900`、`f887328`、`1b6b542`、`b4957f2`、`12bba67`、`9bca171`）
+
+* **背景与目标**：此前在中间列表多选多条高亮后，右键菜单与右侧多选详情栏均仅支持「合并所选高亮」（且跨来源禁用），缺少批量删除入口；同时列表右键与看板右键的单条「删除高亮」会直接删除而无二次确认。本次新增跨视图/跨来源可用的「删除所选高亮」操作，并为所有右键与多选删除入口统一接入防误删确认弹窗。
+* **设计与规划文档**：
+  * 设计规格书：`docs/superpowers/specs/2026-12-11-batch-delete-highlights-design.md`
+  * 串行实现计划：`docs/superpowers/plans/2026-12-11-batch-delete-highlights.md`
+* **实现摘要**：
+  * **`Storage`（`b4957f2`）**：在 `HighlightRepository` 新增 `deleteHighlights(ids: Set<UUID>) throws`；在 `SQLiteHighlightRepository` 实现单次 `dbWriter.write` 事务内 500 条分块删除 `highlights` 与 `highlights_fts` 记录并统一执行一次 `cleanupOrphanTags(db)`（保留来源记录，空集与不存在 UUID 幂等），现有 `deleteHighlight(id:)` 直接委托复用；同步补齐 `CaptureCoordinatorTests` 中 `FailingSaveRepository` 转发。
+  * **`JustHighlightsUI`（`12bba67`）**：
+    * `LibraryViewModel` 新增 `deleteHighlights(ids: Set<UUID>)`，单次事务删除、一次性清理 `selectedHighlightIDs`、触发单次 `reload()`（孤立标签被删空时自动将 `.tag` 筛选回退到 `.all`）与单次 `onMutation?()`，`deleteHighlight(id:)` 委托复用；
+    * `HighlightListView` 多选右键菜单新增破坏性「删除所选高亮」（不限是否同来源），单选「删除高亮」与多选「删除所选高亮」均在点击瞬间快照待删 ID 集合，并通过外层 `Group` 确认弹窗提示条数并防误删；
+    * `BoardGridView` 看板卡片右键「删除高亮」接入单条确认弹窗；
+    * `HighlightInspectorView` 右侧多选详情栏无论是否同来源均展示「删除所选高亮」按钮，并在外层 `Group` 挂载批量删除确认弹窗。
+  * **测试覆盖（`b4957f2`、`12bba67`）**：在 `StorageCRUDTests` 新增 `batchDeleteHighlightsTransactionsFTSAndOrphanTags` 与 `batchDeleteHighlightsChunksOver500IDs`（覆盖同源/跨源删除、FTS5 同步、孤立/共享标签、空源保留、空集/缺失 UUID 幂等及 >500 条分块）；在 `LibraryViewModelAndBoardTests` 新增 3 个用例覆盖跨来源批量删、单次 `onMutation`、标签删空回退 `.all`、空集忽略及失败错误提示。
+  * **版本升级（`9bca171`）**：`AppSupport/Info.plist` 版本号升级为 `1.3.0`（`CFBundleVersion` 升至 `7`）。
+* **审查与验证状态**：
+  * 严格按项目规范在独立 worktree（`.worktrees/feat-batch-delete-highlights`，分支 `feat/batch-delete-highlights`）串行完成 Task 1 → Task 2 双独立 Subagent（TDD Implementer + Task Reviewer）闭环与最终整分支独立 **Final Branch Reviewer** 端到端审查（Critical / Important 均为 0，Ready to merge: Yes）。
+  * 快进合入 `main`，并已清理 `.worktrees/feat-batch-delete-highlights` 与 `feat/batch-delete-highlights` 分支。
+  * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**141 / 141 全部通过**（`CoreModelTests` 17、`StorageTests` 39、`CaptureEngineTests` 32、`CaptureCoordinatorTests` 18、`JustHighlightsUITests` 35），零项目 Swift 编译警告。
+  * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.3.0` build `7`），并通过 `codesign --verify --deep --strict`。
