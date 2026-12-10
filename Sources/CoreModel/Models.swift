@@ -15,6 +15,7 @@ public struct Source: Identifiable, Hashable, Codable, Sendable {
     public var title: String
     public var url: String?
     public var filePath: String?
+    public var fileBookmark: Data?
     public var appName: String
     public var appBundleID: String
     public var createdAt: Date
@@ -31,6 +32,7 @@ public struct Source: Identifiable, Hashable, Codable, Sendable {
         title: String,
         url: String? = nil,
         filePath: String? = nil,
+        fileBookmark: Data? = nil,
         appName: String,
         appBundleID: String,
         createdAt: Date = Date(),
@@ -42,6 +44,7 @@ public struct Source: Identifiable, Hashable, Codable, Sendable {
         self.title = title
         self.url = url
         self.filePath = filePath
+        self.fileBookmark = fileBookmark
         self.appName = appName
         self.appBundleID = appBundleID
         self.createdAt = createdAt

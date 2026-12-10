@@ -97,6 +97,11 @@ public final class DatabaseManager: Sendable {
                 CREATE INDEX idx_highlight_tags_tag_id ON highlight_tags(tag_id);
                 """)
         }
+        migrator.registerMigration("v2_source_file_bookmark") { db in
+            try db.execute(sql: """
+                ALTER TABLE sources ADD COLUMN file_bookmark BLOB;
+                """)
+        }
         return migrator
     }
 }
