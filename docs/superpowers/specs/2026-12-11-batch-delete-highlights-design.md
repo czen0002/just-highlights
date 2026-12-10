@@ -2,7 +2,9 @@
 
 - **日期**：2026-12-11
 - **状态**：待评审
-- **目标范围**：在任意视图多选多条高亮（不限是否属于同一来源）时，在**中间列表右键菜单**与**右侧多选详情栏**均新增「删除所选高亮」操作，点击后弹出确认对话框显示将删除的高亮条数，确认后在单次 SQLite 事务内永久删除所选高亮及其 FTS5 索引并清理孤立标签。
+- **目标范围**：
+  1. 在任意视图多选多条高亮（不限是否属于同一来源）时，在**中间列表右键菜单**与**右侧多选详情栏**均新增「删除所选高亮」操作，点击后弹出确认对话框显示将删除的高亮条数，确认后在单次 SQLite 事务内永久删除所选高亮及其 FTS5 索引并清理孤立标签；
+  2. 为**中间列表右键菜单**与**看板卡片右键菜单**的单个「删除高亮」操作同样增加防误删确认对话框，使全应用所有删除入口（列表右键、看板右键、详情栏单选/多选、侧边栏删除来源）保持一致的安全确认体验。
 
 ---
 
@@ -18,16 +20,18 @@
 
 - **双入口一致支持**：多选（`count > 1`）时，中间列表右键菜单与右侧多选详情栏均提供破坏性操作「删除所选高亮」。
 - **任意视图均可用**：无论在单来源视图，还是在「全部高亮」「无批注」或标签视图中跨来源多选，「删除所选高亮」均可执行（不受合并操作的同来源限制）。
-- **防误删确认**：点击「删除所选高亮」后弹出确认对话框，明确提示即将删除的高亮条数（`确定要删除所选的 N 条高亮吗？此操作无法撤销。`），确认后才执行删除；弹窗打开瞬间快照待删 ID 集合，避免确认前选区变动导致误删。
+- **全入口统一防误删确认**：
+  - 批量删除（`count > 1`）：弹窗标题「删除所选高亮」，文案 `确定要删除所选的 N 条高亮吗？此操作无法撤销。`；
+  - 单条删除（列表右键菜单、看板卡片右键菜单，以及既有的详情栏删除按钮）：弹窗标题「删除高亮」，文案 `确定要删除这条高亮吗？此操作无法撤销。`；
+  - 弹窗打开瞬间快照待删 ID（或集合），确认后才执行删除，避免确认前选区变动导致误删。
 - **事务级原子删除**：在存储层提供批量删除接口，单次 SQLite 写事务内完成高亮记录删除、FTS5 索引同步删除与孤立标签清理，ViewModel 仅触发一次状态刷新与一次外部变更通知。
-- **保持现有行为兼容**：单条高亮的右键删除、详情栏单条删除、看板卡片右键删除、合并高亮及 `⌘Z` 撤销均保持原样；删除某来源下的全部高亮后，仍保留该来源记录（与现有单条 `deleteHighlight(id:)` 行为一致）。
+- **保持其他行为兼容**：合并高亮及 `⌘Z` 撤销保持原样；删除某来源下的全部高亮后，仍保留该来源记录（与现有单条 `deleteHighlight(id:)` 行为一致）。
 
 ---
 
 ## 2. 非目标
 
-- 不为批量删除实现 `⌘Z` 撤销（与详情栏删除高亮、侧边栏删除来源保持一致，采用确认弹窗防误删）。
-- 不修改单条高亮在列表右键菜单和看板右键菜单中的即时删除交互。
+- 不为删除高亮实现 `⌘Z` 撤销（与详情栏删除高亮、侧边栏删除来源保持一致，统一采用确认弹窗防误删）。
 - 不在删除某来源的最后一条高亮时自动删除来源记录（`deleteHighlightAndPruneEmptySource` 仍仅用于快速捕获取消流程）。
 - 不为看板模式（`BoardGridView`）新增多选机制（当前看板模式本身不支持多选）。
 - 不新增键盘 `Delete` / `Backspace` 快捷键批量删除（避免与文本编辑焦点冲突，超出本次需求范围）。
@@ -93,19 +97,80 @@
 ### 3.3 `JustHighlightsUI` 视图层
 
 #### `Sources/JustHighlightsUI/Views/HighlightListView.swift`
-- 新增本地状态：`@State private var pendingBatchDeleteIDs: Set<UUID>?`。
+- 新增本地状态：
+  ```swift
+  @State private var pendingDeleteIDs: Set<UUID> = []
+  @State private var isConfirmingDelete: Bool = false
+  ```
 - 在 `.contextMenu(forSelectionType: UUID.self) { selectedIDs in ... }` 中：
-  - `selectedIDs.count == 1`：保持现有菜单项不变（`合并所选高亮` 禁用 + `Divider()` + `Copy Text` + `删除高亮`）。
-  - `selectedIDs.count > 1`：在 `合并所选高亮` 下方追加：
-    ```swift
-    Divider()
+  - `selectedIDs.count == 1, let id = selectedIDs.first`：
+    - `合并所选高亮`（禁用）+ `Divider()` + `Copy Text` + `Button("删除高亮", role: .destructive)`；
+    - 点击「删除高亮」不再直接删除，而是快照 `pendingDeleteIDs = [id]` 并置 `isConfirmingDelete = true`。
+  - `selectedIDs.count > 1`：
+    - 在 `合并所选高亮` 下方追加 `Divider()` 与 `Button("删除所选高亮", role: .destructive)`；
+    - 点击时快照 `pendingDeleteIDs = selectedIDs` 并置 `isConfirmingDelete = true`（不依赖是否同来源，跨来源多选同样可用）。
+  - `selectedIDs.isEmpty`：保持现有行为不变（不展示删除按钮）。
+- 将 `body` 中的 `if vm.highlights.isEmpty { ... } else { List(...) ... }` 包裹在 `Group` 内，并在外层 `Group` 上挂载统一确认弹窗（使用独立的 `isConfirmingDelete` 控制显示、`pendingDeleteIDs` 保留至下次触发，避免关闭动画期间标题或文案闪烁，且不因列表变空而提前销毁弹窗）：
+  ```swift
+  .alert(
+      pendingDeleteIDs.count > 1 ? "删除所选高亮" : "删除高亮",
+      isPresented: $isConfirmingDelete
+  ) {
+      Button("取消", role: .cancel) {}
+      Button("删除", role: .destructive) {
+          let ids = pendingDeleteIDs
+          vm.deleteHighlights(ids: ids)
+      }
+  } message: {
+      if pendingDeleteIDs.count > 1 {
+          Text("确定要删除所选的 \(pendingDeleteIDs.count) 条高亮吗？此操作无法撤销。")
+      } else {
+          Text("确定要删除这条高亮吗？此操作无法撤销。")
+      }
+  }
+  ```
 
-    Button("删除所选高亮", role: .destructive) {
-        pendingBatchDeleteIDs = selectedIDs
-    }
-    ```
-  - `selectedIDs.isEmpty`：保持现有行为不变（不展示批量删除按钮）。
-- 将 `body` 中的 `if vm.highlights.isEmpty { ... } else { List(...) ... }` 包裹在 `Group` 内，并在外层 `Group` 上挂载确认弹窗（避免列表刷新变空时提前销毁弹窗）：
+#### `Sources/JustHighlightsUI/Views/BoardGridView.swift`
+- 新增本地状态：`@State private var deletingHighlightID: UUID?`。
+- 看板卡片 `.contextMenu` 中的 `Button("删除高亮", role: .destructive)` 由直接调用 `vm.deleteHighlight(id: detail.id)` 改为 `deletingHighlightID = detail.id`。
+- 在外层 `Group`（与 `.sheet(item: $editingHighlight)` 同级）挂载单条删除确认弹窗（与 `SidebarView` 删除来源模式一致）：
+  ```swift
+  .alert(
+      "删除高亮",
+      isPresented: Binding(
+          get: { deletingHighlightID != nil },
+          set: { presented in
+              if !presented {
+                  deletingHighlightID = nil
+              }
+          }
+      ),
+      presenting: deletingHighlightID
+  ) { highlightID in
+      Button("取消", role: .cancel) {
+          deletingHighlightID = nil
+      }
+      Button("删除", role: .destructive) {
+          deletingHighlightID = nil
+          vm.deleteHighlight(id: highlightID)
+      }
+  } message: { _ in
+      Text("确定要删除这条高亮吗？此操作无法撤销。")
+  }
+  ```
+
+#### `Sources/JustHighlightsUI/Views/HighlightInspectorView.swift`
+- 新增本地状态：`@State private var pendingBatchDeleteIDs: Set<UUID>?`。
+- 在 `multiSelectionInspector` 中，无论 `vm.canMergeSelected` 为 `true`（同来源）还是 `false`（跨来源），均在下方新增破坏性按钮：
+  ```swift
+  Button("删除所选高亮", role: .destructive) {
+      let snapshot = vm.selectedHighlightIDs
+      guard snapshot.count > 1 else { return }
+      pendingBatchDeleteIDs = snapshot
+  }
+  .buttonStyle(.bordered)
+  ```
+- 在 `HighlightInspectorView.body` 的外层 `Group` 上挂载批量删除确认弹窗（单条删除弹窗仍挂载在 `detailInspector` 上，二者位于不同视图层级，互不冲突；且即使外部刷新导致选区在弹窗期间变化，快照仍能确保正确取消或删除）：
   ```swift
   .alert(
       "删除所选高亮",
@@ -131,25 +196,12 @@
   }
   ```
 
-#### `Sources/JustHighlightsUI/Views/HighlightInspectorView.swift`
-- 新增本地状态：`@State private var pendingBatchDeleteIDs: Set<UUID>?`。
-- 在 `multiSelectionInspector` 中，无论 `vm.canMergeSelected` 为 `true`（同来源）还是 `false`（跨来源），均在下方新增破坏性按钮：
-  ```swift
-  Button("删除所选高亮", role: .destructive) {
-      let snapshot = vm.selectedHighlightIDs
-      guard snapshot.count > 1 else { return }
-      pendingBatchDeleteIDs = snapshot
-  }
-  .buttonStyle(.bordered)
-  ```
-- 在 `HighlightInspectorView.body` 的外层 `Group` 上挂载与 `HighlightListView` 文案与行为完全一致的 `.alert("删除所选高亮", ..., presenting: pendingBatchDeleteIDs)`（单条删除弹窗仍挂载在 `detailInspector` 上，二者位于不同视图层级，互不冲突；且即使外部刷新导致选区在弹窗期间变化，快照仍能确保正确取消或删除）。
-
 ---
 
 ## 4. 数据流与边界情况
 
-1. **右键未选中项**：在已多选 `{A, B}` 时右键未选中项 `C`，SwiftUI `.contextMenu(forSelectionType:)` 传入 `selectedIDs = {C}`（`count == 1`），走单条菜单分支，不会误触发批量删除。
-2. **确认弹窗期间选区变更**：弹窗通过 `presenting: pendingBatchDeleteIDs` 快照点击瞬间的集合；点击「删除」严格删除该快照集合，点击「取消」或关闭弹窗仅清空 `pendingBatchDeleteIDs`。
+1. **右键未选中项**：在已多选 `{A, B}` 时右键未选中项 `C`，SwiftUI `.contextMenu(forSelectionType:)` 传入 `selectedIDs = {C}`（`count == 1`），走单条菜单分支，点击「删除高亮」后弹出单条删除确认对话框（仅针对 `C`），不会误删 `{A, B}`。
+2. **确认弹窗期间选区变更**：列表、看板与详情栏在点击删除瞬间均快照待删除的 ID（集合）；点击「删除」严格删除该快照，点击「取消」或关闭弹窗不做任何修改。
 3. **跨来源多选**：在「全部高亮」「无批注」或标签视图中选中来自不同来源的多条高亮时，「合并所选高亮」保持禁用（列表右键）或提示不可合并（右侧详情栏），但「删除所选高亮」在两处入口均保持可用。
 4. **删除筛选标签下全部高亮**：`cleanupOrphanTags` 删除孤立标签后，`vm.reload()` 自动将 `filter` 重置为 `.all`，避免空白失效视图。
 5. **删除大批量高亮（> 500 条）**：`SQLiteHighlightRepository.deleteHighlights(ids:)` 按 500 条分块执行 `IN (...)`，不受 SQLite 参数数量上限影响，且全部处于同一事务内。
