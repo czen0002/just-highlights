@@ -12,7 +12,7 @@ A lightweight, local-first native macOS app for capturing reading highlights and
 - **双通道文本提取与剪贴板保护**：优先通过 Accessibility API 读取选中文本；回退至 `⌘C` 时自动备份并无痕还原剪贴板（附带 `org.nspasteboard.TransientType` 标记），且自动修复 PDF 硬换行与断词连字符。
 - **来源自动归并**：自动识别 Safari / Chrome / Arc / Edge / Brave / Vivaldi / Firefox 以及 PDF 阅读器（PDF Expert / Skim / Zotero / Preview 等）的标题、URL 或本地路径。
 - **原生三栏管理 + 聚焦看板（`⌘2`）**：支持中英文全文搜索（FTS5 trigram + 1–2 字短词回退）、标签与来源筛选、列表多选合并，以及聚焦看板多列卡片网格拖拽合并（支持 `⌘Z` / `⇧⌘Z` 无损撤销重做与双击快速编辑）。
-- **本地 SQLite 与 Markdown 导出**：数据存储在 `~/Library/Application Support/JustHighlights/library.sqlite`，支持单条 `Copy Markdown` 与单来源 / 全量 `.md` 导出。
+- **本地 SQLite 与 Markdown 导出**：数据存储在 `~/Library/Application Support/JustHighlights/library.sqlite`，支持单条 `Copy Text`（复制高亮纯文本）与单来源 / 全量 `.md` 导出。
 
 ---
 
@@ -94,4 +94,4 @@ codesign -dv build/JustHighlights.app
 - [ ] **剪贴板无污染验证**：先复制任意文本到剪贴板，连续触发 5 次高亮捕获后按 `⌘V`，仍能粘贴出原剪贴板内容，且剪贴板历史工具未新增临时条目。
 - [ ] **捕获并批注**：按 `⌥⇧N`（或点击静默 Toast 上的「添加批注」），输入批注与 `#标签` 后按 `⌘↩` 保存，主窗口即时刷新；按 `Esc` 关闭浮窗时保留已保存的高亮正文。
 - [ ] **看板拖拽合并与撤销**：按 `⌘2` 自动折叠左右栏进入多列卡片网格 → 拖动同源卡片 A 悬停到卡片 B（显示高亮边框与「松手合并」提示）松手合并（空行 `\n\n` 衔接）→ 按 `⌘Z` 完整还原为两条独立卡片（`⇧⌘Z` 可重做）→ 双击卡片打开快速编辑 Sheet 修改正文/批注/标签 → 尝试跨来源拖拽被拒绝并弹出「仅支持合并同一来源的高亮」提示。
-- [ ] **Markdown 导出**：单条 `Copy Markdown` 与单来源 / 全量 `Export MD` 输出格式符合规范，可直接导入 Obsidian 正常渲染。
+- [ ] **复制正文与 Markdown 导出**：单条 `Copy Text` 原样复制高亮纯文本（不含 Markdown 引用符号、批注、标签或来源信息）；单来源 / 全量 `Export MD` 输出符合规范的 Markdown，可直接导入 Obsidian 正常渲染。
