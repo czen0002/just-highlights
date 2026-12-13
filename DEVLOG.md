@@ -282,3 +282,31 @@
   * 按项目轻量 Bug 修复流程在独立 worktree（`.worktrees/fix-opera-browser-source`，分支 `fix/opera-browser-source`）完成 TDD 实现与全新独立 Reviewer 审查（**`APPROVE`**，0 Critical / 0 Important / 0 Minor），经本机 Opera 真机实测通过后快进合入 `main`，并已清理临时 worktree 与修复分支。
   * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**146 / 146 全部通过**（`CoreModelTests` 17、`StorageTests` 39、`CaptureEngineTests` 33、`CaptureCoordinatorTests` 18、`JustHighlightsUITests` 39），零项目 Swift 编译警告。
   * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.3.2` build `9`），并通过 `codesign --verify --deep --strict`。
+
+
+---
+
+## v1.4.0 功能迭代记录（2026-12-13）
+
+### 新增：静默快存浮窗点击打开主窗口并聚焦选中新高亮（`406d990`、`c551c30`、`7061373`、`502d63f`、`e5023c9`、`9815698`）
+
+* **背景与目标**：此前使用 `⌥⇧H` 静默快存后，右上角弹出的保存成功浮窗（`ToastSavedView`）仅支持「撤销」和「添加批注」两个按钮，点击浮窗卡片本身无响应。本次新增整卡点击直达能力：点击浮窗卡片（除「撤销」「添加批注」按钮外的任意区域）后自动关闭浮窗、打开或前置主窗口，统一切换至该条高亮所属来源视图、清空搜索、退出看板模式、展开右侧详情栏（不自动聚焦编辑框），并滚动定位且选中该条新高亮。
+* **设计与规划文档**：
+  * 设计规格书：`docs/superpowers/specs/2026-12-13-toast-click-focus-highlight-design.md`
+  * 串行实现计划：`docs/superpowers/plans/2026-12-13-toast-click-focus-highlight.md`
+* **实现摘要**：
+  * **Task 1 — 浮窗点击与 `AppState` 挂起聚焦队列（`7061373`、`502d63f`）**：
+    * `Sources/JustHighlightsUI/Panels/ToastPanelController.swift`：`showSaved` 新增 `onOpen` 回调与内部单次防重动作槽（`performOpenAction()` / `performAnnotateAction()` / `performUndoAction()`，执行前先 `dismiss()` 清理状态），新增 `NSApp != nil` 无头测试保护；`ToastSavedView` 改为底层全卡原生 `Button`（`ToastCardButtonStyle` 提供 hover 边框微亮与按压反馈，`.help("点击在主窗口中查看该高亮")`）+ 上层内容 `.allowsHitTesting(false)` 透传 + 独立「撤销」「添加批注」按钮；根据 Task 1 独立审查意见，在 `NonActivatingToastPanel.init` 开启 `allowsToolTipsWhenApplicationIsInactive = true`，确保后台静默快存时 tooltip 正常显示。
+    * `Sources/JustHighlightsUI/Panels/QuickNotePanelController.swift`：`present` 补齐 `guard NSApp != nil else { return }` 无头测试保护。
+    * `Sources/JustHighlightsUI/AppState.swift`：新增 `HighlightFocusRequest`、`pendingHighlightFocus`、`openAndFocusHighlight(id:)` 与按请求 ID 精确匹配的 `consumePendingHighlightFocus(id:)`，并在 `.saved(_, mode: .silent)` 接线 `onOpen`。
+  * **Task 2 — 主窗口消费、`LibraryViewModel` 聚焦与列表滚动定位（`e5023c9`）**：
+    * `Sources/JustHighlightsUI/ViewModels/LibraryViewModel.swift`：新增 `HighlightScrollRequest`、`scrollRequest`、`consumeScrollRequest(id:)` 与 `focusHighlight(id:)`——查库校验存在并读取最新来源、退出看板模式、强制展开右侧详情栏、清空 `searchQuery` 并切换 `filter = .source(detail.source.id)`、`reload()` 后设置 `selectedHighlightIDs = [detail.id]`、按需刷新 PDF/本地文件状态并发出 `scrollRequest`；目标缺失或查库异常时返回 `false` 且不篡改原视图状态（异常时写入 `"定位高亮失败：..."` 提示）。
+    * `Sources/JustHighlightsUI/Views/MainWindowView.swift`：在 `.onAppear`（覆盖主窗口已关闭重新打开）与 `.onChange(of: appState.pendingHighlightFocus)`（覆盖主窗口已打开）双入口消费挂起聚焦请求。
+    * `Sources/JustHighlightsUI/Views/HighlightListView.swift`：用 `ScrollViewReader` 包裹中间 `List`、标注 `.id(detail.id)`，并在 `.onAppear` 与 `.onChange(of: vm.scrollRequest)` 异步执行 `scrollTo(highlightID, anchor: .center)`，同时完整保留 `HighlightListRowHeightRefresher` 挂载结构。
+  * **测试覆盖（`7061373`、`e5023c9`）**：新增 `Tests/JustHighlightsUITests/AppStateToastFocusTests.swift`（3 项用例覆盖请求队列/ID 精确消费、浮窗单次防重/提示清理及「撤销」「添加批注」隔离）；在 `Tests/JustHighlightsUITests/LibraryViewModelAndBoardTests.swift` 新增 4 项 `focusHighlight` 用例及 `FailingFetchHighlightRepository`。
+  * **版本升级（`9815698`）**：`AppSupport/Info.plist` 版本号升级为 `1.4.0`（`CFBundleVersion` 升至 `10`）。
+* **审查与验证状态**：
+  * 严格按项目规范在独立 worktree（`.worktrees/feat-toast-click-focus-highlight`，分支 `feat/toast-click-focus-highlight`）串行完成 Task 1 → Task 2 双独立 Subagent（TDD Implementer + Task Reviewer）闭环（Task 1 审查捕获非激活浮窗 tooltip 抑制问题并经修复复核通过；Task 2 一次通过）与最终整分支独立 **Final Branch Reviewer** 端到端审查（Critical / Important 均为 0，Ready to merge: Yes）。
+  * 快进合入 `main`，并清理 `.worktrees/feat-toast-click-focus-highlight` 与 `feat/toast-click-focus-highlight` 分支。
+  * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**153 / 153 全部通过**（`CoreModelTests` 17、`StorageTests` 39、`CaptureEngineTests` 33、`CaptureCoordinatorTests` 18、`JustHighlightsUITests` 46），零项目 Swift 编译警告。
+  * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.4.0` build `10`），并通过 `codesign --verify --deep --strict`。
