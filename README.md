@@ -10,7 +10,7 @@ A lightweight, local-first native macOS app for capturing reading highlights and
 
 - **无感全局捕获**：默认 `⌥⇧H` 静默快存（右上角非抢焦点 Toast，支持「添加批注」与「撤销」）、`⌥⇧N` 捕获并弹出快捷批注浮窗（`⌘↩` 保存，`Esc` 取消）。
 - **双通道文本提取与剪贴板保护**：优先通过 Accessibility API 读取选中文本；回退至 `⌘C` 时自动备份并无痕还原剪贴板（附带 `org.nspasteboard.TransientType` 标记），且自动修复 PDF 硬换行与断词连字符。
-- **来源自动归并**：自动识别 Safari / Chrome / Arc / Edge / Brave / Vivaldi / Firefox 以及 PDF 阅读器（PDF Expert / Skim / Zotero / Preview 等）的标题、URL 或本地路径。
+- **来源自动归并**：自动识别 Safari / Chrome / Arc / Edge / Brave / Vivaldi / Opera / Firefox 以及 PDF 阅读器（PDF Expert / Skim / Zotero / Preview 等）的标题、URL 或本地路径。
 - **原生三栏管理 + 聚焦看板（`⌘2`）**：支持中英文全文搜索（FTS5 trigram + 1–2 字短词回退）、标签与来源筛选、列表多选合并，以及聚焦看板多列卡片网格拖拽合并（支持 `⌘Z` / `⇧⌘Z` 无损撤销重做与双击快速编辑）。
 - **本地 SQLite 与 Markdown 导出**：数据存储在 `~/Library/Application Support/JustHighlights/library.sqlite`，支持单条 `Copy Text`（复制高亮纯文本）与单来源 / 全量 `.md` 导出。
 

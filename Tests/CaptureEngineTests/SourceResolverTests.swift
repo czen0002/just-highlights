@@ -177,6 +177,74 @@ struct SourceResolverTests {
         #expect(script.lastScript?.contains("tell application \"My \\\"Chrome\\\" \\\\ Test\\nApp\"") == true)
     }
 
+    @Test("Chromium adapter routes Opera channels, unifies canonicalKey across browsers, and degrades on script denial")
+    func operaChannelsRoutingUnificationAndFallback() {
+        let channels: [(name: String, bundleID: String)] = [
+            ("Opera", "com.operasoftware.Opera"),
+            ("Opera GX", "com.operasoftware.OperaGX"),
+            ("Opera Beta", "com.operasoftware.OperaNext"),
+            ("Opera Developer", "com.operasoftware.OperaDeveloper")
+        ]
+
+        var operaCanonicalKeys: [String] = []
+        for (index, channel) in channels.enumerated() {
+            let ax = StubAX(windowTitle: "Fallback Article - \(channel.name)", docPath: nil, firefoxURL: nil)
+            let url = "https://paulgraham.com/work.html?utm_source=opera_\(index)#intro"
+            let script = RecordingScript(output: "\(url)\nHow to Do Great Work")
+            let resolver = SourceResolver.makeDefault(ax: ax, scriptRunner: script)
+
+            let result = resolver.resolve(
+                app: FrontmostAppInfo(pid: pid_t(250 + index), name: channel.name, bundleID: channel.bundleID)
+            )
+            #expect(result.kind == .web)
+            #expect(result.title == "How to Do Great Work")
+            #expect(result.url == url)
+            #expect(result.appName == "Web Browser")
+            #expect(result.appBundleID == channel.bundleID)
+            #expect(result.canonicalKey == "web:https://paulgraham.com/work.html")
+            #expect(script.lastScript?.contains("tell application \"\(channel.name)\"") == true)
+            #expect(script.lastScript?.contains("URL of active tab of front window") == true)
+            #expect(script.lastScript?.contains("title of active tab of front window") == true)
+            #expect(script.lastScript?.contains("if rawURL is missing value then set rawURL to \"\"") == true)
+            #expect(script.lastScript?.contains("if rawTitle is missing value then set rawTitle to \"\"") == true)
+            operaCanonicalKeys.append(result.canonicalKey)
+
+            for separator in [" - ", " — "] {
+                let degradedAX = StubAX(
+                    windowTitle: "Fallback Article\(separator)\(channel.name)",
+                    docPath: nil,
+                    firefoxURL: nil
+                )
+                let deniedResolver = SourceResolver.makeDefault(ax: degradedAX, scriptRunner: StubScript(output: nil))
+                let degraded = deniedResolver.resolve(
+                    app: FrontmostAppInfo(pid: pid_t(260 + index), name: channel.name, bundleID: channel.bundleID)
+                )
+                #expect(degraded.kind == .web)
+                #expect(degraded.url == nil)
+                #expect(degraded.appName == "Web Browser")
+                #expect(degraded.appBundleID == channel.bundleID)
+                #expect(degraded.title == "Fallback Article")
+                #expect(degraded.canonicalKey == "app:\(channel.bundleID):Fallback Article")
+            }
+        }
+
+        // Cross-browser canonicalKey unification across Opera channels, Chrome, and Safari.
+        let emptyAX = StubAX(windowTitle: nil, docPath: nil, firefoxURL: nil)
+        let chromeResult = SourceResolver.makeDefault(
+            ax: emptyAX,
+            scriptRunner: StubScript(output: "https://paulgraham.com/work.html?utm_medium=newsletter\nHow to Do Great Work")
+        ).resolve(app: FrontmostAppInfo(pid: 270, name: "Google Chrome", bundleID: "com.google.Chrome"))
+        let safariResult = SourceResolver.makeDefault(
+            ax: emptyAX,
+            scriptRunner: StubScript(output: "https://paulgraham.com/work.html?ref=hn\nHow to Do Great Work")
+        ).resolve(app: FrontmostAppInfo(pid: 271, name: "Safari", bundleID: "com.apple.Safari"))
+
+        for key in operaCanonicalKeys {
+            #expect(key == chromeResult.canonicalKey)
+            #expect(key == safariResult.canonicalKey)
+        }
+    }
+
     @Test("Chromium adapter falls back to cleaned AX title when AppleScript omits title line or returns whitespace")
     func chromiumScriptPartialAndEmptyOutput() {
         let ax = StubAX(windowTitle: "Fallback Article - Google Chrome", docPath: nil, firefoxURL: nil)

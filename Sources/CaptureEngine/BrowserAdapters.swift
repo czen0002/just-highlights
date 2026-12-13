@@ -57,7 +57,11 @@ public struct ChromiumAdapter: SourceAdapter, Sendable {
         "company.thebrowser.Browser",
         "com.microsoft.edgemac",
         "com.brave.Browser",
-        "com.vivaldi.Vivaldi"
+        "com.vivaldi.Vivaldi",
+        "com.operasoftware.Opera",
+        "com.operasoftware.OperaGX",
+        "com.operasoftware.OperaNext",
+        "com.operasoftware.OperaDeveloper"
     ]
 
     public init() {}
