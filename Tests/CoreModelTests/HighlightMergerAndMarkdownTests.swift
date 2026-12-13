@@ -161,6 +161,94 @@ struct HighlightMergerAndMarkdownTests {
         #expect(!emptyDoc.hasSuffix("---\n"))
     }
 
+    @Test("MarkdownExporter omits per-highlight timestamps across untagged, tagged, and noted highlights")
+    func sourceExportOmitsPerHighlightTimestamps() {
+        let src = Source(
+            id: UUID(),
+            kind: .web,
+            canonicalKey: "web:https://example.com/ai",
+            title: "Generative AI Guide",
+            url: "https://example.com/ai",
+            filePath: nil,
+            appName: "Safari",
+            appBundleID: "com.apple.Safari",
+            createdAt: Date(timeIntervalSince1970: 1000),
+            updatedAt: Date(timeIntervalSince1970: 1000)
+        )
+        let h1 = HighlightDetail(
+            highlight: Highlight(id: UUID(), sourceID: src.id, quote: "First quote", note: "", createdAt: Date(timeIntervalSince1970: 1_700_000_000), updatedAt: Date(timeIntervalSince1970: 1_700_000_000)),
+            source: src,
+            tags: []
+        )
+        let h2 = HighlightDetail(
+            highlight: Highlight(id: UUID(), sourceID: src.id, quote: "Second quote", note: "", createdAt: Date(timeIntervalSince1970: 1_700_000_060), updatedAt: Date(timeIntervalSince1970: 1_700_000_060)),
+            source: src,
+            tags: [Tag(name: "   ", normalizedName: "")]
+        )
+        let h3 = HighlightDetail(
+            highlight: Highlight(id: UUID(), sourceID: src.id, quote: "Third quote", note: "Key insight", createdAt: Date(timeIntervalSince1970: 1_700_000_120), updatedAt: Date(timeIntervalSince1970: 1_700_000_120)),
+            source: src,
+            tags: []
+        )
+        let h4 = HighlightDetail(
+            highlight: Highlight(id: UUID(), sourceID: src.id, quote: "Fourth quote", note: "", createdAt: Date(timeIntervalSince1970: 1_700_000_180), updatedAt: Date(timeIntervalSince1970: 1_700_000_180)),
+            source: src,
+            tags: [Tag(name: "ai", normalizedName: "ai"), Tag(name: "llm", normalizedName: "llm")]
+        )
+        let h5 = HighlightDetail(
+            highlight: Highlight(id: UUID(), sourceID: src.id, quote: "Fifth quote", note: "Follow up", createdAt: Date(timeIntervalSince1970: 1_700_000_240), updatedAt: Date(timeIntervalSince1970: 1_700_000_240)),
+            source: src,
+            tags: [Tag(name: "reading", normalizedName: "reading")]
+        )
+
+        let doc = MarkdownExporter.formatSource(
+            src,
+            highlights: [h5, h3, h1, h4, h2],
+            exportedAt: Date(timeIntervalSince1970: 1_700_000_500)
+        )
+
+        let expected = """
+        ---
+        title: "Generative AI Guide"
+        source_type: web
+        url: "https://example.com/ai"
+        app: "Web Browser"
+        tags: [ai, llm, reading]
+        exported_at: "2023-11-14T22:21:40Z"
+        ---
+
+        # Generative AI Guide
+
+        > First quote
+
+        ---
+
+        > Second quote
+
+        ---
+
+        > Third quote
+
+        **Note:** Key insight
+
+        ---
+
+        > Fourth quote
+
+        `#ai` `#llm`
+
+        ---
+
+        > Fifth quote
+
+        **Note:** Follow up
+
+        `#reading`
+        """ + "\n"
+
+        #expect(doc == expected)
+    }
+
     @Test("MarkdownExporter safeFileName handles forbidden chars, leading dots, truncation, fallbacks, and collisions")
     func safeFileNameEdgeCases() {
         let longTitle = String(repeating: "a", count: 120)

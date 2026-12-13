@@ -239,6 +239,9 @@ struct StorageMergeAndExportTests {
         )
         #expect(content == expected)
         #expect(content.contains("title: \"Swift Concurrency Notes\""))
+        #expect(content.contains("exported_at: \"2023-11-14T22:13:20Z\""))
+        #expect(!content.contains(" · "))
+        #expect(content.contains("> First quote\n\n**Note:** First note\n\n`#swift`\n\n---\n\n> Second quote\n\n**Note:** Second note\n\n`#actors`\n"))
         #expect(content.contains("> First quote"))
         #expect(content.contains("> Second quote"))
 

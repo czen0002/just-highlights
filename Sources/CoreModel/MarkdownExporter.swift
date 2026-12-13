@@ -55,10 +55,6 @@ public enum MarkdownExporter {
         var documentParts: [String] = [frontmatter.joined(separator: "\n"), heading]
 
         if !sortedHighlights.isEmpty {
-            let timestampFormatter = DateFormatter()
-            timestampFormatter.locale = Locale(identifier: "en_US_POSIX")
-            timestampFormatter.dateFormat = "yyyy-MM-dd HH:mm"
-
             let highlightBlocks = sortedHighlights.map { detail -> String in
                 var parts: [String] = [blockquote(detail.highlight.quote)]
 
@@ -71,11 +67,8 @@ public enum MarkdownExporter {
                     .map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines) }
                     .filter { !$0.isEmpty }
                     .map { "`#\($0)`" }
-                let timestamp = timestampFormatter.string(from: detail.highlight.createdAt)
                 if !formattedTags.isEmpty {
-                    parts.append("\(formattedTags.joined(separator: " ")) · \(timestamp)")
-                } else {
-                    parts.append(timestamp)
+                    parts.append(formattedTags.joined(separator: " "))
                 }
 
                 return parts.joined(separator: "\n\n")
