@@ -246,3 +246,21 @@
   * 快进合入 `main`，并已清理 `.worktrees/feat-batch-delete-highlights` 与 `feat/batch-delete-highlights` 分支。
   * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**141 / 141 全部通过**（`CoreModelTests` 17、`StorageTests` 39、`CaptureEngineTests` 32、`CaptureCoordinatorTests` 18、`JustHighlightsUITests` 35），零项目 Swift 编译警告。
   * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.3.0` build `7`），并通过 `codesign --verify --deep --strict`。
+
+
+---
+
+## v1.3.1 修复记录（2026-12-13）
+
+### 修复：截取新高亮时中栏高亮列表顶部新卡片被挤压重叠（`0e6ac6d`、`6021baf`）
+
+* **问题现象**：主窗口打开并展示已有高亮时，截取一条新高亮（按 `created_at DESC` 插入中栏列表第 0 行），新卡片会被裁切挤压在约 `24pt` 高度内，下方原有第 1 条卡片直接覆盖在新卡片正文之上。
+* **根因**：在 macOS 27.2.1（`MacOSX26.5.sdk`）下，位于 `NavigationSplitView` 详情列中的 SwiftUI `List`（底层 `SwiftUIOutlineListView` / `NSOutlineView`，`usesAutomaticRowHeights = true`，默认估算行高 `rowHeight = 24.0pt`）在非空列表头部单条前插时，未刷新第 0 行的行高缓存：虽然第 0 行的 `NSTableCellView` / `CellHostingView` 已正确测出真实高度（单行约 `67pt`、多行 `86–171pt`），但 `rect(ofRow: 0).height` 与 `NSTableRowView.frame.height` 仍停留在 `24.0pt`，导致第 1 行从 `y = 24.0pt` 开始排布并与第 0 行重叠（且手动调用 `window.layoutIfNeeded()` 亦无法恢复）。
+* **修复方案**：
+  * `Sources/JustHighlightsUI/Views/HighlightListView.swift`：完整保留原生 SwiftUI `List`（不破坏原生多选、键盘导航、焦点、滚动位置与 `.contextMenu(forSelectionType: UUID.self)`）；在 `List` 背景挂载隐藏的零尺寸 `HighlightListRowHeightRefresher`（`NSViewRepresentable`），通过 `@MainActor` `Coordinator` 追踪 `vm.highlights` 的 ID 增量插入（跳过首次挂载并合并同一 runloop tick 内的连续插入），在下一主线程异步回合中以 `NSSplitView` 为边界精确定位中栏 `NSTableView`（绝不跨栏影响左侧 `SidebarView`），将新增 ID 映射至最新行索引并裁剪到 `0..<numberOfRows`，在零时长无隐式动画的 `NSAnimationContext` 中调用 `noteHeightOfRows(withIndexesChanged:)` 刷新行高缓存。
+  * `Tests/JustHighlightsUITests/HighlightListRowHeightTests.swift`：新增 4 条 TDD 回归测试（修复前在默认 `swift test` 与 `sdk=26.5` 下均稳定复现 `24.0pt` 挤压），覆盖真实 `MainWindowView` / `MainWindowContentView` 宿主下的单行前插、连续多行前插无重叠与选区保留，以及索引合并裁剪和 `NSSplitView` 边界隔离单元测试。
+  * `AppSupport/Info.plist`：版本号升级为 `1.3.1`（`CFBundleVersion` 升至 `8`）。
+* **验证状态**：
+  * 按项目轻量 Bug 修复流程在独立 worktree（`.worktrees/fix-highlight-list-row-height`，分支 `fix/highlight-list-row-height`）完成 TDD 实现与全新独立 Reviewer 审查（**`APPROVE`**，0 Critical / 0 Important），经本机真机实测通过后快进合入 `main`，并已清理临时 worktree 与修复分支。
+  * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**145 / 145 全部通过**（`CoreModelTests` 17、`StorageTests` 39、`CaptureEngineTests` 32、`CaptureCoordinatorTests` 18、`JustHighlightsUITests` 39），零项目 Swift 编译警告。
+  * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.3.1` build `8`），并通过 `codesign --verify --deep --strict`。
