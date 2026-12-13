@@ -18,6 +18,7 @@ private final class NonActivatingToastPanel: NSPanel {
         hidesOnDeactivate = false
         isMovable = false
         isFloatingPanel = true
+        allowsToolTipsWhenApplicationIsInactive = true
     }
 
     override var canBecomeKey: Bool { false }
