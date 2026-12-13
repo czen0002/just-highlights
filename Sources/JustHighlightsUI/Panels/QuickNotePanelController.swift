@@ -134,6 +134,8 @@ public final class QuickNotePanelController: NSObject, NSWindowDelegate {
         onSaveHandler = onSave
         didFinish = false
 
+        guard NSApp != nil else { return }
+
         let targetPanel = ensurePanel()
         targetPanel.onSaveShortcut = { [weak self] in
             self?.commitSave()

@@ -41,25 +41,35 @@ public final class ToastPanelController {
     private var dismissTask: Task<Void, Never>?
     private var currentToken: UUID?
     private var isHovered = false
+    private var activeOpenAction: (() -> Void)?
+    private var activeAnnotateAction: (() -> Void)?
+    private var activeUndoAction: (() -> Void)?
 
     public init() {}
 
     public func showSaved(
         _ detail: HighlightDetail,
+        onOpen: @escaping () -> Void,
         onAnnotate: @escaping () -> Void,
         onUndo: @escaping () -> Void
     ) {
         let token = UUID()
+        clearActiveActions()
+        activeOpenAction = onOpen
+        activeAnnotateAction = onAnnotate
+        activeUndoAction = onUndo
+
         let content = ToastSavedView(
             quote: Self.collapsedPreview(detail.highlight.quote),
             sourceTitle: detail.source.title,
+            onOpen: { [weak self] in
+                self?.performOpenAction()
+            },
             onAnnotate: { [weak self] in
-                self?.dismiss()
-                onAnnotate()
+                self?.performAnnotateAction()
             },
             onUndo: { [weak self] in
-                self?.dismiss()
-                onUndo()
+                self?.performUndoAction()
             },
             onHoverChanged: { [weak self] hovering in
                 self?.handleHoverChanged(hovering, token: token)
@@ -70,6 +80,7 @@ public final class ToastPanelController {
 
     public func showNotice(_ message: String, isError: Bool) {
         let token = UUID()
+        clearActiveActions()
         let content = ToastNoticeView(
             message: message,
             isError: isError,
@@ -81,12 +92,37 @@ public final class ToastPanelController {
     }
 
     public func dismiss() {
+        clearActiveActions()
         dismissTask?.cancel()
         dismissTask = nil
         currentToken = nil
         isHovered = false
         panel?.orderOut(nil)
         panel?.contentView = nil
+    }
+
+    internal func performOpenAction() {
+        guard let action = activeOpenAction else { return }
+        dismiss()
+        action()
+    }
+
+    internal func performAnnotateAction() {
+        guard let action = activeAnnotateAction else { return }
+        dismiss()
+        action()
+    }
+
+    internal func performUndoAction() {
+        guard let action = activeUndoAction else { return }
+        dismiss()
+        action()
+    }
+
+    private func clearActiveActions() {
+        activeOpenAction = nil
+        activeAnnotateAction = nil
+        activeUndoAction = nil
     }
 
     // MARK: - Presentation & Timer
@@ -96,6 +132,8 @@ public final class ToastPanelController {
         dismissTask = nil
         currentToken = token
         isHovered = false
+
+        guard NSApp != nil else { return }
 
         let hostingView = FirstMouseHostingView(rootView: rootView)
         hostingView.frame = NSRect(x: 0, y: 0, width: Self.panelWidth, height: 10)
@@ -176,56 +214,93 @@ public final class ToastPanelController {
 
 // MARK: - SwiftUI Views
 
+private struct ToastCardButtonStyle: ButtonStyle {
+    let isHovered: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(
+                .regularMaterial,
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.primary.opacity(configuration.isPressed ? 0.06 : 0))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(
+                        Color.primary.opacity(isHovered ? 0.24 : 0.12),
+                        lineWidth: 1
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .opacity(configuration.isPressed ? 0.96 : 1)
+    }
+}
+
 private struct ToastSavedView: View {
     let quote: String
     let sourceTitle: String
+    let onOpen: () -> Void
     let onAnnotate: () -> Void
     let onUndo: () -> Void
     let onHoverChanged: (Bool) -> Void
 
+    @State private var isHovered = false
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 10) {
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(Color.orange)
-                    .frame(width: 3)
+        ZStack {
+            Button(action: onOpen) {
+                Color.clear
+            }
+            .buttonStyle(ToastCardButtonStyle(isHovered: isHovered))
+            .help("点击在主窗口中查看该高亮")
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(quote)
-                        .font(.system(size: 13))
-                        .foregroundStyle(.primary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top, spacing: 10) {
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(Color.orange)
+                        .frame(width: 3)
 
-                    Text(sourceTitle)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(quote)
+                            .font(.system(size: 13))
+                            .foregroundStyle(.primary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+
+                        Text(sourceTitle)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .allowsHitTesting(false)
+
+                HStack(spacing: 8) {
+                    Spacer()
+
+                    Button("撤销", action: onUndo)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+
+                    Button("添加批注", action: onAnnotate)
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
                 }
             }
-            .fixedSize(horizontal: false, vertical: true)
-
-            HStack(spacing: 8) {
-                Spacer()
-
-                Button("撤销", action: onUndo)
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-
-                Button("添加批注", action: onAnnotate)
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-            }
+            .padding(12)
+            .frame(width: 344, alignment: .leading)
         }
-        .padding(12)
-        .frame(width: 344, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
-        )
-        .onHover(perform: onHoverChanged)
+        .frame(width: 344)
+        .onHover { hovering in
+            isHovered = hovering
+            onHoverChanged(hovering)
+        }
     }
 }
 

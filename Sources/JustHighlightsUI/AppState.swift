@@ -12,6 +12,16 @@ public enum NoticeMessage {
     public static let differentSourcesMergeRejected = "仅支持合并同一来源的高亮"
 }
 
+public struct HighlightFocusRequest: Equatable, Sendable {
+    public let id: UUID
+    public let highlightID: UUID
+
+    public init(id: UUID = UUID(), highlightID: UUID) {
+        self.id = id
+        self.highlightID = highlightID
+    }
+}
+
 @MainActor
 public final class AppState: ObservableObject {
     public static let accessibilitySettingsURL = URL(
@@ -28,6 +38,7 @@ public final class AppState: ObservableObject {
     @Published public private(set) var recentHighlights: [HighlightDetail] = []
     @Published public private(set) var isAccessibilityTrusted: Bool
     @Published public private(set) var libraryRevision: Int = 0
+    @Published public private(set) var pendingHighlightFocus: HighlightFocusRequest?
     @Published public var shouldPresentOnboarding: Bool
 
     public var onRequestOnboarding: (() -> Void)?
@@ -178,6 +189,9 @@ public final class AppState: ObservableObject {
             refreshLibraryState()
             toastController.showSaved(
                 detail,
+                onOpen: { [weak self] in
+                    self?.openAndFocusHighlight(id: detail.id)
+                },
                 onAnnotate: { [weak self] in
                     self?.openQuickNote(for: detail)
                 },
@@ -209,6 +223,16 @@ public final class AppState: ObservableObject {
     }
 
     // MARK: - Library & Quick Note Actions
+
+    public func openAndFocusHighlight(id: UUID) {
+        pendingHighlightFocus = HighlightFocusRequest(highlightID: id)
+        onOpenMainWindow?()
+    }
+
+    public func consumePendingHighlightFocus(id requestID: UUID) {
+        guard pendingHighlightFocus?.id == requestID else { return }
+        pendingHighlightFocus = nil
+    }
 
     public func refreshLibraryState() {
         loadRecentHighlights()
