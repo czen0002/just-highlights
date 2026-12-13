@@ -1,3 +1,4 @@
+import AppKit
 import CoreModel
 import Storage
 import SwiftUI
@@ -31,6 +32,7 @@ public struct HighlightListView: View {
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
+                .background(HighlightListRowHeightRefresher(rowIDs: vm.highlights.map(\.id)))
                 .contextMenu(forSelectionType: UUID.self) { selectedIDs in
                     Button("合并所选高亮") {
                         vm.selectedHighlightIDs = selectedIDs
@@ -215,5 +217,136 @@ private struct HighlightListCardView: View {
 
     private static func formatTimestamp(_ date: Date) -> String {
         dateFormatter.string(from: date)
+    }
+}
+
+/// Invalidates AppKit's automatic row-height cache for newly inserted rows in the middle `List`
+/// without replacing SwiftUI's native `List` selection, focus, or context menu behavior.
+private struct HighlightListRowHeightRefresher: NSViewRepresentable {
+    let rowIDs: [UUID]
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        view.isHidden = true
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.recordRowIDs(rowIDs, anchorView: nsView)
+    }
+
+    @MainActor
+    final class Coordinator {
+        private var lastRowIDs: [UUID] = []
+        private var pendingInsertedIDs: Set<UUID> = []
+        private var isRefreshScheduled = false
+
+        func recordRowIDs(_ rowIDs: [UUID], anchorView: NSView) {
+            guard rowIDs != lastRowIDs else { return }
+
+            let insertedIDs = HighlightListRowHeightHelper.insertedRowIDs(
+                previous: lastRowIDs,
+                current: rowIDs
+            )
+            lastRowIDs = rowIDs
+
+            guard !insertedIDs.isEmpty else { return }
+            pendingInsertedIDs.formUnion(insertedIDs)
+
+            guard !isRefreshScheduled else { return }
+            isRefreshScheduled = true
+
+            DispatchQueue.main.async { [weak self, weak anchorView] in
+                MainActor.assumeIsolated {
+                    self?.flushPendingRefresh(anchorView: anchorView)
+                }
+            }
+        }
+
+        private func flushPendingRefresh(anchorView: NSView?) {
+            isRefreshScheduled = false
+            let pendingIDs = pendingInsertedIDs
+            pendingInsertedIDs.removeAll()
+
+            guard let anchorView,
+                  anchorView.window != nil,
+                  let tableView = HighlightListRowHeightHelper.locateEnclosingTableView(from: anchorView) else {
+                return
+            }
+
+            let indexes = HighlightListRowHeightHelper.resolvedRowIndexes(
+                for: pendingIDs,
+                in: lastRowIDs,
+                rowCount: tableView.numberOfRows
+            )
+            guard !indexes.isEmpty else { return }
+
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0
+                context.allowsImplicitAnimation = false
+                tableView.noteHeightOfRows(withIndexesChanged: indexes)
+            }
+        }
+    }
+}
+
+enum HighlightListRowHeightHelper {
+    static func insertedRowIDs(previous: [UUID], current: [UUID]) -> Set<UUID> {
+        guard !previous.isEmpty else { return [] }
+        return Set(current).subtracting(previous)
+    }
+
+    static func resolvedRowIndexes(
+        for pendingIDs: Set<UUID>,
+        in currentRowIDs: [UUID],
+        rowCount: Int
+    ) -> IndexSet {
+        guard !pendingIDs.isEmpty, rowCount > 0 else { return IndexSet() }
+        var indexes = IndexSet()
+        let upperBound = min(currentRowIDs.count, rowCount)
+        for index in 0..<upperBound where pendingIDs.contains(currentRowIDs[index]) {
+            indexes.insert(index)
+        }
+        return indexes
+    }
+
+    @MainActor
+    static func locateEnclosingTableView(from anchorView: NSView) -> NSTableView? {
+        var current = anchorView.superview
+        while let container = current {
+            if container is NSSplitView {
+                return nil
+            }
+            let tables = descendantTableViews(in: container)
+            if tables.count == 1 {
+                return tables[0]
+            }
+            if tables.count > 1 {
+                return nil
+            }
+            current = container.superview
+        }
+        return nil
+    }
+
+    @MainActor
+    private static func descendantTableViews(in root: NSView) -> [NSTableView] {
+        var result: [NSTableView] = []
+        var stack: [NSView] = [root]
+        while let view = stack.popLast() {
+            if view is NSSplitView {
+                continue
+            }
+            if let tableView = view as? NSTableView {
+                result.append(tableView)
+                continue
+            }
+            stack.append(contentsOf: view.subviews)
+        }
+        return result
     }
 }
