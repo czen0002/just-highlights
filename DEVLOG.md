@@ -310,3 +310,26 @@
   * 快进合入 `main`，并清理 `.worktrees/feat-toast-click-focus-highlight` 与 `feat/toast-click-focus-highlight` 分支。
   * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**153 / 153 全部通过**（`CoreModelTests` 17、`StorageTests` 39、`CaptureEngineTests` 33、`CaptureCoordinatorTests` 18、`JustHighlightsUITests` 46），零项目 Swift 编译警告。
   * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.4.0` build `10`），并通过 `codesign --verify --deep --strict`。
+
+
+---
+
+## v1.5.0 功能迭代记录（2026-12-13）
+
+### 变更：导出 Markdown 移除每条高亮附带的时间戳（`6a951b8`、`336d090`、`7327429`、`0114140`）
+
+* **背景与目标**：此前导出的 `.md` 文件在每条高亮块末尾均会输出创建时间（无标签时单独输出一行 `yyyy-MM-dd HH:mm`，有标签时在标签后拼接 ` · yyyy-MM-dd HH:mm`），在阅读与归档场景下显得冗余。本次调整移除单条高亮时间戳，保持文档顶部 YAML frontmatter（含 `exported_at`）、一级标题、正文引用块、批注、标签、排序规则、`---` 分隔线及文件名规则不变。
+* **设计与规划文档**：
+  * 设计规格书：`docs/superpowers/specs/2026-12-13-export-markdown-remove-timestamp-design.md`
+  * 串行实现计划：`docs/superpowers/plans/2026-12-13-export-markdown-remove-timestamp.md`
+* **实现摘要**：
+  * **Task 1 — 移除 `MarkdownExporter.formatSource` 单条高亮时间戳（`7327429`）**：
+    * `Sources/CoreModel/MarkdownExporter.swift`：移除 `formatSource(_:highlights:exportedAt:)` 内的 `timestampFormatter` 与单条时间戳拼接逻辑；当高亮存在非空标签时仅输出 `` `#tag` ``（不含 ` · ` 与时间），无标签时不追加元数据行；保留 frontmatter 的 `exported_at`、按 `createdAt` 升序排列及 `\n\n---\n\n` 分隔线。单来源导出（`ExportService.exportSource`）与全量导出（`ExportService.exportAllSources`）统一复用该函数同步生效，同时消除了本地时区格式化差异。
+    * `Tests/CoreModelTests/HighlightMergerAndMarkdownTests.swift`：新增 `sourceExportOmitsPerHighlightTimestamps()` 整篇精确相等断言，覆盖无批注无标签、空白标签、仅批注、多标签、批注+标签 5 种高亮组合及乱序输入排序与 frontmatter `exported_at` 保留。
+    * `Tests/StorageTests/StorageMergeAndExportTests.swift`：在 `exportSingleSourceAndMissingSource()` 补充磁盘导出断言，验证保留 `exported_at` 且不含 ` · ` 与单条时间戳。
+  * **版本升级（`0114140`）**：`AppSupport/Info.plist` 版本号升级为 `1.5.0`（`CFBundleVersion` 升至 `11`）。
+* **审查与验证状态**：
+  * 严格按项目规范在独立 worktree（`.worktrees/feat-export-markdown-remove-timestamp`，分支 `feat/export-markdown-remove-timestamp`）完成 Task 1 双独立 Subagent（TDD Implementer + Task Reviewer，一次通过，0 Critical / 0 Important）与最终整分支独立 **Final Branch Reviewer** 端到端审查（0 Critical / 0 Important，Ready to merge: Yes）。
+  * 合入 `main` 前完成版本号与 `DEVLOG.md` 更新，随后快进合入 `main` 并清理临时 worktree 与功能分支。
+  * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**154 / 154 全部通过**（`CoreModelTests` 18、`StorageTests` 39、`CaptureEngineTests` 33、`CaptureCoordinatorTests` 18、`JustHighlightsUITests` 46），零项目 Swift 编译警告。
+  * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.5.0` build `11`），并通过 `codesign --verify --deep --strict`。
