@@ -16,6 +16,16 @@ public enum SourceLocalFileStatus: Equatable, Sendable {
     case missing(lastKnownPath: String)
 }
 
+public struct HighlightScrollRequest: Equatable, Sendable {
+    public let id: UUID
+    public let highlightID: UUID
+
+    public init(id: UUID = UUID(), highlightID: UUID) {
+        self.id = id
+        self.highlightID = highlightID
+    }
+}
+
 extension Color {
     static let justHighlightsAmber = Color(
         red: 0xD9 / 255.0,
@@ -49,6 +59,7 @@ public final class LibraryViewModel: ObservableObject {
     @Published public private(set) var counts: (all: Int, unannotated: Int) = (0, 0)
     @Published public private(set) var highlights: [HighlightDetail] = []
     @Published public var selectedHighlightIDs: Set<UUID> = []
+    @Published public private(set) var scrollRequest: HighlightScrollRequest?
     @Published public private(set) var sourceFileStatuses: [UUID: SourceLocalFileStatus] = [:]
     @Published public var bannerNotice: String?
 
@@ -194,6 +205,45 @@ public final class LibraryViewModel: ObservableObject {
         let hasFilePath = !(source.filePath ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         guard source.kind == .pdf || hasFilePath else { return }
         refreshLocalFileStatus(for: source.id)
+    }
+
+    @discardableResult
+    public func focusHighlight(id: UUID) -> Bool {
+        do {
+            guard let detail = try repository.fetchHighlight(id: id) else {
+                return false
+            }
+
+            if viewMode == .board {
+                toggleBoardMode()
+            }
+            isInspectorVisible = true
+            searchQuery = ""
+            filter = .source(detail.source.id)
+            reload()
+
+            guard highlights.contains(where: { $0.id == detail.id }) else {
+                return false
+            }
+
+            selectedHighlightIDs = [detail.id]
+            let hasFilePath = !(detail.source.filePath ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .isEmpty
+            if detail.source.kind == .pdf || hasFilePath {
+                refreshLocalFileStatus(for: detail.source.id)
+            }
+            scrollRequest = HighlightScrollRequest(highlightID: detail.id)
+            return true
+        } catch {
+            bannerNotice = "定位高亮失败：\(error.localizedDescription)"
+            return false
+        }
+    }
+
+    public func consumeScrollRequest(id requestID: UUID) {
+        guard scrollRequest?.id == requestID else { return }
+        scrollRequest = nil
     }
 
     private static func cachedPathMatchesStoredPath(cachedPath: String, storedPath: String) -> Bool {

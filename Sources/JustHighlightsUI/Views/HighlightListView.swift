@@ -19,44 +19,53 @@ public struct HighlightListView: View {
             if vm.highlights.isEmpty {
                 emptyStateView
             } else {
-                List(vm.highlights, selection: $vm.selectedHighlightIDs) { detail in
-                    HighlightListCardView(
-                        detail: detail,
-                        showSourceSubtitle: !vm.isSingleSourceFilter,
-                        isSelected: vm.selectedHighlightIDs.contains(detail.id)
-                    )
-                    .tag(detail.id)
-                    .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 5, leading: 14, bottom: 5, trailing: 14))
-                    .listRowBackground(Color.clear)
-                }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-                .background(HighlightListRowHeightRefresher(rowIDs: vm.highlights.map(\.id)))
-                .contextMenu(forSelectionType: UUID.self) { selectedIDs in
-                    Button("合并所选高亮") {
-                        vm.selectedHighlightIDs = selectedIDs
-                        vm.mergeSelected(undoManager: undoManager)
+                ScrollViewReader { scrollProxy in
+                    List(vm.highlights, selection: $vm.selectedHighlightIDs) { detail in
+                        HighlightListCardView(
+                            detail: detail,
+                            showSourceSubtitle: !vm.isSingleSourceFilter,
+                            isSelected: vm.selectedHighlightIDs.contains(detail.id)
+                        )
+                        .id(detail.id)
+                        .tag(detail.id)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 5, leading: 14, bottom: 5, trailing: 14))
+                        .listRowBackground(Color.clear)
                     }
-                    .disabled(!vm.canMerge(ids: selectedIDs))
-
-                    if selectedIDs.count == 1, let id = selectedIDs.first {
-                        Divider()
-
-                        Button("Copy Text") {
-                            _ = vm.copyHighlightText(id: id)
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                    .background(HighlightListRowHeightRefresher(rowIDs: vm.highlights.map(\.id)))
+                    .onAppear {
+                        handlePendingScrollIfNeeded(using: scrollProxy)
+                    }
+                    .onChange(of: vm.scrollRequest) { _, _ in
+                        handlePendingScrollIfNeeded(using: scrollProxy)
+                    }
+                    .contextMenu(forSelectionType: UUID.self) { selectedIDs in
+                        Button("合并所选高亮") {
+                            vm.selectedHighlightIDs = selectedIDs
+                            vm.mergeSelected(undoManager: undoManager)
                         }
+                        .disabled(!vm.canMerge(ids: selectedIDs))
 
-                        Button("删除高亮", role: .destructive) {
-                            pendingDeleteIDs = [id]
-                            isConfirmingDelete = true
-                        }
-                    } else if selectedIDs.count > 1 {
-                        Divider()
+                        if selectedIDs.count == 1, let id = selectedIDs.first {
+                            Divider()
 
-                        Button("删除所选高亮", role: .destructive) {
-                            pendingDeleteIDs = selectedIDs
-                            isConfirmingDelete = true
+                            Button("Copy Text") {
+                                _ = vm.copyHighlightText(id: id)
+                            }
+
+                            Button("删除高亮", role: .destructive) {
+                                pendingDeleteIDs = [id]
+                                isConfirmingDelete = true
+                            }
+                        } else if selectedIDs.count > 1 {
+                            Divider()
+
+                            Button("删除所选高亮", role: .destructive) {
+                                pendingDeleteIDs = selectedIDs
+                                isConfirmingDelete = true
+                            }
                         }
                     }
                 }
@@ -77,6 +86,15 @@ public struct HighlightListView: View {
             } else {
                 Text("确定要删除这条高亮吗？此操作无法撤销。")
             }
+        }
+    }
+
+    private func handlePendingScrollIfNeeded(using scrollProxy: ScrollViewProxy) {
+        guard let request = vm.scrollRequest else { return }
+        vm.consumeScrollRequest(id: request.id)
+        guard vm.highlights.contains(where: { $0.id == request.highlightID }) else { return }
+        DispatchQueue.main.async {
+            scrollProxy.scrollTo(request.highlightID, anchor: .center)
         }
     }
 

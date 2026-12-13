@@ -44,12 +44,16 @@ struct MainWindowContentView: View {
         .frame(minWidth: 840, minHeight: 540)
         .onAppear {
             vm.reload()
+            applyPendingHighlightFocusIfNeeded()
             forwardBannerNoticeIfNeeded(vm.bannerNotice)
         }
         .onChange(of: appState.libraryRevision) { _, newRevision in
             if revisionBridge.shouldReload(for: newRevision) {
                 vm.reloadAfterExternalChange()
             }
+        }
+        .onChange(of: appState.pendingHighlightFocus) { _, _ in
+            applyPendingHighlightFocusIfNeeded()
         }
         .onChange(of: vm.filter) { _, _ in
             vm.reload()
@@ -64,6 +68,12 @@ struct MainWindowContentView: View {
 
     internal static func isErrorNotice(_ notice: String) -> Bool {
         !(notice.hasPrefix("已导出") || notice.hasPrefix("已更新"))
+    }
+
+    private func applyPendingHighlightFocusIfNeeded() {
+        guard let request = appState.pendingHighlightFocus else { return }
+        appState.consumePendingHighlightFocus(id: request.id)
+        _ = vm.focusHighlight(id: request.highlightID)
     }
 
     private func forwardBannerNoticeIfNeeded(_ notice: String?) {

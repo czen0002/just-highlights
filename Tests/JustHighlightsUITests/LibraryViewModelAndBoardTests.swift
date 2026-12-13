@@ -587,6 +587,136 @@ struct LibraryViewModelAndBoardTests {
         #expect(vm.selectedHighlightIDs == [h1.id, h2.id])
         #expect(vm.highlights.count == 2)
     }
+
+    @Test("focusHighlight always switches to target source, clears search, selects highlight, and requests scroll")
+    func focusHighlightSwitchesFromAllOtherSourceTagAndSearch() throws {
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let sourceA = CapturedSource(kind: .web, title: "Source A", url: "https://a.example.com", filePath: nil, appName: "Safari", appBundleID: "safari", canonicalKey: "web:https://a.example.com")
+        let sourceB = CapturedSource(kind: .web, title: "Source B", url: "https://b.example.com", filePath: nil, appName: "Safari", appBundleID: "safari", canonicalKey: "web:https://b.example.com")
+
+        let a1 = try repo.saveCaptured(CapturedPayload(quote: "Alpha quote", source: sourceA, capturedAt: Date(timeIntervalSince1970: 10)), note: "", tagNames: [])
+        let b1 = try repo.saveCaptured(CapturedPayload(quote: "Beta quote", source: sourceB, capturedAt: Date(timeIntervalSince1970: 20)), note: "note", tagNames: ["reading"])
+
+        let vm = LibraryViewModel(repository: repo)
+        vm.reload()
+
+        // Starting from another source (Source B) + active search query
+        vm.filter = .source(b1.source.id)
+        vm.searchQuery = "Beta"
+        vm.reload()
+        vm.selectedHighlightIDs = [b1.id]
+
+        #expect(vm.focusHighlight(id: a1.id) == true)
+        #expect(vm.filter == .source(a1.source.id))
+        #expect(vm.searchQuery.isEmpty)
+        #expect(vm.viewMode == .list)
+        #expect(vm.isInspectorVisible == true)
+        #expect(vm.selectedHighlightIDs == [a1.id])
+        #expect(vm.primarySelectedHighlight?.id == a1.id)
+        #expect(vm.scrollRequest?.highlightID == a1.id)
+
+        // Starting from a tag filter that excludes a1
+        let tagID = try #require(vm.tags.first(where: { $0.tag.normalizedName == "reading" })?.id)
+        vm.filter = .tag(tagID)
+        vm.reload()
+        #expect(vm.focusHighlight(id: a1.id) == true)
+        #expect(vm.filter == .source(a1.source.id))
+        #expect(vm.selectedHighlightIDs == [a1.id])
+
+        // Starting from .all also switches to a1's source
+        vm.filter = .all
+        vm.reload()
+        #expect(vm.focusHighlight(id: a1.id) == true)
+        #expect(vm.filter == .source(a1.source.id))
+        #expect(vm.selectedHighlightIDs == [a1.id])
+    }
+
+    @Test("focusHighlight exits board mode, forces inspector visible, and refreshes PDF local file status")
+    func focusHighlightFromBoardAndHiddenInspectorSwitchesToSourceSelectsAndRefreshesFileStatus() throws {
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let missingPDFPath = "/tmp/justhighlights-nonexistent-\(UUID().uuidString).pdf"
+        let pdfSource = CapturedSource(kind: .pdf, title: "Paper.pdf", url: nil, filePath: missingPDFPath, appName: "Preview", appBundleID: "preview", canonicalKey: "file:\(missingPDFPath)")
+
+        let saved = try repo.saveCaptured(CapturedPayload(quote: "PDF quote", source: pdfSource, capturedAt: Date(timeIntervalSince1970: 50)), note: "", tagNames: [])
+
+        let vm = LibraryViewModel(repository: repo)
+        vm.reload()
+        vm.isInspectorVisible = false
+        vm.toggleBoardMode()
+        #expect(vm.viewMode == .board)
+        #expect(vm.isInspectorVisible == false)
+
+        #expect(vm.focusHighlight(id: saved.id) == true)
+        #expect(vm.viewMode == .list)
+        #expect(vm.isInspectorVisible == true)
+        #expect(vm.filter == .source(saved.source.id))
+        #expect(vm.selectedHighlightIDs == [saved.id])
+        #expect(vm.localFileStatus(for: saved.source.id) == .missing(lastKnownPath: missingPDFPath))
+        #expect(vm.scrollRequest?.highlightID == saved.id)
+    }
+
+    @Test("consumeScrollRequest only clears matching scroll request ID")
+    func focusHighlightScrollRequestConsumptionMatchesRequestID() throws {
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let src = CapturedSource(kind: .app, title: "Notes", url: nil, filePath: nil, appName: "Notes", appBundleID: "notes", canonicalKey: "app:notes:Notes")
+        let h1 = try repo.saveCaptured(CapturedPayload(quote: "One", source: src, capturedAt: Date(timeIntervalSince1970: 10)), note: "", tagNames: [])
+        let h2 = try repo.saveCaptured(CapturedPayload(quote: "Two", source: src, capturedAt: Date(timeIntervalSince1970: 20)), note: "", tagNames: [])
+
+        let vm = LibraryViewModel(repository: repo)
+        vm.reload()
+
+        #expect(vm.focusHighlight(id: h1.id) == true)
+        let firstScroll = try #require(vm.scrollRequest)
+        #expect(firstScroll.highlightID == h1.id)
+
+        #expect(vm.focusHighlight(id: h2.id) == true)
+        let secondScroll = try #require(vm.scrollRequest)
+        #expect(secondScroll.highlightID == h2.id)
+        #expect(secondScroll.id != firstScroll.id)
+
+        vm.consumeScrollRequest(id: firstScroll.id)
+        #expect(vm.scrollRequest == secondScroll)
+
+        vm.consumeScrollRequest(id: secondScroll.id)
+        #expect(vm.scrollRequest == nil)
+    }
+
+    @Test("focusHighlight returns false and preserves view state when highlight is missing or repository throws")
+    func focusHighlightReturnsFalseWithoutMutatingStateWhenMissingOrFailing() throws {
+        let inner = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let src = CapturedSource(kind: .web, title: "Site", url: "https://site.example.com", filePath: nil, appName: "Safari", appBundleID: "safari", canonicalKey: "web:https://site.example.com")
+        let existing = try inner.saveCaptured(CapturedPayload(quote: "Surviving", source: src, capturedAt: Date(timeIntervalSince1970: 10)), note: "", tagNames: [])
+
+        let vm = LibraryViewModel(repository: inner)
+        vm.filter = .unannotated
+        vm.searchQuery = "Surviving"
+        vm.isInspectorVisible = false
+        vm.reload()
+        vm.selectedHighlightIDs = [existing.id]
+
+        #expect(vm.focusHighlight(id: UUID()) == false)
+        #expect(vm.filter == .unannotated)
+        #expect(vm.searchQuery == "Surviving")
+        #expect(vm.isInspectorVisible == false)
+        #expect(vm.selectedHighlightIDs == [existing.id])
+        #expect(vm.scrollRequest == nil)
+        #expect(vm.bannerNotice == nil)
+
+        let failingVM = LibraryViewModel(repository: FailingFetchHighlightRepository(inner: inner))
+        failingVM.filter = .unannotated
+        failingVM.searchQuery = "Surviving"
+        failingVM.isInspectorVisible = false
+        failingVM.reload()
+        failingVM.selectedHighlightIDs = [existing.id]
+
+        #expect(failingVM.focusHighlight(id: existing.id) == false)
+        #expect(failingVM.filter == .unannotated)
+        #expect(failingVM.searchQuery == "Surviving")
+        #expect(failingVM.isInspectorVisible == false)
+        #expect(failingVM.selectedHighlightIDs == [existing.id])
+        #expect(failingVM.scrollRequest == nil)
+        #expect(failingVM.bannerNotice?.hasPrefix("定位高亮失败：") == true)
+    }
 }
 
 private struct StubAccessibilityClient: AccessibilityClient, Sendable {
@@ -661,6 +791,98 @@ private struct FailingDeleteRepository: HighlightRepository, Sendable {
 
     func deleteHighlights(ids: Set<UUID>) throws {
         throw SimulatedFailure.deleteFailed
+    }
+
+    func deleteHighlightAndPruneEmptySource(id: UUID) throws {
+        try inner.deleteHighlightAndPruneEmptySource(id: id)
+    }
+
+    func fetchSourceSummaries() throws -> [SourceSummary] {
+        try inner.fetchSourceSummaries()
+    }
+
+    func fetchTagSummaries() throws -> [TagSummary] {
+        try inner.fetchTagSummaries()
+    }
+
+    func fetchCounts() throws -> (all: Int, unannotated: Int) {
+        try inner.fetchCounts()
+    }
+
+    func renameSource(id: UUID, newTitle: String) throws {
+        try inner.renameSource(id: id, newTitle: newTitle)
+    }
+
+    func updateSourceMetadata(id: UUID, title: String, url: String?, filePath: String?) throws {
+        try inner.updateSourceMetadata(id: id, title: title, url: url, filePath: filePath)
+    }
+
+    func resolveLocalFile(sourceID: UUID) throws -> LocalFileResolution {
+        try inner.resolveLocalFile(sourceID: sourceID)
+    }
+
+    func relocateSourceFile(id: UUID, newPath: String) throws -> Source {
+        try inner.relocateSourceFile(id: id, newPath: newPath)
+    }
+
+    func mergeSources(from sourceID: UUID, into targetSourceID: UUID) throws {
+        try inner.mergeSources(from: sourceID, into: targetSourceID)
+    }
+
+    func deleteSource(id: UUID) throws {
+        try inner.deleteSource(id: id)
+    }
+
+    func mergeHighlightsDrag(targetID: UUID, droppedID: UUID) throws -> (merged: HighlightDetail, snapshot: HighlightMergeSnapshot) {
+        try inner.mergeHighlightsDrag(targetID: targetID, droppedID: droppedID)
+    }
+
+    func mergeHighlightsSelection(ids: [UUID]) throws -> (merged: HighlightDetail, snapshot: HighlightMergeSnapshot) {
+        try inner.mergeHighlightsSelection(ids: ids)
+    }
+
+    func restoreMergeSnapshot(_ snapshot: HighlightMergeSnapshot) throws -> [HighlightDetail] {
+        try inner.restoreMergeSnapshot(snapshot)
+    }
+}
+
+private struct FailingFetchHighlightRepository: HighlightRepository, Sendable {
+    private enum SimulatedFailure: Error, LocalizedError, Sendable {
+        case fetchFailed
+
+        var errorDescription: String? {
+            "模拟读取失败"
+        }
+    }
+
+    let inner: any HighlightRepository
+
+    func saveCaptured(_ payload: CapturedPayload, note: String, tagNames: [String]) throws -> HighlightDetail {
+        try inner.saveCaptured(payload, note: note, tagNames: tagNames)
+    }
+
+    func fetchHighlights(filter: HighlightFilter, searchQuery: String) throws -> [HighlightDetail] {
+        try inner.fetchHighlights(filter: filter, searchQuery: searchQuery)
+    }
+
+    func fetchHighlight(id: UUID) throws -> HighlightDetail? {
+        throw SimulatedFailure.fetchFailed
+    }
+
+    func fetchRecentHighlights(limit: Int) throws -> [HighlightDetail] {
+        try inner.fetchRecentHighlights(limit: limit)
+    }
+
+    func updateHighlight(id: UUID, quote: String, note: String, tagNames: [String]) throws -> HighlightDetail {
+        try inner.updateHighlight(id: id, quote: quote, note: note, tagNames: tagNames)
+    }
+
+    func deleteHighlight(id: UUID) throws {
+        try inner.deleteHighlight(id: id)
+    }
+
+    func deleteHighlights(ids: Set<UUID>) throws {
+        try inner.deleteHighlights(ids: ids)
     }
 
     func deleteHighlightAndPruneEmptySource(id: UUID) throws {
