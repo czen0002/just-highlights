@@ -264,3 +264,21 @@
   * 按项目轻量 Bug 修复流程在独立 worktree（`.worktrees/fix-highlight-list-row-height`，分支 `fix/highlight-list-row-height`）完成 TDD 实现与全新独立 Reviewer 审查（**`APPROVE`**，0 Critical / 0 Important），经本机真机实测通过后快进合入 `main`，并已清理临时 worktree 与修复分支。
   * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**145 / 145 全部通过**（`CoreModelTests` 17、`StorageTests` 39、`CaptureEngineTests` 32、`CaptureCoordinatorTests` 18、`JustHighlightsUITests` 39），零项目 Swift 编译警告。
   * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.3.1` build `8`），并通过 `codesign --verify --deep --strict`。
+
+---
+
+## v1.3.2 修复记录（2026-12-13）
+
+### 修复：Opera 浏览器截取高亮无法识别为 `Web Browser` 且缺失网页 URL（`3c0ddfc`、`b2bd0f4`）
+
+* **问题现象**：在 Opera 浏览器中划词截取高亮时，来源未识别为 `Web Browser`（而是被归类为普通应用 `Opera`），且缺少网页 URL，无法通过 `Open Source` 打开原网页或与其他浏览器同网页高亮自动归并。
+* **根因**：`ChromiumAdapter.supportedBundleIDs`（`Sources/CaptureEngine/BrowserAdapters.swift`）此前未包含 Opera 的 Bundle ID（`com.operasoftware.Opera` 等），导致 `SourceResolver` 落入通用 `GenericWindowAdapter`，生成 `kind = .app`、`url = nil`、`appName = "Opera"`、`canonicalKey = "app:com.operasoftware.Opera:<title>"`。经本机核验 `/Applications/Opera.app/Contents/Info.plist` 与 `scripting.sdef`，Opera 完整支持 Chromium AppleScript 对象模型（`window` → `active tab` → `URL` / `title`），且多语言 `InfoPlist.strings` 均保持应用名 `"Opera"`。
+* **修复方案**：
+  * `Sources/CaptureEngine/BrowserAdapters.swift`：在 `ChromiumAdapter.supportedBundleIDs` 中加入 Opera 四个通道 Bundle ID（`com.operasoftware.Opera`、`com.operasoftware.OperaGX`、`com.operasoftware.OperaNext`、`com.operasoftware.OperaDeveloper`）。
+  * `Tests/CaptureEngineTests/SourceResolverTests.swift`：新增 TDD 回归测试 `operaChannelsRoutingUnificationAndFallback()`，覆盖 4 个 Opera 通道路由、AppleScript URL/标题提取与 `missing value` 防护、跨浏览器（Opera / Chrome / Safari）`canonicalKey` 统一归并，以及 AppleScript 被拒时的 AX 标题清洗降级。
+  * `README.md`：支持浏览器列表补充 `Opera`。
+  * `AppSupport/Info.plist`：版本号升级为 `1.3.2`（`CFBundleVersion` 升至 `9`）。
+* **验证状态**：
+  * 按项目轻量 Bug 修复流程在独立 worktree（`.worktrees/fix-opera-browser-source`，分支 `fix/opera-browser-source`）完成 TDD 实现与全新独立 Reviewer 审查（**`APPROVE`**，0 Critical / 0 Important / 0 Minor），经本机 Opera 真机实测通过后快进合入 `main`，并已清理临时 worktree 与修复分支。
+  * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**146 / 146 全部通过**（`CoreModelTests` 17、`StorageTests` 39、`CaptureEngineTests` 33、`CaptureCoordinatorTests` 18、`JustHighlightsUITests` 39），零项目 Swift 编译警告。
+  * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.3.2` build `9`），并通过 `codesign --verify --deep --strict`。
