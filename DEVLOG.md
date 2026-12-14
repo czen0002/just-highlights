@@ -359,3 +359,36 @@
   * 合入 `main` 前完成版本号（`1.6.0` build `12`）与 `DEVLOG.md` 更新，随后快进合入 `main` 并清理临时 worktree 与功能分支。
   * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**161 / 161 全部通过**（`CoreModelTests` 18、`StorageTests` 39、`CaptureEngineTests` 33、`CaptureCoordinatorTests` 18、`JustHighlightsUITests` 53），零项目 Swift 编译警告。
   * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.6.0` build `12`），并通过 `codesign --verify --deep --strict`。
+
+
+
+---
+
+## v1.7.0 功能迭代记录（2026-12-14）
+
+### 新增：左侧边栏支持原生多选来源（联合浏览/搜索与批量删除、合并、导出 Markdown）（`a1a5444`、`c2e5caf`、`634ea9d`、`ba96eb9`、`a754d0b`、`02b395a`）
+
+* **背景与目标**：此前主窗口左侧边栏（`SidebarView`）与 `HighlightFilter` 仅支持单选来源，用户无法同时选中多个来源进行跨来源联合查看、搜索或在看板整理，也无法批量删除、批量合并或仅导出选定的多个来源。本次将侧边栏升级为原生多选（`⌘` 跳选 / `⇧` 连选）多个 `SOURCES`：中栏列表/看板与全文搜索实时合并展示所选来源的高亮并集并自动展示各高亮所属来源标签；侧边栏右键与顶部 `Export MD` 按钮支持批量删除、多来源合并为其中选定的 1 个目标来源，以及批量导出为多个独立 `.md` 文件（无缝复用 v1.6.0 可点击导出浮窗）。
+* **设计与规划文档**：
+  * 设计规格书：`docs/superpowers/specs/2026-12-14-sidebar-multi-select-sources-design.md`
+  * 串行实现计划：`docs/superpowers/plans/2026-12-14-sidebar-multi-select-sources.md`
+* **实现摘要**：
+  * **Task 1 — 存储与导出层多来源支持（`634ea9d`）**：
+    * `Sources/Storage/HighlightRepository.swift`：在 `HighlightFilter` 保留 `.source(UUID)` 向后兼容的基础上新增 `.sources(Set<UUID>)`、规范化工厂 `forSources(_:)` 与 `selectedSourceIDs`，并在 `HighlightRepository` 协议新增批量 `mergeSources(from: Set<UUID>, into:)` 与 `deleteSources(ids:)`。
+    * `Sources/Storage/SQLiteHighlightRepository.swift`：支持 `.sources` 多来源联合查询与 FTS5/LIKE 搜索叠加；实现单事务多来源合并（先验目标与全部待迁出来源存在保证部分缺失时原子回滚，按 500 分块迁移高亮与删除原来源并刷新目标 FTS5 索引）及单事务批量删除（500 分块清理 FTS5 与来源记录并执行一次 `cleanupOrphanTags`），单来源接口统一委托复用。
+    * `Sources/Storage/ExportService.swift`：提取共享 `exportSummaries` 逻辑并新增 `exportSources(_:from:to:exportedAt:)`，支持子集导出、空集合/无效 ID 不建空目录及同名安全文件名去重。
+    * `Tests/StorageTests/StorageCRUDTests.swift`、`StorageMergeAndExportTests.swift` 与协议测试桩：补齐多源查询、>500 分块删除、合并原子回滚与 FTS5 校验、子集去重导出等 5 项单元测试。
+  * **Task 2 — `SidebarSelectionResolver` 与 `LibraryViewModel` 多来源状态及批量操作（`ba96eb9`）**：
+    * `Sources/JustHighlightsUI/ViewModels/SidebarSelectionResolver.swift`（新建）：定义 `SidebarSelectionItem` 与纯函数选区归一器 `SidebarSelectionResolver`（`items(for:)`、`resolve(previous:next:)`、`contextMenuSourceIDs(for:)`、`defaultMergeTargetID(for:)`），保证仅 `SOURCES` 允许多选、跨分组点击自动收敛、非来源 `⇧` 连选稳定以及默认合并目标按高亮数最高且平局取侧边栏排最前（最近更新）。
+    * `Sources/JustHighlightsUI/ViewModels/LibraryViewModel.swift`：新增 `selectedSourceSummaries`、`已选 N 个来源` 标题、`reload()` 外部删除裁剪、单次刷新通知的批量 `mergeSources(from:into:)` / `deleteSources(ids:)`、`exportSources(_:to:)`（复用 v1.6.0 可点击导出提示浮窗）与 `LibraryExportPanels.exportSources(_:using:)`。
+    * `Tests/JustHighlightsUITests/SidebarMultiSelectTests.swift`（新建）：新增 8 项单元测试覆盖选区归一、默认合并目标、联合筛选搜索、外部删除裁剪、批量合并/删除/失败回滚与可点击导出通知。
+  * **Task 3 — `SidebarView` 与 `MainWindowView` 多选 UI、批量菜单、合并弹窗与工具栏导出分流（`a754d0b`）**：
+    * `Sources/JustHighlightsUI/Views/SidebarView.swift`：升级 `List(selection:)` 为 `Binding<Set<SidebarSelectionItem>>`，采用列表级 `.contextMenu(forSelectionType: SidebarSelectionItem.self)`（非来源行无右键菜单、单来源维持既有 4 项、多来源展示批量合并/导出/删除），新增 `MergeMultipleSourcesSheet` 与快照保护的统一单/多来源删除确认框。
+    * `Sources/JustHighlightsUI/Views/MainWindowView.swift`：新增 `ToolbarExportMode`、`toolbarExportMode(for:)` 与 `toolbarExportHelpText(for:)`，顶部 `Export MD` 按钮与 tooltip 自动按单来源 / 多选来源 / 其他视图分流。
+    * `Tests/JustHighlightsUITests/SidebarMultiSelectTests.swift`：补充 `mainWindowExportModeAndHelpTextMatchActiveFilter` 验证全部 5 种筛选模式分流、tooltip 与多选态 `SidebarView` 构造。
+  * **版本升级（`02b395a`）**：`AppSupport/Info.plist` 版本号升级为 `1.7.0`（`CFBundleVersion` 升至 `13`）。
+* **审查与验证状态**：
+  * 严格按项目规范在独立 worktree（`.worktrees/feat-sidebar-multi-select-sources`，分支 `feat/sidebar-multi-select-sources`）串行完成 Task 1 → Task 2 → Task 3 双独立 Subagent（TDD Implementer + Task Reviewer，均一次通过，0 Critical / 0 Important）与最终整分支独立 **Final Whole-Branch Reviewer** 端到端审查（0 Critical / 0 Important，`APPROVED`）。
+  * 合入 `main` 前完成版本号（`1.7.0` build `13`）与 `DEVLOG.md` 更新，随后快进合入 `main` 并清理临时 worktree 与功能分支。
+  * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**175 / 175 全部通过**（`CoreModelTests` 18、`StorageTests` 44、`CaptureEngineTests` 33、`CaptureCoordinatorTests` 18、`JustHighlightsUITests` 62），零项目 Swift 编译警告。
+  * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.7.0` build `13`），并通过 `codesign --verify --deep --strict`。
