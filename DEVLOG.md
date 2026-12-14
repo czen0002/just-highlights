@@ -392,3 +392,26 @@
   * 合入 `main` 前完成版本号（`1.7.0` build `13`）与 `DEVLOG.md` 更新，随后快进合入 `main` 并清理临时 worktree 与功能分支。
   * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**175 / 175 全部通过**（`CoreModelTests` 18、`StorageTests` 44、`CaptureEngineTests` 33、`CaptureCoordinatorTests` 18、`JustHighlightsUITests` 62），零项目 Swift 编译警告。
   * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.7.0` build `13`），并通过 `codesign --verify --deep --strict`。
+
+---
+
+## v1.7.1 Bug 修复记录（2026-12-14）
+
+### 修复：「捕获并批注（`⌥⇧N`）」在弹出窗口选择取消时仍将高亮保存至应用（`f947553`、`ea736fe`、`ce5640f`）
+
+* **问题与根因**：
+  * 此前 `CaptureCoordinator.handleCapture(mode: .withNote)` 在弹出快捷批注浮窗前就立即调用 `repository.saveCaptured(...)` 落盘并写入 3 秒防重记录 `lastCapture`，而 `QuickNotePanelController` 点击「取消」、按 `Esc` 或点击窗口关闭按钮时仅隐藏浮窗，导致用户取消「捕获并批注」后高亮仍残留于数据库，且同时推进了已有来源的 `updated_at` 与 3 秒防重窗口。
+* **修复方案（延迟入库）**：
+  * **核心延迟入库与状态一致性（`f947553`、`ea736fe`）**：
+    * `Sources/CaptureCoordinator/CaptureCoordinator.swift`：`CaptureEvent` 新增 `.pendingNote(CapturedPayload)`；`handleCapture(mode: .withNote)` 完成权限、选区提取、PDF 断行清理、空选区与 3 秒防重校验后不再提前落盘或写入 `lastCapture`，直接返回 `.pendingNote(payload)`；新增 `commitPendingCapture(_:sourceTitle:note:tagNames:didEditSourceTitle:)` 与 `PendingCaptureCommitError`，仅在用户确认保存时落盘并立即更新 `lastCapture`，在 `saveCaptured` 成功但 `renameSource` 失败时抛出 `.sourceRenameFailed` 保持状态一致。
+    * `Sources/JustHighlightsUI/Panels/QuickNotePanelController.swift`：保留 `present(for detail:...)` 供静默快存 Toast「添加批注」使用，新增 `presentPendingCapture(_:initialSourceTitle:availableTags:onSave:)` 展示未入库捕获草稿；取消 / `Esc` / 关窗（`windowWillClose`）或被新草稿覆盖均不触发保存回调。
+    * `Sources/JustHighlightsUI/AppState.swift` & `ToastPanelController.swift`：`.pendingNote` 不提前刷新库状态，按 `canonicalKey` 预填已有来源标题，仅在确认保存后通过串行化任务落盘并刷新库（`renameSource` 失败时仍刷新库并弹出错误 Toast，`saveCaptured` 失败时不误增 `libraryRevision`）；通过 `⌥⇧H` 静默快存后点击 Toast「添加批注」再取消仍保留已静默保存的高亮。
+    * 同步更新 `Sources/JustHighlightsUI/Views/OnboardingView.swift` 与 `README.md` 中关于「捕获并批注」取消行为的描述。
+  * **回归测试覆盖（`f947553`、`ea736fe`）**：
+    * `Tests/CaptureCoordinatorTests/CaptureCoordinatorTests.swift` 与 `Tests/JustHighlightsUITests/QuickNoteCancelTests.swift`（新建）：覆盖 `.withNote` 取消 / 关窗不入库、不改已有来源 `updatedAt`、取消后不被 3 秒防重误拦、保存入库与来源标题预填/重命名、重触发覆盖旧草稿、静默 Toast「添加批注」取消保留高亮，以及 `saveCaptured` / `renameSource` 失败路径。
+  * **版本升级（`ce5640f`）**：`AppSupport/Info.plist` 版本号升级为 `1.7.1`（`CFBundleVersion` 升至 `14`）。
+* **审查与验证状态**：
+  * 按项目轻量 Bug 修复规范在独立 worktree（`.worktrees/fix-cancel-capture-with-note`，分支 `fix/cancel-capture-with-note`）完成 TDD Implementer + 独立 Reviewer 两轮审查（首轮捕获并修复 `renameSource` 失败状态一致性与失败路径测试缺失，复核 `APPROVED`，0 Critical / 0 Important）。
+  * 合入 `main` 前完成版本号（`1.7.1` build `14`）与 `DEVLOG.md` 更新，随后快进合入 `main` 并清理临时 worktree 与分支。
+  * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**188 / 188 全部通过**（`CoreModelTests` 18、`StorageTests` 44、`CaptureEngineTests` 33、`CaptureCoordinatorTests` 22、`JustHighlightsUITests` 71），零项目 Swift 编译警告。
+  * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.7.1` build `14`），并通过 `codesign --verify --deep --strict`。
