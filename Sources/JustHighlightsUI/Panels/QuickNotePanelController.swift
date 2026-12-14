@@ -48,6 +48,10 @@ private final class QuickNotePanel: NSPanel {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.type == .keyDown {
             let hasMarkedText = (firstResponder as? NSTextInputClient)?.hasMarkedText() ?? false
+            let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            if event.keyCode == 53 && flags.isEmpty && hasMarkedText {
+                return false
+            }
             if let action = QuickNotePanelController.resolveKeyAction(
                 keyCode: event.keyCode,
                 modifierFlags: event.modifierFlags,

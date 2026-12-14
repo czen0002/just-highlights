@@ -361,6 +361,7 @@ struct QuickNoteSaveAndViewTests {
             try env.repo.fetchHighlights(filter: .all, searchQuery: "")
                 .first(where: { $0.highlight.quote == "Pending quote with rename failure" })
         )
+        #expect(newest.highlight.note == "Persisted pending note")
         #expect(env.appState.pendingHighlightFocus?.highlightID == newest.id)
         #expect(openCount == 1)
         let noticeA = try #require(env.appState.toastController.lastNotice)
