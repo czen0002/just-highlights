@@ -410,8 +410,12 @@ struct CaptureCoordinatorTests {
 
         env.advanceClock(by: 1.5) // total 3.5s > 3.0s
         let third = await env.coordinator.handleCapture(mode: .withNote)
-        guard case .saved(_, .withNote) = third else { Issue.record("Expected .saved after 3s"); return }
-        #expect(try env.repo.fetchCounts().all == 2)
+        guard case .pendingNote(let pendingPayload) = third else {
+            Issue.record("Expected .pendingNote after 3s")
+            return
+        }
+        #expect(pendingPayload.quote == "reliability test")
+        #expect(try env.repo.fetchCounts().all == 1)
     }
 
     @Test("undoCapturedHighlight deletes the saved highlight and prunes empty source")
@@ -488,14 +492,14 @@ struct CaptureCoordinatorTests {
 
         await extractor.setNextResult("Second capture", suspend: false)
         let subsequent = await coordinator.handleCapture(mode: .withNote)
-        guard case .saved(let secondDetail, .withNote) = subsequent else {
-            Issue.record("Expected subsequent capture after completion to succeed")
+        guard case .pendingNote(let secondPayload) = subsequent else {
+            Issue.record("Expected subsequent capture after completion to return .pendingNote")
             return
         }
-        #expect(secondDetail.highlight.quote == "Second capture")
+        #expect(secondPayload.quote == "Second capture")
         #expect(await extractor.callCount == 2)
         #expect(await extractor.maxConcurrentCalls == 1)
-        #expect(try repo.fetchCounts().all == 2)
+        #expect(try repo.fetchCounts().all == 1)
     }
 
     @Test("Returns emptySelection without extracting when frontmost app is nil")
@@ -659,6 +663,99 @@ struct CaptureCoordinatorTests {
         #expect(preview.hasPrefix("Line one a"))
         #expect(preview.hasSuffix("…"))
         #expect(preview.count == 80)
+    }
+
+    @Test("withNote mode returns pendingNote without persisting or populating 3s dedup state")
+    func withNoteDoesNotPersistOrPopulateDedupState() async throws {
+        let env = try TestCaptureEnv(axTrusted: true, extractedText: "Draft quote")
+        let first = await env.coordinator.handleCapture(mode: .withNote)
+        guard case .pendingNote(let firstPayload) = first else {
+            Issue.record("Expected .pendingNote for withNote capture")
+            return
+        }
+        #expect(firstPayload.quote == "Draft quote")
+        #expect(try env.repo.fetchCounts().all == 0)
+        #expect(try env.repo.fetchSourceSummaries().isEmpty)
+
+        // Immediately re-capturing the same quote after cancelling must not be deduped
+        env.advanceClock(by: 0.5)
+        let second = await env.coordinator.handleCapture(mode: .withNote)
+        guard case .pendingNote(let secondPayload) = second else {
+            Issue.record("Expected second .pendingNote without 3s dedup")
+            return
+        }
+        #expect(secondPayload.quote == "Draft quote")
+        #expect(try env.repo.fetchCounts().all == 0)
+    }
+
+    @Test("commitPendingCapture saves quote, note, tags, handles new & existing source titles, and records 3s dedup")
+    func commitPendingCapturePersistenceTitlesAndDedup() async throws {
+        let env = try TestCaptureEnv(axTrusted: true, extractedText: "First pending quote")
+        let firstEvent = await env.coordinator.handleCapture(mode: .withNote)
+        guard case .pendingNote(let firstPayload) = firstEvent else {
+            Issue.record("Expected .pendingNote")
+            return
+        }
+
+        // New source with edited title
+        let firstDetail = try await env.coordinator.commitPendingCapture(
+            firstPayload,
+            sourceTitle: "  Custom New Title  ",
+            note: "Initial note",
+            tagNames: ["Swift", "Design"],
+            didEditSourceTitle: true
+        )
+        #expect(firstDetail.highlight.quote == "First pending quote")
+        #expect(firstDetail.highlight.note == "Initial note")
+        #expect(Set(firstDetail.tags.map(\.name)) == Set(["Swift", "Design"]))
+        #expect(firstDetail.source.title == "Custom New Title")
+        #expect(try env.repo.fetchCounts().all == 1)
+
+        // 3s dedup is active after commit
+        env.advanceClock(by: 1.0)
+        let dedupEvent = await env.coordinator.handleCapture(mode: .withNote)
+        guard case .duplicateSkipped = dedupEvent else {
+            Issue.record("Expected .duplicateSkipped within 3s after commitPendingCapture")
+            return
+        }
+
+        // Second capture from same existing source without editing title preserves custom title
+        env.extractor.setText("Second pending quote")
+        let secondEvent = await env.coordinator.handleCapture(mode: .withNote)
+        guard case .pendingNote(let secondPayload) = secondEvent else {
+            Issue.record("Expected second .pendingNote")
+            return
+        }
+        let secondDetail = try await env.coordinator.commitPendingCapture(
+            secondPayload,
+            sourceTitle: "Custom New Title",
+            note: "Second note",
+            tagNames: [],
+            didEditSourceTitle: false
+        )
+        #expect(secondDetail.source.id == firstDetail.source.id)
+        #expect(secondDetail.source.title == "Custom New Title")
+
+        // Third capture from same existing source WITH title edit renames existing source
+        env.extractor.setText("Third pending quote")
+        let thirdEvent = await env.coordinator.handleCapture(mode: .withNote)
+        guard case .pendingNote(let thirdPayload) = thirdEvent else {
+            Issue.record("Expected third .pendingNote")
+            return
+        }
+        let thirdDetail = try await env.coordinator.commitPendingCapture(
+            thirdPayload,
+            sourceTitle: "Renamed Existing Source",
+            note: "",
+            tagNames: ["Renamed"],
+            didEditSourceTitle: true
+        )
+        #expect(thirdDetail.source.id == firstDetail.source.id)
+        #expect(thirdDetail.source.title == "Renamed Existing Source")
+        let fetchedSources = try env.repo.fetchSourceSummaries()
+        #expect(fetchedSources.count == 1)
+        #expect(fetchedSources[0].source.title == "Renamed Existing Source")
+        #expect(try env.repo.fetchCounts().all == 3)
     }
 }
 

@@ -219,7 +219,7 @@ public struct OnboardingView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("捕获并批注")
                             .font(.system(size: 13, weight: .medium))
-                        Text("保存后弹出快捷批注浮窗，支持添加批注与标签")
+                        Text("弹出快捷批注浮窗，支持添加批注与标签，确认保存后入库")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }

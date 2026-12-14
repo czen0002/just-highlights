@@ -75,6 +75,16 @@ private final class QuickNoteDraft: ObservableObject {
         self.availableTags = availableTags
     }
 
+    init(payload: CapturedPayload, initialSourceTitle: String, availableTags: [Tag]) {
+        self.sourceTitle = initialSourceTitle
+        self.originalSourceTitle = initialSourceTitle
+        self.note = ""
+        self.selectedTags = []
+        self.quote = payload.quote
+        self.sourceKind = payload.source.kind
+        self.availableTags = availableTags
+    }
+
     var unselectedAvailableTags: [Tag] {
         let selectedNormalized = Set(selectedTags.compactMap { Tag.normalize($0)?.normalized })
         return availableTags.filter { !selectedNormalized.contains($0.normalizedName) }
@@ -130,6 +140,86 @@ public final class QuickNotePanelController: NSObject, NSWindowDelegate {
         onSave: @escaping (_ title: String, _ note: String, _ tags: [String]) -> Void
     ) {
         let newDraft = QuickNoteDraft(detail: detail, availableTags: availableTags)
+        presentDraft(newDraft, onSave: onSave)
+    }
+
+    public func presentPendingCapture(
+        _ payload: CapturedPayload,
+        initialSourceTitle: String,
+        availableTags: [Tag],
+        onSave: @escaping (_ title: String, _ note: String, _ tags: [String]) -> Void
+    ) {
+        let newDraft = QuickNoteDraft(
+            payload: payload,
+            initialSourceTitle: initialSourceTitle,
+            availableTags: availableTags
+        )
+        presentDraft(newDraft, onSave: onSave)
+    }
+
+    public func dismiss() {
+        guard !didFinish else {
+            panel?.orderOut(nil)
+            panel?.contentView = nil
+            return
+        }
+        didFinish = true
+        onSaveHandler = nil
+        draft = nil
+        panel?.orderOut(nil)
+        panel?.contentView = nil
+    }
+
+    public func windowWillClose(_ notification: Notification) {
+        didFinish = true
+        onSaveHandler = nil
+        draft = nil
+        panel?.contentView = nil
+    }
+
+    internal var isPresented: Bool {
+        !didFinish && draft != nil
+    }
+
+    internal var currentSourceTitle: String? {
+        draft?.sourceTitle
+    }
+
+    internal var currentQuote: String? {
+        draft?.quote
+    }
+
+    internal func updateDraft(
+        sourceTitle: String? = nil,
+        note: String? = nil,
+        selectedTags: [String]? = nil,
+        tagInput: String? = nil
+    ) {
+        guard !didFinish, let draft else { return }
+        if let sourceTitle {
+            draft.sourceTitle = sourceTitle
+        }
+        if let note {
+            draft.note = note
+        }
+        if let selectedTags {
+            draft.selectedTags = selectedTags
+        }
+        if let tagInput {
+            draft.tagInput = tagInput
+        }
+    }
+
+    internal func performSaveAction() {
+        commitSave()
+    }
+
+    // MARK: - Private Helpers
+
+    private func presentDraft(
+        _ newDraft: QuickNoteDraft,
+        onSave: @escaping (_ title: String, _ note: String, _ tags: [String]) -> Void
+    ) {
         draft = newDraft
         onSaveHandler = onSave
         didFinish = false
@@ -162,28 +252,6 @@ public final class QuickNotePanelController: NSObject, NSWindowDelegate {
         NSApp?.activate(ignoringOtherApps: true)
         targetPanel.makeKeyAndOrderFront(nil)
     }
-
-    public func dismiss() {
-        guard !didFinish else {
-            panel?.orderOut(nil)
-            panel?.contentView = nil
-            return
-        }
-        didFinish = true
-        onSaveHandler = nil
-        draft = nil
-        panel?.orderOut(nil)
-        panel?.contentView = nil
-    }
-
-    public func windowWillClose(_ notification: Notification) {
-        didFinish = true
-        onSaveHandler = nil
-        draft = nil
-        panel?.contentView = nil
-    }
-
-    // MARK: - Private Helpers
 
     private func commitSave() {
         guard !didFinish, let draft else { return }

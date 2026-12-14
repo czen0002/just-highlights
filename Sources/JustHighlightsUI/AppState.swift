@@ -50,6 +50,7 @@ public final class AppState: ObservableObject {
     private var onboardingWindowDelegate: OnboardingWindowDelegate?
     private var hasStarted = false
     private let startupErrorMessage: String?
+    private var pendingCaptureCommitTask: Task<Void, Never>?
 
     public init(
         repository: any HighlightRepository,
@@ -204,6 +205,9 @@ public final class AppState: ObservableObject {
             refreshLibraryState()
             openQuickNote(for: detail)
 
+        case .pendingNote(let payload):
+            openQuickNote(forPendingCapture: payload)
+
         case .duplicateSkipped:
             toastController.showNotice(NoticeMessage.duplicateSkipped, isError: false)
 
@@ -255,6 +259,32 @@ public final class AppState: ObservableObject {
                 tagNames: tagNames
             )
         }
+    }
+
+    public func openQuickNote(forPendingCapture payload: CapturedPayload) {
+        toastController.dismiss()
+        let initialSourceTitle = (try? repository.fetchSourceSummaries())?
+            .first(where: { $0.source.canonicalKey == payload.source.canonicalKey })?
+            .source.title ?? payload.source.title
+        let availableTags = (try? repository.fetchTagSummaries().map(\.tag)) ?? []
+
+        quickNoteController.presentPendingCapture(
+            payload,
+            initialSourceTitle: initialSourceTitle,
+            availableTags: availableTags
+        ) { [weak self] title, note, tagNames in
+            self?.commitPendingQuickNote(
+                payload: payload,
+                initialSourceTitle: initialSourceTitle,
+                newTitle: title,
+                note: note,
+                tagNames: tagNames
+            )
+        }
+    }
+
+    internal func waitForPendingCaptureCommit() async {
+        await pendingCaptureCommitTask?.value
     }
 
     public func undoCapturedHighlight(id: UUID) {
@@ -397,6 +427,36 @@ public final class AppState: ObservableObject {
         } catch {
             toastController.showNotice(error.localizedDescription, isError: true)
         }
+    }
+
+    private func commitPendingQuickNote(
+        payload: CapturedPayload,
+        initialSourceTitle: String,
+        newTitle: String,
+        note: String,
+        tagNames: [String]
+    ) {
+        let trimmedTitle = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let didEditSourceTitle = !trimmedTitle.isEmpty && trimmedTitle != initialSourceTitle
+        let previousTask = pendingCaptureCommitTask
+
+        let task = Task { @MainActor [weak self] in
+            await previousTask?.value
+            guard let self else { return }
+            do {
+                _ = try await self.coordinator.commitPendingCapture(
+                    payload,
+                    sourceTitle: trimmedTitle,
+                    note: note,
+                    tagNames: tagNames,
+                    didEditSourceTitle: didEditSourceTitle
+                )
+                self.refreshLibraryState()
+            } catch {
+                self.toastController.showNotice(error.localizedDescription, isError: true)
+            }
+        }
+        pendingCaptureCommitTask = task
     }
 }
 

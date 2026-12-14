@@ -30,6 +30,7 @@ public final class LiveFrontmostAppProvider: FrontmostAppProviding, Sendable {
 
 public enum CaptureEvent: Equatable, Sendable {
     case saved(HighlightDetail, mode: CaptureMode)
+    case pendingNote(CapturedPayload)
     case duplicateSkipped(quotePreview: String)
     case inProgressIgnored
     case emptySelection
@@ -129,6 +130,10 @@ public actor CaptureCoordinator {
             capturedAt: captureTime
         )
 
+        if mode == .withNote {
+            return .pendingNote(payload)
+        }
+
         do {
             let detail = try repository.saveCaptured(payload, note: "", tagNames: [])
             lastCapture = LastCapture(
@@ -141,6 +146,34 @@ public actor CaptureCoordinator {
         } catch {
             return .failure(error.localizedDescription)
         }
+    }
+
+    public func commitPendingCapture(
+        _ payload: CapturedPayload,
+        sourceTitle: String,
+        note: String,
+        tagNames: [String],
+        didEditSourceTitle: Bool
+    ) throws -> HighlightDetail {
+        let trimmedTitle = sourceTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        var payloadToSave = payload
+        if didEditSourceTitle && !trimmedTitle.isEmpty {
+            payloadToSave.source.title = trimmedTitle
+        }
+
+        var detail = try repository.saveCaptured(payloadToSave, note: note, tagNames: tagNames)
+        if didEditSourceTitle && !trimmedTitle.isEmpty && trimmedTitle != detail.source.title {
+            try repository.renameSource(id: detail.source.id, newTitle: trimmedTitle)
+            detail.source.title = trimmedTitle
+        }
+
+        lastCapture = LastCapture(
+            highlightID: detail.id,
+            canonicalKey: payload.source.canonicalKey,
+            quote: payload.quote,
+            timestamp: now()
+        )
+        return detail
     }
 
     public func undoCapturedHighlight(id: UUID) throws {
