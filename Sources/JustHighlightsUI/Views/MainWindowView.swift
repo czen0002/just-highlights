@@ -66,6 +66,34 @@ struct MainWindowContentView: View {
         }
     }
 
+    internal enum ToolbarExportMode: Equatable {
+        case single(SourceSummary)
+        case multiple([SourceSummary])
+        case all
+    }
+
+    internal static func toolbarExportMode(for vm: LibraryViewModel) -> ToolbarExportMode {
+        if let activeSource = vm.activeSourceSummary {
+            return .single(activeSource)
+        }
+        let selectedSources = vm.selectedSourceSummaries
+        if selectedSources.count > 1 {
+            return .multiple(selectedSources)
+        }
+        return .all
+    }
+
+    internal static func toolbarExportHelpText(for mode: ToolbarExportMode) -> String {
+        switch mode {
+        case .single:
+            return "导出当前来源为 Markdown"
+        case .multiple:
+            return "导出所选来源为 Markdown"
+        case .all:
+            return "导出全部来源为 Markdown"
+        }
+    }
+
     internal static func isErrorNotice(_ notice: String) -> Bool {
         LibraryViewModel.isErrorNotice(notice)
     }
@@ -154,9 +182,12 @@ struct MainWindowContentView: View {
             .help("切换列表 / 聚焦看板模式 (⌘2)")
 
             Button {
-                if let activeSource = vm.activeSourceSummary {
+                switch Self.toolbarExportMode(for: vm) {
+                case .single(let activeSource):
                     LibraryExportPanels.exportSource(activeSource.source, using: vm)
-                } else {
+                case .multiple(let selectedSources):
+                    LibraryExportPanels.exportSources(selectedSources, using: vm)
+                case .all:
                     LibraryExportPanels.exportAllSources(using: vm)
                 }
             } label: {
@@ -165,7 +196,7 @@ struct MainWindowContentView: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
-            .help(vm.activeSourceSummary != nil ? "导出当前来源为 Markdown" : "导出全部来源为 Markdown")
+            .help(Self.toolbarExportHelpText(for: Self.toolbarExportMode(for: vm)))
 
             if vm.viewMode == .list {
                 Button {

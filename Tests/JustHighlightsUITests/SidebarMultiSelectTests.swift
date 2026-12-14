@@ -400,6 +400,75 @@ struct SidebarMultiSelectTests {
         #expect(failureNotice.autoDismissDuration == nil)
     }
 
+    // MARK: - MainWindowView Toolbar Export Routing & SidebarView Construction
+
+    @Test("MainWindowContentView toolbar export mode and help text match active filter")
+    func mainWindowExportModeAndHelpTextMatchActiveFilter() throws {
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let sourceA = makeCapturedSource(title: "Alpha Toolbar", key: "web:https://example.com/toolbar-a")
+        let sourceB = makeCapturedSource(title: "Beta Toolbar", key: "web:https://example.com/toolbar-b")
+
+        let hA = try repo.saveCaptured(
+            CapturedPayload(quote: "Quote A", source: sourceA, capturedAt: Date(timeIntervalSince1970: 100)),
+            note: "",
+            tagNames: ["swift"]
+        )
+        let hB = try repo.saveCaptured(
+            CapturedPayload(quote: "Quote B", source: sourceB, capturedAt: Date(timeIntervalSince1970: 200)),
+            note: "",
+            tagNames: []
+        )
+
+        let aID = hA.source.id
+        let bID = hB.source.id
+
+        let vm = LibraryViewModel(repository: repo)
+        vm.reload()
+
+        let summaryA = try #require(vm.sources.first(where: { $0.id == aID }))
+        let tagID = try #require(vm.tags.first(where: { $0.tag.name == "swift" })?.id)
+
+        // .all -> .all
+        vm.filter = .all
+        vm.reload()
+        let allMode = MainWindowContentView.toolbarExportMode(for: vm)
+        #expect(allMode == .all)
+        #expect(MainWindowContentView.toolbarExportHelpText(for: allMode) == "导出全部来源为 Markdown")
+
+        // .unannotated -> .all
+        vm.filter = .unannotated
+        vm.reload()
+        let unannotatedMode = MainWindowContentView.toolbarExportMode(for: vm)
+        #expect(unannotatedMode == .all)
+        #expect(MainWindowContentView.toolbarExportHelpText(for: unannotatedMode) == "导出全部来源为 Markdown")
+
+        // .tag -> .all
+        vm.filter = .tag(tagID)
+        vm.reload()
+        let tagMode = MainWindowContentView.toolbarExportMode(for: vm)
+        #expect(tagMode == .all)
+        #expect(MainWindowContentView.toolbarExportHelpText(for: tagMode) == "导出全部来源为 Markdown")
+
+        // .source(aID) -> .single(summaryA)
+        vm.filter = .source(aID)
+        vm.reload()
+        let singleMode = MainWindowContentView.toolbarExportMode(for: vm)
+        #expect(singleMode == .single(summaryA))
+        #expect(MainWindowContentView.toolbarExportHelpText(for: singleMode) == "导出当前来源为 Markdown")
+
+        // .sources([aID, bID]) -> .multiple(selectedSourceSummaries)
+        vm.filter = .sources([aID, bID])
+        vm.reload()
+        let multiMode = MainWindowContentView.toolbarExportMode(for: vm)
+        #expect(vm.selectedSourceSummaries.count == 2)
+        #expect(multiMode == .multiple(vm.selectedSourceSummaries))
+        #expect(MainWindowContentView.toolbarExportHelpText(for: multiMode) == "导出所选来源为 Markdown")
+
+        // SidebarView constructs cleanly under multi-source filter state
+        let sidebar = SidebarView(vm: vm)
+        _ = sidebar.body
+    }
+
     // MARK: - Helpers
 
     private func makeSummary(title: String, count: Int, updatedAt: TimeInterval) -> SourceSummary {
