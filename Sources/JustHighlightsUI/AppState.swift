@@ -252,12 +252,13 @@ public final class AppState: ObservableObject {
         quickNoteController.present(
             for: latestDetail,
             availableTags: availableTags
-        ) { [weak self] title, note, tagNames in
+        ) { [weak self] title, note, tagNames, mode in
             self?.saveQuickNote(
                 for: latestDetail,
                 newTitle: title,
                 note: note,
-                tagNames: tagNames
+                tagNames: tagNames,
+                openAfterSave: mode == .saveAndOpen
             )
         }
     }
@@ -273,13 +274,14 @@ public final class AppState: ObservableObject {
             payload,
             initialSourceTitle: initialSourceTitle,
             availableTags: availableTags
-        ) { [weak self] title, note, tagNames in
+        ) { [weak self] title, note, tagNames, mode in
             self?.commitPendingQuickNote(
                 payload: payload,
                 initialSourceTitle: initialSourceTitle,
                 newTitle: title,
                 note: note,
-                tagNames: tagNames
+                tagNames: tagNames,
+                openAfterSave: mode == .saveAndOpen
             )
         }
     }
@@ -408,7 +410,8 @@ public final class AppState: ObservableObject {
         for detail: HighlightDetail,
         newTitle: String,
         note: String,
-        tagNames: [String]
+        tagNames: [String],
+        openAfterSave: Bool
     ) {
         do {
             let latest = try repository.fetchHighlight(id: detail.id) ?? detail
@@ -419,12 +422,23 @@ public final class AppState: ObservableObject {
                 tagNames: tagNames
             )
 
+            var renameError: Error?
             let trimmedTitle = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmedTitle.isEmpty && trimmedTitle != latest.source.title {
-                try repository.renameSource(id: latest.source.id, newTitle: trimmedTitle)
+                do {
+                    try repository.renameSource(id: latest.source.id, newTitle: trimmedTitle)
+                } catch {
+                    renameError = error
+                }
             }
 
             refreshLibraryState()
+            if openAfterSave {
+                openAndFocusHighlight(id: latest.id)
+            }
+            if let renameError {
+                toastController.showNotice(renameError.localizedDescription, isError: true)
+            }
         } catch {
             toastController.showNotice(error.localizedDescription, isError: true)
         }
@@ -435,7 +449,8 @@ public final class AppState: ObservableObject {
         initialSourceTitle: String,
         newTitle: String,
         note: String,
-        tagNames: [String]
+        tagNames: [String],
+        openAfterSave: Bool
     ) {
         let trimmedTitle = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedInitialTitle = initialSourceTitle.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -454,7 +469,7 @@ public final class AppState: ObservableObject {
                 }
             }
             do {
-                _ = try await self.coordinator.commitPendingCapture(
+                let saved = try await self.coordinator.commitPendingCapture(
                     payload,
                     sourceTitle: trimmedTitle,
                     note: note,
@@ -462,10 +477,16 @@ public final class AppState: ObservableObject {
                     didEditSourceTitle: didEditSourceTitle
                 )
                 self.refreshLibraryState()
+                if openAfterSave {
+                    self.openAndFocusHighlight(id: saved.id)
+                }
             } catch let error as PendingCaptureCommitError {
                 switch error {
-                case .sourceRenameFailed:
+                case .sourceRenameFailed(let detail, _):
                     self.refreshLibraryState()
+                    if openAfterSave {
+                        self.openAndFocusHighlight(id: detail.id)
+                    }
                     self.toastController.showNotice(error.localizedDescription, isError: true)
                 }
             } catch {

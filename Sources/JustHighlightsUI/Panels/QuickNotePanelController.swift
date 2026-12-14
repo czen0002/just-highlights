@@ -2,8 +2,20 @@ import AppKit
 import CoreModel
 import SwiftUI
 
+public enum QuickNoteSaveMode: Equatable, Sendable {
+    case saveOnly
+    case saveAndOpen
+}
+
+internal enum QuickNoteKeyAction: Equatable, Sendable {
+    case cancel
+    case saveOnly
+    case saveAndOpen
+}
+
 private final class QuickNotePanel: NSPanel {
     var onSaveShortcut: (() -> Void)?
+    var onSaveAndOpenShortcut: (() -> Void)?
     var onCancelShortcut: (() -> Void)?
 
     init(contentRect: NSRect) {
@@ -35,17 +47,22 @@ private final class QuickNotePanel: NSPanel {
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.type == .keyDown {
-            let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
-            if event.keyCode == 53 && flags.isEmpty {
-                if let inputClient = firstResponder as? NSTextInputClient, inputClient.hasMarkedText() {
-                    return false
+            let hasMarkedText = (firstResponder as? NSTextInputClient)?.hasMarkedText() ?? false
+            if let action = QuickNotePanelController.resolveKeyAction(
+                keyCode: event.keyCode,
+                modifierFlags: event.modifierFlags,
+                hasMarkedText: hasMarkedText
+            ) {
+                switch action {
+                case .cancel:
+                    onCancelShortcut?()
+                case .saveOnly:
+                    makeFirstResponder(nil)
+                    onSaveShortcut?()
+                case .saveAndOpen:
+                    makeFirstResponder(nil)
+                    onSaveAndOpenShortcut?()
                 }
-                onCancelShortcut?()
-                return true
-            }
-            if (event.keyCode == 36 || event.keyCode == 76) && flags == .command {
-                makeFirstResponder(nil)
-                onSaveShortcut?()
                 return true
             }
         }
@@ -123,11 +140,29 @@ private final class QuickNoteDraft: ObservableObject {
 
 @MainActor
 public final class QuickNotePanelController: NSObject, NSWindowDelegate {
-    private static let panelSize = NSSize(width: 420, height: 280)
+    private static let panelSize = NSSize(width: 460, height: 280)
+
+    internal static func resolveKeyAction(
+        keyCode: UInt16,
+        modifierFlags: NSEvent.ModifierFlags,
+        hasMarkedText: Bool
+    ) -> QuickNoteKeyAction? {
+        let flags = modifierFlags.intersection([.command, .option, .control, .shift])
+        if keyCode == 53 && flags.isEmpty {
+            return hasMarkedText ? nil : .cancel
+        }
+        if (keyCode == 36 || keyCode == 76) && flags == .command {
+            return .saveOnly
+        }
+        if (keyCode == 36 || keyCode == 76) && flags == [.command, .shift] {
+            return .saveAndOpen
+        }
+        return nil
+    }
 
     private var panel: QuickNotePanel?
     private var draft: QuickNoteDraft?
-    private var onSaveHandler: ((_ title: String, _ note: String, _ tags: [String]) -> Void)?
+    private var onSaveHandler: ((_ title: String, _ note: String, _ tags: [String], _ mode: QuickNoteSaveMode) -> Void)?
     private var didFinish = false
 
     public override init() {
@@ -137,7 +172,7 @@ public final class QuickNotePanelController: NSObject, NSWindowDelegate {
     public func present(
         for detail: HighlightDetail,
         availableTags: [Tag],
-        onSave: @escaping (_ title: String, _ note: String, _ tags: [String]) -> Void
+        onSave: @escaping (_ title: String, _ note: String, _ tags: [String], _ mode: QuickNoteSaveMode) -> Void
     ) {
         let newDraft = QuickNoteDraft(detail: detail, availableTags: availableTags)
         presentDraft(newDraft, onSave: onSave)
@@ -147,7 +182,7 @@ public final class QuickNotePanelController: NSObject, NSWindowDelegate {
         _ payload: CapturedPayload,
         initialSourceTitle: String,
         availableTags: [Tag],
-        onSave: @escaping (_ title: String, _ note: String, _ tags: [String]) -> Void
+        onSave: @escaping (_ title: String, _ note: String, _ tags: [String], _ mode: QuickNoteSaveMode) -> Void
     ) {
         let newDraft = QuickNoteDraft(
             payload: payload,
@@ -211,14 +246,18 @@ public final class QuickNotePanelController: NSObject, NSWindowDelegate {
     }
 
     internal func performSaveAction() {
-        commitSave()
+        commitSave(mode: .saveOnly)
+    }
+
+    internal func performSaveAndOpenAction() {
+        commitSave(mode: .saveAndOpen)
     }
 
     // MARK: - Private Helpers
 
     private func presentDraft(
         _ newDraft: QuickNoteDraft,
-        onSave: @escaping (_ title: String, _ note: String, _ tags: [String]) -> Void
+        onSave: @escaping (_ title: String, _ note: String, _ tags: [String], _ mode: QuickNoteSaveMode) -> Void
     ) {
         draft = newDraft
         onSaveHandler = onSave
@@ -228,7 +267,10 @@ public final class QuickNotePanelController: NSObject, NSWindowDelegate {
 
         let targetPanel = ensurePanel()
         targetPanel.onSaveShortcut = { [weak self] in
-            self?.commitSave()
+            self?.commitSave(mode: .saveOnly)
+        }
+        targetPanel.onSaveAndOpenShortcut = { [weak self] in
+            self?.commitSave(mode: .saveAndOpen)
         }
         targetPanel.onCancelShortcut = { [weak self] in
             self?.dismiss()
@@ -237,7 +279,10 @@ public final class QuickNotePanelController: NSObject, NSWindowDelegate {
         let rootView = QuickNoteContentView(
             draft: newDraft,
             onSave: { [weak self] in
-                self?.commitSave()
+                self?.commitSave(mode: .saveOnly)
+            },
+            onSaveAndOpen: { [weak self] in
+                self?.commitSave(mode: .saveAndOpen)
             },
             onCancel: { [weak self] in
                 self?.dismiss()
@@ -253,7 +298,7 @@ public final class QuickNotePanelController: NSObject, NSWindowDelegate {
         targetPanel.makeKeyAndOrderFront(nil)
     }
 
-    private func commitSave() {
+    private func commitSave(mode: QuickNoteSaveMode) {
         guard !didFinish, let draft else { return }
         panel?.makeFirstResponder(nil)
         didFinish = true
@@ -263,7 +308,7 @@ public final class QuickNotePanelController: NSObject, NSWindowDelegate {
         self.draft = nil
         panel?.orderOut(nil)
         panel?.contentView = nil
-        handler?(payload.title, payload.note, payload.tags)
+        handler?(payload.title, payload.note, payload.tags, mode)
     }
 
     private func ensurePanel() -> QuickNotePanel {
@@ -296,6 +341,7 @@ public final class QuickNotePanelController: NSObject, NSWindowDelegate {
 private struct QuickNoteContentView: View {
     @ObservedObject var draft: QuickNoteDraft
     let onSave: () -> Void
+    let onSaveAndOpen: () -> Void
     let onCancel: () -> Void
 
     @FocusState private var isNoteFocused: Bool
@@ -311,7 +357,7 @@ private struct QuickNoteContentView: View {
         .padding(.horizontal, 14)
         .padding(.top, 26)
         .padding(.bottom, 12)
-        .frame(width: 420, height: 280)
+        .frame(width: 460, height: 280)
         .onAppear {
             DispatchQueue.main.async {
                 isNoteFocused = true
@@ -440,7 +486,7 @@ private struct QuickNoteContentView: View {
 
     private var footerRow: some View {
         HStack {
-            Text("Esc 取消 · ⌘↩ 保存")
+            Text("Esc 取消 · ⌘↩ 保存 · ⇧⌘↩ 查看")
                 .font(.system(size: 11))
                 .foregroundStyle(.tertiary)
 
@@ -449,6 +495,11 @@ private struct QuickNoteContentView: View {
             Button("取消", action: onCancel)
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+
+            Button("保存并查看", action: onSaveAndOpen)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("保存并在主窗口查看该高亮 (⇧⌘↩)")
 
             Button("保存", action: onSave)
                 .buttonStyle(.borderedProminent)
