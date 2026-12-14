@@ -184,11 +184,77 @@ struct QuickNoteCancelTests {
         #expect(highlights[0].highlight.quote == "Silently saved quote")
     }
 
+    @Test("saveCaptured failure during pending capture save does not mutate library state and shows error notice")
+    func saveCapturedFailureShowsErrorNoticeWithoutRefreshingLibrary() async throws {
+        var failingRepo: FailingQuickNoteRepository?
+        let env = try makeTestEnv(
+            extractedText: "Quote that fails to save",
+            repositoryOverride: { base in
+                let repo = FailingQuickNoteRepository(inner: base, shouldFailSave: true, shouldFailRename: false)
+                failingRepo = repo
+                return repo
+            }
+        )
+        defer { env.cleanup() }
+        _ = failingRepo
+
+        let initialRevision = env.appState.libraryRevision
+
+        await env.appState.triggerCapture(mode: .withNote)
+        env.appState.quickNoteController.updateDraft(note: "Unsaved note")
+        env.appState.quickNoteController.performSaveAction()
+        await env.appState.waitForPendingCaptureCommit()
+
+        #expect(env.appState.libraryRevision == initialRevision)
+        #expect(env.appState.recentHighlights.isEmpty)
+        #expect(try env.repo.fetchCounts().all == 0)
+        let notice = try #require(env.appState.toastController.lastNotice)
+        #expect(notice.isError == true)
+        #expect(notice.message.contains("Simulated save failure"))
+    }
+
+    @Test("renameSource failure after saveCaptured still refreshes library state and shows error notice")
+    func renameSourceFailureAfterSaveStillRefreshesLibraryAndShowsErrorNotice() async throws {
+        var failingRepo: FailingQuickNoteRepository?
+        let env = try makeTestEnv(
+            extractedText: "Seed quote",
+            repositoryOverride: { base in
+                let repo = FailingQuickNoteRepository(inner: base, shouldFailSave: false, shouldFailRename: false)
+                failingRepo = repo
+                return repo
+            }
+        )
+        defer { env.cleanup() }
+
+        await env.appState.triggerCapture(mode: .silent)
+        let revisionAfterSeed = env.appState.libraryRevision
+        #expect(try env.repo.fetchCounts().all == 1)
+
+        failingRepo?.setShouldFailRename(true)
+        env.clock.advance(by: 10)
+        env.extractor.setText("Saved quote whose source rename fails")
+
+        await env.appState.triggerCapture(mode: .withNote)
+        env.appState.quickNoteController.updateDraft(
+            sourceTitle: "New Title That Fails Rename",
+            note: "Persisted note"
+        )
+        env.appState.quickNoteController.performSaveAction()
+        await env.appState.waitForPendingCaptureCommit()
+
+        #expect(try env.repo.fetchCounts().all == 2)
+        #expect(env.appState.libraryRevision == revisionAfterSeed + 1)
+        #expect(env.appState.recentHighlights.contains { $0.highlight.quote == "Saved quote whose source rename fails" })
+        let notice = try #require(env.appState.toastController.lastNotice)
+        #expect(notice.isError == true)
+        #expect(notice.message.contains("Simulated rename failure"))
+    }
+
     // MARK: - Test Harness
 
     private struct TestEnv {
         let appState: AppState
-        let repo: SQLiteHighlightRepository
+        let repo: any HighlightRepository
         let extractor: QuickNoteSpyTextExtractor
         let sourceResolver: QuickNoteStubSourceResolver
         let clock: QuickNoteTestClock
@@ -205,10 +271,12 @@ struct QuickNoteCancelTests {
             appName: "Safari",
             appBundleID: "com.apple.Safari",
             canonicalKey: "web:https://example.com/post"
-        )
+        ),
+        repositoryOverride: ((any HighlightRepository) -> any HighlightRepository)? = nil
     ) throws -> TestEnv {
         let dbManager = try DatabaseManager.openInMemory()
-        let repo = SQLiteHighlightRepository(dbWriter: dbManager.dbWriter)
+        let baseRepo = SQLiteHighlightRepository(dbWriter: dbManager.dbWriter)
+        let repo = repositoryOverride?(baseRepo) ?? baseRepo
         let suiteName = "justhighlights.tests.quicknotecancel.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         let settings = AppSettings(defaults: defaults)
@@ -318,4 +386,132 @@ private final class QuickNoteTestClock: Sendable {
 
 private struct QuickNoteStubHotkeyService: HotkeyServicing, Sendable {
     @MainActor func register(onTrigger: @escaping @Sendable (CaptureMode) -> Void) {}
+}
+
+private enum FailingQuickNoteRepositoryError: LocalizedError {
+    case saveFailed
+    case renameFailed
+
+    var errorDescription: String? {
+        switch self {
+        case .saveFailed:
+            return "Simulated save failure"
+        case .renameFailed:
+            return "Simulated rename failure"
+        }
+    }
+}
+
+private final class FailingQuickNoteRepository: HighlightRepository, Sendable {
+    private let inner: any HighlightRepository
+    private let shouldFailSave: OSAllocatedUnfairLock<Bool>
+    private let shouldFailRename: OSAllocatedUnfairLock<Bool>
+
+    init(inner: any HighlightRepository, shouldFailSave: Bool, shouldFailRename: Bool) {
+        self.inner = inner
+        self.shouldFailSave = OSAllocatedUnfairLock(initialState: shouldFailSave)
+        self.shouldFailRename = OSAllocatedUnfairLock(initialState: shouldFailRename)
+    }
+
+    func setShouldFailSave(_ fail: Bool) {
+        shouldFailSave.withLock { $0 = fail }
+    }
+
+    func setShouldFailRename(_ fail: Bool) {
+        shouldFailRename.withLock { $0 = fail }
+    }
+
+    func saveCaptured(_ payload: CapturedPayload, note: String, tagNames: [String]) throws -> HighlightDetail {
+        if shouldFailSave.withLock({ $0 }) {
+            throw FailingQuickNoteRepositoryError.saveFailed
+        }
+        return try inner.saveCaptured(payload, note: note, tagNames: tagNames)
+    }
+
+    func fetchHighlights(filter: HighlightFilter, searchQuery: String) throws -> [HighlightDetail] {
+        try inner.fetchHighlights(filter: filter, searchQuery: searchQuery)
+    }
+
+    func fetchHighlight(id: UUID) throws -> HighlightDetail? {
+        try inner.fetchHighlight(id: id)
+    }
+
+    func fetchRecentHighlights(limit: Int) throws -> [HighlightDetail] {
+        try inner.fetchRecentHighlights(limit: limit)
+    }
+
+    func updateHighlight(id: UUID, quote: String, note: String, tagNames: [String]) throws -> HighlightDetail {
+        try inner.updateHighlight(id: id, quote: quote, note: note, tagNames: tagNames)
+    }
+
+    func deleteHighlight(id: UUID) throws {
+        try inner.deleteHighlight(id: id)
+    }
+
+    func deleteHighlights(ids: Set<UUID>) throws {
+        try inner.deleteHighlights(ids: ids)
+    }
+
+    func deleteHighlightAndPruneEmptySource(id: UUID) throws {
+        try inner.deleteHighlightAndPruneEmptySource(id: id)
+    }
+
+    func fetchSourceSummaries() throws -> [SourceSummary] {
+        try inner.fetchSourceSummaries()
+    }
+
+    func fetchTagSummaries() throws -> [TagSummary] {
+        try inner.fetchTagSummaries()
+    }
+
+    func fetchCounts() throws -> (all: Int, unannotated: Int) {
+        try inner.fetchCounts()
+    }
+
+    func renameSource(id: UUID, newTitle: String) throws {
+        if shouldFailRename.withLock({ $0 }) {
+            throw FailingQuickNoteRepositoryError.renameFailed
+        }
+        try inner.renameSource(id: id, newTitle: newTitle)
+    }
+
+    func updateSourceMetadata(id: UUID, title: String, url: String?, filePath: String?) throws {
+        try inner.updateSourceMetadata(id: id, title: title, url: url, filePath: filePath)
+    }
+
+    func resolveLocalFile(sourceID: UUID) throws -> LocalFileResolution {
+        try inner.resolveLocalFile(sourceID: sourceID)
+    }
+
+    func relocateSourceFile(id: UUID, newPath: String) throws -> Source {
+        try inner.relocateSourceFile(id: id, newPath: newPath)
+    }
+
+    func mergeSources(from sourceID: UUID, into targetSourceID: UUID) throws {
+        try inner.mergeSources(from: sourceID, into: targetSourceID)
+    }
+
+    func mergeSources(from sourceIDs: Set<UUID>, into targetSourceID: UUID) throws {
+        try inner.mergeSources(from: sourceIDs, into: targetSourceID)
+    }
+
+    func deleteSource(id: UUID) throws {
+        try inner.deleteSource(id: id)
+    }
+
+    func deleteSources(ids: Set<UUID>) throws {
+        try inner.deleteSources(ids: ids)
+    }
+
+    func mergeHighlightsDrag(targetID: UUID, droppedID: UUID) throws -> (merged: HighlightDetail, snapshot: HighlightMergeSnapshot) {
+        try inner.mergeHighlightsDrag(targetID: targetID, droppedID: droppedID)
+    }
+
+    func mergeHighlightsSelection(ids: [UUID]) throws -> (merged: HighlightDetail, snapshot: HighlightMergeSnapshot) {
+        try inner.mergeHighlightsSelection(ids: ids)
+    }
+
+    func restoreMergeSnapshot(_ snapshot: HighlightMergeSnapshot) throws -> [HighlightDetail] {
+        try inner.restoreMergeSnapshot(snapshot)
+    }
 }

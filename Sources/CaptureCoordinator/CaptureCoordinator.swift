@@ -38,6 +38,17 @@ public enum CaptureEvent: Equatable, Sendable {
     case failure(String)
 }
 
+public enum PendingCaptureCommitError: Error, LocalizedError, Sendable {
+    case sourceRenameFailed(detail: HighlightDetail, underlying: any Error)
+
+    public var errorDescription: String? {
+        switch self {
+        case .sourceRenameFailed(_, let underlying):
+            return underlying.localizedDescription
+        }
+    }
+}
+
 public actor CaptureCoordinator {
     public static let duplicateWindowSeconds: TimeInterval = 3.0
     private static let quotePreviewMaxLength = 80
@@ -162,17 +173,22 @@ public actor CaptureCoordinator {
         }
 
         var detail = try repository.saveCaptured(payloadToSave, note: note, tagNames: tagNames)
-        if didEditSourceTitle && !trimmedTitle.isEmpty && trimmedTitle != detail.source.title {
-            try repository.renameSource(id: detail.source.id, newTitle: trimmedTitle)
-            detail.source.title = trimmedTitle
-        }
-
         lastCapture = LastCapture(
             highlightID: detail.id,
             canonicalKey: payload.source.canonicalKey,
             quote: payload.quote,
             timestamp: now()
         )
+
+        if didEditSourceTitle && !trimmedTitle.isEmpty && trimmedTitle != detail.source.title {
+            do {
+                try repository.renameSource(id: detail.source.id, newTitle: trimmedTitle)
+                detail.source.title = trimmedTitle
+            } catch {
+                throw PendingCaptureCommitError.sourceRenameFailed(detail: detail, underlying: error)
+            }
+        }
+
         return detail
     }
 

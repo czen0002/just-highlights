@@ -40,6 +40,7 @@ public final class ToastPanelController {
     private static let screenMargin: CGFloat = 16
 
     internal private(set) var activeAutoDismissDuration: TimeInterval = ToastPanelController.autoDismissDuration
+    internal private(set) var lastNotice: (message: String, isError: Bool)?
 
     private var panel: NonActivatingToastPanel?
     private var dismissTask: Task<Void, Never>?
@@ -59,6 +60,7 @@ public final class ToastPanelController {
     ) {
         let token = UUID()
         clearActiveActions()
+        lastNotice = nil
         activeOpenAction = onOpen
         activeAnnotateAction = onAnnotate
         activeUndoAction = onUndo
@@ -91,6 +93,7 @@ public final class ToastPanelController {
     ) {
         let token = UUID()
         clearActiveActions()
+        lastNotice = (message: message, isError: isError)
         if let onTap {
             activeOpenAction = onTap
         }
@@ -111,6 +114,7 @@ public final class ToastPanelController {
 
     public func dismiss() {
         clearActiveActions()
+        lastNotice = nil
         dismissTask?.cancel()
         dismissTask = nil
         currentToken = nil

@@ -51,6 +51,7 @@ public final class AppState: ObservableObject {
     private var hasStarted = false
     private let startupErrorMessage: String?
     private var pendingCaptureCommitTask: Task<Void, Never>?
+    private var pendingCaptureCommitToken: UUID?
 
     public init(
         repository: any HighlightRepository,
@@ -437,12 +438,21 @@ public final class AppState: ObservableObject {
         tagNames: [String]
     ) {
         let trimmedTitle = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        let didEditSourceTitle = !trimmedTitle.isEmpty && trimmedTitle != initialSourceTitle
+        let normalizedInitialTitle = initialSourceTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let didEditSourceTitle = !trimmedTitle.isEmpty && trimmedTitle != normalizedInitialTitle
+        let token = UUID()
+        pendingCaptureCommitToken = token
         let previousTask = pendingCaptureCommitTask
 
         let task = Task { @MainActor [weak self] in
             await previousTask?.value
             guard let self else { return }
+            defer {
+                if self.pendingCaptureCommitToken == token {
+                    self.pendingCaptureCommitTask = nil
+                    self.pendingCaptureCommitToken = nil
+                }
+            }
             do {
                 _ = try await self.coordinator.commitPendingCapture(
                     payload,
@@ -452,6 +462,12 @@ public final class AppState: ObservableObject {
                     didEditSourceTitle: didEditSourceTitle
                 )
                 self.refreshLibraryState()
+            } catch let error as PendingCaptureCommitError {
+                switch error {
+                case .sourceRenameFailed:
+                    self.refreshLibraryState()
+                    self.toastController.showNotice(error.localizedDescription, isError: true)
+                }
             } catch {
                 self.toastController.showNotice(error.localizedDescription, isError: true)
             }

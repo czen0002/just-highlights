@@ -102,11 +102,14 @@ private final class StubSettings: CaptureSettingsProviding, Sendable {
 
 private enum MockRepositoryError: LocalizedError {
     case diskFull
+    case renameFailed
 
     var errorDescription: String? {
         switch self {
         case .diskFull:
             return "Simulated disk full error"
+        case .renameFailed:
+            return "Simulated rename source error"
         }
     }
 }
@@ -114,14 +117,24 @@ private enum MockRepositoryError: LocalizedError {
 private final class FailingSaveRepository: HighlightRepository, Sendable {
     private let inner: any HighlightRepository
     private let shouldFailSave: OSAllocatedUnfairLock<Bool>
+    private let shouldFailRename: OSAllocatedUnfairLock<Bool>
 
-    init(inner: any HighlightRepository, shouldFailSave: Bool = true) {
+    init(
+        inner: any HighlightRepository,
+        shouldFailSave: Bool = true,
+        shouldFailRename: Bool = false
+    ) {
         self.inner = inner
         self.shouldFailSave = OSAllocatedUnfairLock(initialState: shouldFailSave)
+        self.shouldFailRename = OSAllocatedUnfairLock(initialState: shouldFailRename)
     }
 
     func setShouldFailSave(_ fail: Bool) {
         shouldFailSave.withLock { $0 = fail }
+    }
+
+    func setShouldFailRename(_ fail: Bool) {
+        shouldFailRename.withLock { $0 = fail }
     }
 
     func saveCaptured(_ payload: CapturedPayload, note: String, tagNames: [String]) throws -> HighlightDetail {
@@ -172,6 +185,9 @@ private final class FailingSaveRepository: HighlightRepository, Sendable {
     }
 
     func renameSource(id: UUID, newTitle: String) throws {
+        if shouldFailRename.withLock({ $0 }) {
+            throw MockRepositoryError.renameFailed
+        }
         try inner.renameSource(id: id, newTitle: newTitle)
     }
 
@@ -756,6 +772,111 @@ struct CaptureCoordinatorTests {
         #expect(fetchedSources.count == 1)
         #expect(fetchedSources[0].source.title == "Renamed Existing Source")
         #expect(try env.repo.fetchCounts().all == 3)
+    }
+
+    @Test("commitPendingCapture throws without updating dedup state when saveCaptured fails")
+    func commitPendingCaptureSaveFailureDoesNotPopulateDedupState() async throws {
+        let env = try TestCaptureEnv(
+            axTrusted: true,
+            extractedText: "Fail on save",
+            repositoryOverride: { base in
+                FailingSaveRepository(inner: base, shouldFailSave: true)
+            }
+        )
+
+        let event = await env.coordinator.handleCapture(mode: .withNote)
+        guard case .pendingNote(let payload) = event else {
+            Issue.record("Expected .pendingNote")
+            return
+        }
+
+        do {
+            _ = try await env.coordinator.commitPendingCapture(
+                payload,
+                sourceTitle: payload.source.title,
+                note: "Note",
+                tagNames: [],
+                didEditSourceTitle: false
+            )
+            Issue.record("Expected commitPendingCapture to throw when saveCaptured fails")
+        } catch {
+            #expect(error.localizedDescription.contains("Simulated disk full error"))
+        }
+
+        #expect(try env.repo.fetchCounts().all == 0)
+
+        env.advanceClock(by: 0.5)
+        let retryEvent = await env.coordinator.handleCapture(mode: .withNote)
+        guard case .pendingNote = retryEvent else {
+            Issue.record("Expected retry within 3s not to be deduped after saveCaptured failure")
+            return
+        }
+    }
+
+    @Test("commitPendingCapture updates dedup state and keeps saved highlight when renameSource fails")
+    func commitPendingCaptureRenameFailureKeepsSavedHighlightAndUpdatesDedup() async throws {
+        var wrapper: FailingSaveRepository?
+        let env = try TestCaptureEnv(
+            axTrusted: true,
+            extractedText: "Seed quote",
+            repositoryOverride: { base in
+                let repo = FailingSaveRepository(inner: base, shouldFailSave: false, shouldFailRename: false)
+                wrapper = repo
+                return repo
+            }
+        )
+
+        // Seed existing source first
+        let seedEvent = await env.coordinator.handleCapture(mode: .silent)
+        guard case .saved(let seeded, .silent) = seedEvent else {
+            Issue.record("Expected seed .saved")
+            return
+        }
+
+        wrapper?.setShouldFailRename(true)
+        env.advanceClock(by: 5.0)
+        env.extractor.setText("Saved despite rename failure")
+
+        let pendingEvent = await env.coordinator.handleCapture(mode: .withNote)
+        guard case .pendingNote(let payload) = pendingEvent else {
+            Issue.record("Expected .pendingNote")
+            return
+        }
+
+        do {
+            _ = try await env.coordinator.commitPendingCapture(
+                payload,
+                sourceTitle: "Will Fail Rename",
+                note: "Important note",
+                tagNames: ["TagA"],
+                didEditSourceTitle: true
+            )
+            Issue.record("Expected commitPendingCapture to throw when renameSource fails")
+        } catch let error as PendingCaptureCommitError {
+            switch error {
+            case .sourceRenameFailed(let detail, let underlying):
+                #expect(detail.highlight.quote == "Saved despite rename failure")
+                #expect(detail.source.title == seeded.source.title)
+                #expect(underlying.localizedDescription.contains("Simulated rename source error"))
+                #expect(error.localizedDescription.contains("Simulated rename source error"))
+            }
+        } catch {
+            Issue.record("Expected PendingCaptureCommitError.sourceRenameFailed, got \(error)")
+        }
+
+        // Highlight was persisted and original source title preserved
+        #expect(try env.repo.fetchCounts().all == 2)
+        let summaries = try env.repo.fetchSourceSummaries()
+        #expect(summaries.count == 1)
+        #expect(summaries[0].source.title == seeded.source.title)
+
+        // Dedup state must reflect the persisted highlight
+        env.advanceClock(by: 0.5)
+        let duplicateEvent = await env.coordinator.handleCapture(mode: .withNote)
+        guard case .duplicateSkipped = duplicateEvent else {
+            Issue.record("Expected .duplicateSkipped within 3s when highlight was already persisted before renameSource failed")
+            return
+        }
     }
 }
 
