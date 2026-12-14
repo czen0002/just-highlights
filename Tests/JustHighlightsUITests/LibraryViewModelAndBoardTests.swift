@@ -829,8 +829,16 @@ private struct FailingDeleteRepository: HighlightRepository, Sendable {
         try inner.mergeSources(from: sourceID, into: targetSourceID)
     }
 
+    func mergeSources(from sourceIDs: Set<UUID>, into targetSourceID: UUID) throws {
+        try inner.mergeSources(from: sourceIDs, into: targetSourceID)
+    }
+
     func deleteSource(id: UUID) throws {
         try inner.deleteSource(id: id)
+    }
+
+    func deleteSources(ids: Set<UUID>) throws {
+        try inner.deleteSources(ids: ids)
     }
 
     func mergeHighlightsDrag(targetID: UUID, droppedID: UUID) throws -> (merged: HighlightDetail, snapshot: HighlightMergeSnapshot) {
@@ -921,8 +929,16 @@ private struct FailingFetchHighlightRepository: HighlightRepository, Sendable {
         try inner.mergeSources(from: sourceID, into: targetSourceID)
     }
 
+    func mergeSources(from sourceIDs: Set<UUID>, into targetSourceID: UUID) throws {
+        try inner.mergeSources(from: sourceIDs, into: targetSourceID)
+    }
+
     func deleteSource(id: UUID) throws {
         try inner.deleteSource(id: id)
+    }
+
+    func deleteSources(ids: Set<UUID>) throws {
+        try inner.deleteSources(ids: ids)
     }
 
     func mergeHighlightsDrag(targetID: UUID, droppedID: UUID) throws -> (merged: HighlightDetail, snapshot: HighlightMergeSnapshot) {

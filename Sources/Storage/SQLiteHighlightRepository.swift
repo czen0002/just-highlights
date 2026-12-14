@@ -80,6 +80,21 @@ public final class SQLiteHighlightRepository: HighlightRepository, Sendable {
             case .source(let sourceID):
                 clauses.append("h.source_id = ?")
                 arguments.append(sourceID.uuidString)
+            case .sources(let sourceIDs):
+                if sourceIDs.isEmpty {
+                    return []
+                }
+                if sourceIDs.count == 1, let onlyID = sourceIDs.first {
+                    clauses.append("h.source_id = ?")
+                    arguments.append(onlyID.uuidString)
+                } else {
+                    let sortedIDs = sourceIDs.map(\.uuidString).sorted()
+                    let placeholders = Array(repeating: "?", count: sortedIDs.count).joined(separator: ", ")
+                    clauses.append("h.source_id IN (\(placeholders))")
+                    for id in sortedIDs {
+                        arguments.append(id)
+                    }
+                }
             case .tag(let tagID):
                 clauses.append("""
                     EXISTS (
@@ -624,40 +639,88 @@ public final class SQLiteHighlightRepository: HighlightRepository, Sendable {
     }
 
     public func mergeSources(from sourceID: UUID, into targetSourceID: UUID) throws {
+        try mergeSources(from: [sourceID], into: targetSourceID)
+    }
+
+    public func mergeSources(from sourceIDs: Set<UUID>, into targetSourceID: UUID) throws {
         try dbWriter.write { db in
             guard let targetSource = try fetchSource(db, id: targetSourceID) else {
                 throw StorageError.sourceNotFound(targetSourceID)
             }
-            if sourceID == targetSourceID {
+            let movingIDs = sourceIDs.subtracting([targetSourceID])
+            guard !movingIDs.isEmpty else {
                 return
             }
-            guard try fetchSource(db, id: sourceID) != nil else {
-                throw StorageError.sourceNotFound(sourceID)
+
+            let sortedMovingIDs = movingIDs.sorted { $0.uuidString < $1.uuidString }
+            for movingID in sortedMovingIDs {
+                guard try fetchSource(db, id: movingID) != nil else {
+                    throw StorageError.sourceNotFound(movingID)
+                }
+            }
+
+            let rawMovingIDs = sortedMovingIDs.map(\.uuidString)
+            let chunkSize = 500
+            var startIndex = 0
+            while startIndex < rawMovingIDs.count {
+                let endIndex = min(startIndex + chunkSize, rawMovingIDs.count)
+                let chunk = Array(rawMovingIDs[startIndex..<endIndex])
+                let placeholders = Array(repeating: "?", count: chunk.count).joined(separator: ", ")
+
+                var updateArguments: [any DatabaseValueConvertible] = [targetSourceID.uuidString]
+                updateArguments.append(contentsOf: chunk)
+                try db.execute(
+                    sql: "UPDATE highlights SET source_id = ? WHERE source_id IN (\(placeholders))",
+                    arguments: StatementArguments(updateArguments)
+                )
+
+                try db.execute(
+                    sql: "DELETE FROM sources WHERE id IN (\(placeholders))",
+                    arguments: StatementArguments(chunk)
+                )
+                startIndex = endIndex
             }
 
             try db.execute(
-                sql: "UPDATE highlights SET source_id = ? WHERE source_id = ?",
-                arguments: [targetSourceID.uuidString, sourceID.uuidString]
-            )
-            try db.execute(
                 sql: "UPDATE sources SET updated_at = ? WHERE id = ?",
                 arguments: [Date().timeIntervalSince1970, targetSourceID.uuidString]
-            )
-            try db.execute(
-                sql: "DELETE FROM sources WHERE id = ?",
-                arguments: [sourceID.uuidString]
             )
             try refreshFTSForSource(db, sourceID: targetSourceID, sourceTitle: targetSource.title)
         }
     }
 
     public func deleteSource(id: UUID) throws {
+        try deleteSources(ids: [id])
+    }
+
+    public func deleteSources(ids: Set<UUID>) throws {
+        guard !ids.isEmpty else {
+            return
+        }
+        let rawIDs = ids.map(\.uuidString).sorted()
+        let chunkSize = 500
         try dbWriter.write { db in
-            try deleteFTSForSource(db, sourceID: id)
-            try db.execute(
-                sql: "DELETE FROM sources WHERE id = ?",
-                arguments: [id.uuidString]
-            )
+            var startIndex = 0
+            while startIndex < rawIDs.count {
+                let endIndex = min(startIndex + chunkSize, rawIDs.count)
+                let chunk = Array(rawIDs[startIndex..<endIndex])
+                let placeholders = Array(repeating: "?", count: chunk.count).joined(separator: ", ")
+                let arguments = StatementArguments(chunk)
+                try db.execute(
+                    sql: """
+                    DELETE FROM highlights_fts
+                    WHERE highlight_id IN (
+                        SELECT id FROM highlights WHERE source_id IN (\(placeholders))
+                    )
+                    """,
+                    arguments: arguments
+                )
+                try db.execute(
+                    sql: "DELETE FROM sources WHERE id IN (\(placeholders))",
+                    arguments: arguments
+                )
+                startIndex = endIndex
+            }
             try cleanupOrphanTags(db)
         }
     }

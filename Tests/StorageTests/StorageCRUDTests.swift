@@ -447,4 +447,332 @@ struct StorageCRUDTests {
         }
         #expect(ftsIDs == Set(expectedRemaining.map(\.uuidString)))
     }
+
+    @Test("fetchHighlights supports multi-source filter, empty sources, search combination, and HighlightFilter helpers")
+    func fetchHighlightsSupportsMultiSourceFilterAndEmptySources() throws {
+        let db = try DatabaseManager.openInMemory()
+        let repo = SQLiteHighlightRepository(dbWriter: db.dbWriter)
+
+        let sA = CapturedSource(
+            kind: .web,
+            title: "Source A",
+            url: "https://a.example.com",
+            filePath: nil,
+            appName: "Safari",
+            appBundleID: "com.apple.Safari",
+            canonicalKey: "web:https://a.example.com"
+        )
+        let sB = CapturedSource(
+            kind: .web,
+            title: "Source B",
+            url: "https://b.example.com",
+            filePath: nil,
+            appName: "Safari",
+            appBundleID: "com.apple.Safari",
+            canonicalKey: "web:https://b.example.com"
+        )
+        let sC = CapturedSource(
+            kind: .web,
+            title: "Source C",
+            url: "https://c.example.com",
+            filePath: nil,
+            appName: "Safari",
+            appBundleID: "com.apple.Safari",
+            canonicalKey: "web:https://c.example.com"
+        )
+
+        let hA1 = try repo.saveCaptured(
+            CapturedPayload(quote: "Alpha sharedkeyword entry", source: sA, capturedAt: Date(timeIntervalSince1970: 100)),
+            note: "",
+            tagNames: []
+        )
+        let hB = try repo.saveCaptured(
+            CapturedPayload(quote: "Beta unique entry", source: sB, capturedAt: Date(timeIntervalSince1970: 200)),
+            note: "",
+            tagNames: []
+        )
+        let hC = try repo.saveCaptured(
+            CapturedPayload(quote: "Gamma sharedkeyword entry", source: sC, capturedAt: Date(timeIntervalSince1970: 250)),
+            note: "",
+            tagNames: []
+        )
+        let hA2 = try repo.saveCaptured(
+            CapturedPayload(quote: "Alpha newer entry", source: sA, capturedAt: Date(timeIntervalSince1970: 300)),
+            note: "",
+            tagNames: []
+        )
+
+        let aID = hA1.source.id
+        let bID = hB.source.id
+        let cID = hC.source.id
+
+        #expect(HighlightFilter.forSources([]) == .all)
+        #expect(HighlightFilter.forSources([aID]) == .source(aID))
+        #expect(HighlightFilter.forSources([aID, bID]) == .sources([aID, bID]))
+
+        #expect(HighlightFilter.all.selectedSourceIDs.isEmpty)
+        #expect(HighlightFilter.unannotated.selectedSourceIDs.isEmpty)
+        #expect(HighlightFilter.tag(UUID()).selectedSourceIDs.isEmpty)
+        #expect(HighlightFilter.source(aID).selectedSourceIDs == [aID])
+        #expect(HighlightFilter.sources([aID, bID]).selectedSourceIDs == [aID, bID])
+        #expect(HighlightFilter.sources([]).selectedSourceIDs.isEmpty)
+
+        // Multi-source union returns A and B highlights ordered by created_at DESC, id DESC
+        let abHighlights = try repo.fetchHighlights(filter: .sources([aID, bID]), searchQuery: "")
+        #expect(abHighlights.map(\.id) == [hA2.id, hB.id, hA1.id])
+
+        // Single-element .sources([cID]) also works cleanly
+        let singleViaSources = try repo.fetchHighlights(filter: .sources([cID]), searchQuery: "")
+        #expect(singleViaSources.map(\.id) == [hC.id])
+
+        // Multi-source combined with FTS5 search excludes matches from C
+        let searched = try repo.fetchHighlights(filter: .sources([aID, bID]), searchQuery: "sharedkeyword")
+        #expect(searched.map(\.id) == [hA1.id])
+
+        // Empty .sources([]) returns []
+        let emptyResult = try repo.fetchHighlights(filter: .sources([]), searchQuery: "")
+        #expect(emptyResult.isEmpty)
+    }
+
+    @Test("deleteSources deletes multiple sources in one transaction, clears FTS5, prunes orphan tags, and is idempotent")
+    func batchDeleteSourcesTransactionsFTSAndOrphanTags() throws {
+        let db = try DatabaseManager.openInMemory()
+        let repo = SQLiteHighlightRepository(dbWriter: db.dbWriter)
+
+        let sA = CapturedSource(
+            kind: .web,
+            title: "Alpha Source",
+            url: "https://alpha.example.com",
+            filePath: nil,
+            appName: "Safari",
+            appBundleID: "com.apple.Safari",
+            canonicalKey: "web:https://alpha.example.com"
+        )
+        let sB = CapturedSource(
+            kind: .pdf,
+            title: "Beta Source",
+            url: nil,
+            filePath: "/tmp/beta.pdf",
+            appName: "Preview",
+            appBundleID: "com.apple.Preview",
+            canonicalKey: "file:/tmp/beta.pdf"
+        )
+        let sC = CapturedSource(
+            kind: .app,
+            title: "Gamma Source",
+            url: nil,
+            filePath: nil,
+            appName: "Notes",
+            appBundleID: "com.apple.Notes",
+            canonicalKey: "app:com.apple.Notes:Gamma Source"
+        )
+
+        let hA = try repo.saveCaptured(
+            CapturedPayload(quote: "AlphaOnlyPhrase", source: sA, capturedAt: Date(timeIntervalSince1970: 10)),
+            note: "",
+            tagNames: ["onlyA", "shared"]
+        )
+        let hB = try repo.saveCaptured(
+            CapturedPayload(quote: "BetaOnlyPhrase", source: sB, capturedAt: Date(timeIntervalSince1970: 20)),
+            note: "",
+            tagNames: ["onlyB"]
+        )
+        let hC = try repo.saveCaptured(
+            CapturedPayload(quote: "GammaSurvivorPhrase", source: sC, capturedAt: Date(timeIntervalSince1970: 30)),
+            note: "Keep",
+            tagNames: ["shared"]
+        )
+
+        // Empty set is a safe no-op
+        try repo.deleteSources(ids: [])
+        #expect(try repo.fetchSourceSummaries().count == 3)
+        #expect(try repo.fetchCounts().all == 3)
+
+        // Delete A, B, and a nonexistent ID
+        try repo.deleteSources(ids: [hA.source.id, hB.source.id, UUID()])
+
+        let remainingSources = try repo.fetchSourceSummaries()
+        #expect(remainingSources.map(\.id) == [hC.source.id])
+
+        let remainingHighlights = try repo.fetchHighlights(filter: .all, searchQuery: "")
+        #expect(remainingHighlights.map(\.id) == [hC.id])
+
+        let remainingTags = try repo.fetchTagSummaries()
+        #expect(remainingTags.map(\.tag.normalizedName) == ["shared"])
+        #expect(remainingTags[0].highlightCount == 1)
+
+        // FTS5 search reflects deleted and surviving sources
+        #expect(try repo.fetchHighlights(filter: .all, searchQuery: "AlphaOnlyPhrase").isEmpty)
+        #expect(try repo.fetchHighlights(filter: .all, searchQuery: "BetaOnlyPhrase").isEmpty)
+        #expect(try repo.fetchHighlights(filter: .all, searchQuery: "GammaSurvivorPhrase").map(\.id) == [hC.id])
+
+        let ftsIDs: Set<String> = try db.dbWriter.read { db in
+            Set(try String.fetchAll(db, sql: "SELECT highlight_id FROM highlights_fts"))
+        }
+        #expect(ftsIDs == [hC.id.uuidString])
+    }
+
+    @Test("deleteSources chunks batches larger than 500 source IDs cleanly in one transaction")
+    func batchDeleteSourcesChunksOver500IDs() throws {
+        let db = try DatabaseManager.openInMemory()
+        let repo = SQLiteHighlightRepository(dbWriter: db.dbWriter)
+
+        var sourceIDs: [UUID] = []
+        var highlightIDs: [UUID] = []
+        sourceIDs.reserveCapacity(505)
+        highlightIDs.reserveCapacity(505)
+
+        for index in 0..<505 {
+            let src = CapturedSource(
+                kind: .web,
+                title: "Bulk Source \(index)",
+                url: "https://bulk.example.com/\(index)",
+                filePath: nil,
+                appName: "Safari",
+                appBundleID: "com.apple.Safari",
+                canonicalKey: "web:https://bulk.example.com/\(index)"
+            )
+            let saved = try repo.saveCaptured(
+                CapturedPayload(
+                    quote: "BulkSourceToken\(index)",
+                    source: src,
+                    capturedAt: Date(timeIntervalSince1970: TimeInterval(index))
+                ),
+                note: "",
+                tagNames: []
+            )
+            sourceIDs.append(saved.source.id)
+            highlightIDs.append(saved.id)
+        }
+
+        let idsToDelete = Set(sourceIDs.prefix(503))
+        let expectedRemainingSourceIDs = Set(sourceIDs.suffix(2))
+        let expectedRemainingHighlightIDs = Set(highlightIDs.suffix(2))
+
+        try repo.deleteSources(ids: idsToDelete)
+
+        let remainingSources = try repo.fetchSourceSummaries()
+        #expect(Set(remainingSources.map(\.id)) == expectedRemainingSourceIDs)
+
+        let remainingHighlights = try repo.fetchHighlights(filter: .all, searchQuery: "")
+        #expect(Set(remainingHighlights.map(\.id)) == expectedRemainingHighlightIDs)
+
+        // Verify FTS finds remaining and excludes deleted
+        #expect(try repo.fetchHighlights(filter: .all, searchQuery: "BulkSourceToken0").isEmpty)
+        #expect(try repo.fetchHighlights(filter: .all, searchQuery: "BulkSourceToken502").isEmpty)
+        #expect(try repo.fetchHighlights(filter: .all, searchQuery: "BulkSourceToken503").count == 1)
+        #expect(try repo.fetchHighlights(filter: .all, searchQuery: "BulkSourceToken504").count == 1)
+
+        let ftsIDs: Set<String> = try db.dbWriter.read { db in
+            Set(try String.fetchAll(db, sql: "SELECT highlight_id FROM highlights_fts"))
+        }
+        #expect(ftsIDs == Set(expectedRemainingHighlightIDs.map(\.uuidString)))
+    }
+
+    @Test("mergeSources(from:into:) moves highlights, refreshes FTS5, validates inputs, and rolls back atomically")
+    func batchMergeSourcesMovesHighlightsUpdatesFTSAndValidatesInputs() throws {
+        let db = try DatabaseManager.openInMemory()
+        let repo = SQLiteHighlightRepository(dbWriter: db.dbWriter)
+
+        let sA = CapturedSource(
+            kind: .web,
+            title: "Alpha Source",
+            url: "https://alpha.example.com",
+            filePath: nil,
+            appName: "Safari",
+            appBundleID: "com.apple.Safari",
+            canonicalKey: "web:https://alpha.example.com"
+        )
+        let sB = CapturedSource(
+            kind: .web,
+            title: "Beta Source",
+            url: "https://beta.example.com",
+            filePath: nil,
+            appName: "Safari",
+            appBundleID: "com.apple.Safari",
+            canonicalKey: "web:https://beta.example.com"
+        )
+        let sC = CapturedSource(
+            kind: .web,
+            title: "Gamma Source",
+            url: "https://gamma.example.com",
+            filePath: nil,
+            appName: "Safari",
+            appBundleID: "com.apple.Safari",
+            canonicalKey: "web:https://gamma.example.com"
+        )
+
+        let hA = try repo.saveCaptured(
+            CapturedPayload(quote: "firstPassage", source: sA, capturedAt: Date(timeIntervalSince1970: 10)),
+            note: "",
+            tagNames: []
+        )
+        let hB = try repo.saveCaptured(
+            CapturedPayload(quote: "secondPassage", source: sB, capturedAt: Date(timeIntervalSince1970: 20)),
+            note: "",
+            tagNames: []
+        )
+        let hC = try repo.saveCaptured(
+            CapturedPayload(quote: "thirdPassage", source: sC, capturedAt: Date(timeIntervalSince1970: 30)),
+            note: "",
+            tagNames: []
+        )
+
+        let aID = hA.source.id
+        let bID = hB.source.id
+        let cID = hC.source.id
+        let missingID = UUID()
+
+        // Atomic rollback: mixing an existing source with a missing source must throw and leave everything untouched
+        #expect(throws: StorageError.sourceNotFound(missingID)) {
+            try repo.mergeSources(from: [aID, missingID], into: cID)
+        }
+        #expect(try repo.fetchSourceSummaries().count == 3)
+        #expect(try repo.fetchHighlight(id: hA.id)?.source.id == aID)
+        #expect(try repo.fetchHighlights(filter: .all, searchQuery: "Alpha Source").map(\.id) == [hA.id])
+
+        // Missing target throws even when from == [missingID] or from == []
+        #expect(throws: StorageError.sourceNotFound(missingID)) {
+            try repo.mergeSources(from: [missingID], into: missingID)
+        }
+        #expect(throws: StorageError.sourceNotFound(missingID)) {
+            try repo.mergeSources(from: [], into: missingID)
+        }
+
+        // Self-only merge and empty-source merge into existing target are safe no-ops
+        try repo.mergeSources(from: [cID], into: cID)
+        try repo.mergeSources(from: [], into: cID)
+        #expect(try repo.fetchSourceSummaries().count == 3)
+
+        // Batch merge {A, B, C} -> C
+        try repo.mergeSources(from: [aID, bID, cID], into: cID)
+
+        let summaries = try repo.fetchSourceSummaries()
+        #expect(summaries.count == 1)
+        #expect(summaries[0].id == cID)
+        #expect(summaries[0].highlightCount == 3)
+
+        let allHighlights = try repo.fetchHighlights(filter: .all, searchQuery: "")
+        #expect(Set(allHighlights.map(\.id)) == [hA.id, hB.id, hC.id])
+        #expect(allHighlights.allSatisfy { $0.source.id == cID })
+
+        // FTS5 source_title updated for all migrated highlights with no stale rows
+        let gammaMatches = try repo.fetchHighlights(filter: .all, searchQuery: "Gamma Source")
+        #expect(Set(gammaMatches.map(\.id)) == [hA.id, hB.id, hC.id])
+        #expect(try repo.fetchHighlights(filter: .all, searchQuery: "Alpha Source").isEmpty)
+        #expect(try repo.fetchHighlights(filter: .all, searchQuery: "Beta Source").isEmpty)
+
+        let ftsSourceTitles: [String: String] = try db.dbWriter.read { db in
+            let rows = try Row.fetchAll(db, sql: "SELECT highlight_id, source_title FROM highlights_fts")
+            var map: [String: String] = [:]
+            for row in rows {
+                map[row["highlight_id"]] = row["source_title"]
+            }
+            return map
+        }
+        #expect(ftsSourceTitles.count == 3)
+        #expect(ftsSourceTitles[hA.id.uuidString] == "Gamma Source")
+        #expect(ftsSourceTitles[hB.id.uuidString] == "Gamma Source")
+        #expect(ftsSourceTitles[hC.id.uuidString] == "Gamma Source")
+    }
 }

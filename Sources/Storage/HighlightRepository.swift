@@ -29,7 +29,30 @@ public enum HighlightFilter: Hashable, Sendable {
     case all
     case unannotated
     case source(UUID)
+    case sources(Set<UUID>)
     case tag(UUID)
+
+    public static func forSources(_ ids: Set<UUID>) -> HighlightFilter {
+        switch ids.count {
+        case 0:
+            return .all
+        case 1:
+            return .source(ids.first!)
+        default:
+            return .sources(ids)
+        }
+    }
+
+    public var selectedSourceIDs: Set<UUID> {
+        switch self {
+        case .source(let id):
+            return [id]
+        case .sources(let ids):
+            return ids
+        case .all, .unannotated, .tag:
+            return []
+        }
+    }
 }
 
 public enum LocalFileResolution: Equatable, Sendable {
@@ -85,7 +108,9 @@ public protocol HighlightRepository: Sendable {
     func resolveLocalFile(sourceID: UUID) throws -> LocalFileResolution
     func relocateSourceFile(id: UUID, newPath: String) throws -> Source
     func mergeSources(from sourceID: UUID, into targetSourceID: UUID) throws
+    func mergeSources(from sourceIDs: Set<UUID>, into targetSourceID: UUID) throws
     func deleteSource(id: UUID) throws
+    func deleteSources(ids: Set<UUID>) throws
     func mergeHighlightsDrag(targetID: UUID, droppedID: UUID) throws -> (merged: HighlightDetail, snapshot: HighlightMergeSnapshot)
     func mergeHighlightsSelection(ids: [UUID]) throws -> (merged: HighlightDetail, snapshot: HighlightMergeSnapshot)
     func restoreMergeSnapshot(_ snapshot: HighlightMergeSnapshot) throws -> [HighlightDetail]

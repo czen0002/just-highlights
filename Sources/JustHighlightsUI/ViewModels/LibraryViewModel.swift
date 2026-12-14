@@ -147,6 +147,8 @@ public final class LibraryViewModel: ObservableObject {
             return "无批注"
         case .source(let sourceID):
             return sources.first(where: { $0.id == sourceID })?.source.title ?? "来源"
+        case .sources(let sourceIDs):
+            return "已选 \(sourceIDs.count) 个来源"
         case .tag(let tagID):
             if let tag = tags.first(where: { $0.id == tagID })?.tag {
                 return "#\(tag.name)"

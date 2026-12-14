@@ -280,4 +280,89 @@ struct StorageMergeAndExportTests {
         let joined = try urls.map { try String(contentsOf: $0, encoding: .utf8) }.joined()
         #expect(joined.contains("> Upper") && joined.contains("> Lower"))
     }
+
+    @Test("ExportService.exportSources writes only selected subset with safe deduplicated filenames")
+    func exportSourcesWritesOnlySelectedSubsetWithSafeDeduplicatedFileNames() throws {
+        let db = try DatabaseManager.openInMemory()
+        let repo = SQLiteHighlightRepository(dbWriter: db.dbWriter)
+
+        let sA = CapturedSource(
+            kind: .web,
+            title: "Same Title",
+            url: "https://same-a.example.com",
+            filePath: nil,
+            appName: "Safari",
+            appBundleID: "com.apple.Safari",
+            canonicalKey: "web:https://same-a.example.com"
+        )
+        let sB = CapturedSource(
+            kind: .web,
+            title: "Same Title",
+            url: "https://same-b.example.com",
+            filePath: nil,
+            appName: "Safari",
+            appBundleID: "com.apple.Safari",
+            canonicalKey: "web:https://same-b.example.com"
+        )
+        let sC = CapturedSource(
+            kind: .web,
+            title: "Excluded Title",
+            url: "https://excluded.example.com",
+            filePath: nil,
+            appName: "Safari",
+            appBundleID: "com.apple.Safari",
+            canonicalKey: "web:https://excluded.example.com"
+        )
+
+        let hA = try repo.saveCaptured(
+            CapturedPayload(quote: "Quote from A", source: sA, capturedAt: Date(timeIntervalSince1970: 100)),
+            note: "",
+            tagNames: []
+        )
+        let hB = try repo.saveCaptured(
+            CapturedPayload(quote: "Quote from B", source: sB, capturedAt: Date(timeIntervalSince1970: 200)),
+            note: "",
+            tagNames: []
+        )
+        _ = try repo.saveCaptured(
+            CapturedPayload(quote: "Quote from Excluded C", source: sC, capturedAt: Date(timeIntervalSince1970: 300)),
+            note: "",
+            tagNames: []
+        )
+
+        let baseDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("jh-subset-export-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: baseDir) }
+
+        // Empty set returns [] and does not create directory
+        let emptyDir = baseDir.appendingPathComponent("empty", isDirectory: true)
+        let emptyURLs = try ExportService.exportSources([], from: repo, to: emptyDir)
+        #expect(emptyURLs.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: emptyDir.path(percentEncoded: false)))
+
+        // Nonexistent IDs only returns [] and does not create directory
+        let missingOnlyDir = baseDir.appendingPathComponent("missing-only", isDirectory: true)
+        let missingOnlyURLs = try ExportService.exportSources([UUID()], from: repo, to: missingOnlyDir)
+        #expect(missingOnlyURLs.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: missingOnlyDir.path(percentEncoded: false)))
+
+        // Selected subset {A, B, nonexistent} writes 2 deduplicated .md files and excludes C
+        let outDir = baseDir.appendingPathComponent("selected", isDirectory: true)
+        let urls = try ExportService.exportSources([hA.source.id, hB.source.id, UUID()], from: repo, to: outDir)
+        #expect(urls.count == 2)
+        #expect(Set(urls.map { $0.lastPathComponent.lowercased() }).count == 2)
+        for url in urls {
+            #expect(url.pathExtension == "md")
+            #expect(url.deletingLastPathComponent().standardizedFileURL == outDir.standardizedFileURL)
+        }
+
+        let fileContents = try urls.map { try String(contentsOf: $0, encoding: .utf8) }
+        for content in fileContents {
+            #expect(!content.contains("Excluded Title"))
+            #expect(!content.contains("Quote from Excluded C"))
+        }
+        let joined = fileContents.joined(separator: "\n")
+        #expect(joined.contains("> Quote from A"))
+        #expect(joined.contains("> Quote from B"))
+    }
 }

@@ -39,6 +39,48 @@ public enum ExportService {
         )
 
         let summaries = try repo.fetchSourceSummaries()
+        return try exportSummaries(
+            summaries,
+            from: repo,
+            to: directoryURL,
+            exportedAt: exportedAt
+        )
+    }
+
+    public static func exportSources(
+        _ sourceIDs: Set<UUID>,
+        from repo: any HighlightRepository,
+        to directoryURL: URL,
+        exportedAt: Date = Date()
+    ) throws -> [URL] {
+        guard !sourceIDs.isEmpty else {
+            return []
+        }
+
+        let summaries = try repo.fetchSourceSummaries().filter { sourceIDs.contains($0.id) }
+        guard !summaries.isEmpty else {
+            return []
+        }
+
+        try FileManager.default.createDirectory(
+            at: directoryURL,
+            withIntermediateDirectories: true
+        )
+
+        return try exportSummaries(
+            summaries,
+            from: repo,
+            to: directoryURL,
+            exportedAt: exportedAt
+        )
+    }
+
+    private static func exportSummaries(
+        _ summaries: [SourceSummary],
+        from repo: any HighlightRepository,
+        to directoryURL: URL,
+        exportedAt: Date
+    ) throws -> [URL] {
         var usedFileNames: Set<String> = []
         var exportedURLs: [URL] = []
         exportedURLs.reserveCapacity(summaries.count)
