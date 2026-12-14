@@ -26,6 +26,43 @@ public struct HighlightScrollRequest: Equatable, Sendable {
     }
 }
 
+public enum ExportOpenTarget: Equatable, Sendable {
+    case file(URL)
+    case directory(URL)
+
+    public var url: URL {
+        switch self {
+        case .file(let url), .directory(let url):
+            return url
+        }
+    }
+}
+
+public struct LibraryBannerNotice: Equatable, Sendable {
+    public let id: UUID
+    public let message: String
+    public let subtitle: String?
+    public let isError: Bool
+    public let autoDismissDuration: TimeInterval?
+    public let openTarget: ExportOpenTarget?
+
+    public init(
+        id: UUID = UUID(),
+        message: String,
+        subtitle: String? = nil,
+        isError: Bool,
+        autoDismissDuration: TimeInterval? = nil,
+        openTarget: ExportOpenTarget? = nil
+    ) {
+        self.id = id
+        self.message = message
+        self.subtitle = subtitle
+        self.isError = isError
+        self.autoDismissDuration = autoDismissDuration
+        self.openTarget = openTarget
+    }
+}
+
 extension Color {
     static let justHighlightsAmber = Color(
         red: 0xD9 / 255.0,
@@ -61,7 +98,25 @@ public final class LibraryViewModel: ObservableObject {
     @Published public var selectedHighlightIDs: Set<UUID> = []
     @Published public private(set) var scrollRequest: HighlightScrollRequest?
     @Published public private(set) var sourceFileStatuses: [UUID: SourceLocalFileStatus] = [:]
-    @Published public var bannerNotice: String?
+    @Published public private(set) var pendingNotice: LibraryBannerNotice?
+
+    public var bannerNotice: String? {
+        get { pendingNotice?.message }
+        set {
+            if let message = newValue {
+                pendingNotice = LibraryBannerNotice(
+                    message: message,
+                    isError: Self.isErrorNotice(message)
+                )
+            } else {
+                pendingNotice = nil
+            }
+        }
+    }
+
+    internal static func isErrorNotice(_ notice: String) -> Bool {
+        !(notice.hasPrefix("已导出") || notice.hasPrefix("已更新"))
+    }
 
     public var primarySelectedHighlight: HighlightDetail? {
         guard selectedHighlightIDs.count == 1, let id = selectedHighlightIDs.first else {
@@ -276,7 +331,12 @@ public final class LibraryViewModel: ObservableObject {
     }
 
     public func dismissBanner() {
-        bannerNotice = nil
+        pendingNotice = nil
+    }
+
+    public func consumePendingNotice(id noticeID: UUID) {
+        guard pendingNotice?.id == noticeID else { return }
+        pendingNotice = nil
     }
 
     // MARK: - Highlight Editing & Deletion
@@ -560,7 +620,13 @@ public final class LibraryViewModel: ObservableObject {
     public func exportSource(_ sourceID: UUID, to fileURL: URL) {
         do {
             try ExportService.exportSource(sourceID, from: repository, to: fileURL)
-            bannerNotice = "已导出 \(fileURL.lastPathComponent)"
+            pendingNotice = LibraryBannerNotice(
+                message: "已导出 \(fileURL.lastPathComponent)",
+                subtitle: "点击打开文件",
+                isError: false,
+                autoDismissDuration: ToastPanelController.exportNoticeAutoDismissDuration,
+                openTarget: .file(fileURL)
+            )
         } catch {
             bannerNotice = "导出失败：\(error.localizedDescription)"
         }
@@ -571,11 +637,56 @@ public final class LibraryViewModel: ObservableObject {
             let exportedURLs = try ExportService.exportAllSources(from: repository, to: directoryURL)
             if exportedURLs.isEmpty {
                 bannerNotice = "当前没有可导出的来源"
+            } else if exportedURLs.count == 1 {
+                pendingNotice = LibraryBannerNotice(
+                    message: "已导出 1 个 Markdown 文件",
+                    subtitle: "点击打开文件",
+                    isError: false,
+                    autoDismissDuration: ToastPanelController.exportNoticeAutoDismissDuration,
+                    openTarget: .file(exportedURLs[0])
+                )
             } else {
-                bannerNotice = "已导出 \(exportedURLs.count) 个 Markdown 文件"
+                pendingNotice = LibraryBannerNotice(
+                    message: "已导出 \(exportedURLs.count) 个 Markdown 文件",
+                    subtitle: "点击打开文件夹",
+                    isError: false,
+                    autoDismissDuration: ToastPanelController.exportNoticeAutoDismissDuration,
+                    openTarget: .directory(directoryURL)
+                )
             }
         } catch {
             bannerNotice = "导出失败：\(error.localizedDescription)"
+        }
+    }
+
+    @discardableResult
+    public func openExportedTarget(_ target: ExportOpenTarget) -> Bool {
+        var isDirectory: ObjCBool = false
+        let exists = FileManager.default.fileExists(
+            atPath: target.url.path(percentEncoded: false),
+            isDirectory: &isDirectory
+        )
+        switch target {
+        case .file(let url):
+            guard exists && !isDirectory.boolValue else {
+                pendingNotice = LibraryBannerNotice(
+                    message: "无法打开导出文件：文件不存在",
+                    isError: true
+                )
+                return false
+            }
+            onOpenURL(url)
+            return true
+        case .directory(let url):
+            guard exists && isDirectory.boolValue else {
+                pendingNotice = LibraryBannerNotice(
+                    message: "无法打开导出文件夹：文件夹不存在",
+                    isError: true
+                )
+                return false
+            }
+            onOpenURL(url)
+            return true
         }
     }
 

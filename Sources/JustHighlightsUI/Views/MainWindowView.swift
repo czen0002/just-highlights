@@ -45,7 +45,7 @@ struct MainWindowContentView: View {
         .onAppear {
             vm.reload()
             applyPendingHighlightFocusIfNeeded()
-            forwardBannerNoticeIfNeeded(vm.bannerNotice)
+            forwardPendingNoticeIfNeeded(vm.pendingNotice)
         }
         .onChange(of: appState.libraryRevision) { _, newRevision in
             if revisionBridge.shouldReload(for: newRevision) {
@@ -61,13 +61,32 @@ struct MainWindowContentView: View {
         .onChange(of: vm.searchQuery) { _, _ in
             vm.reload()
         }
-        .onChange(of: vm.bannerNotice) { _, newNotice in
-            forwardBannerNoticeIfNeeded(newNotice)
+        .onChange(of: vm.pendingNotice) { _, newNotice in
+            forwardPendingNoticeIfNeeded(newNotice)
         }
     }
 
     internal static func isErrorNotice(_ notice: String) -> Bool {
-        !(notice.hasPrefix("已导出") || notice.hasPrefix("已更新"))
+        LibraryViewModel.isErrorNotice(notice)
+    }
+
+    internal static func forwardNotice(
+        _ notice: LibraryBannerNotice,
+        to toastController: ToastPanelController,
+        onOpenTarget: @escaping @MainActor (ExportOpenTarget) -> Void
+    ) {
+        let onTap: (() -> Void)? = notice.openTarget.map { target in
+            {
+                onOpenTarget(target)
+            }
+        }
+        toastController.showNotice(
+            notice.message,
+            isError: notice.isError,
+            subtitle: notice.subtitle,
+            autoDismissDuration: notice.autoDismissDuration,
+            onTap: onTap
+        )
     }
 
     private func applyPendingHighlightFocusIfNeeded() {
@@ -76,11 +95,12 @@ struct MainWindowContentView: View {
         _ = vm.focusHighlight(id: request.highlightID)
     }
 
-    private func forwardBannerNoticeIfNeeded(_ notice: String?) {
+    private func forwardPendingNoticeIfNeeded(_ notice: LibraryBannerNotice?) {
         guard let notice else { return }
-        let isError = Self.isErrorNotice(notice)
-        appState.toastController.showNotice(notice, isError: isError)
-        vm.dismissBanner()
+        vm.consumePendingNotice(id: notice.id)
+        Self.forwardNotice(notice, to: appState.toastController) { target in
+            _ = vm.openExportedTarget(target)
+        }
     }
 
     // MARK: - Middle Pane
