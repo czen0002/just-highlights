@@ -333,3 +333,29 @@
   * 合入 `main` 前完成版本号与 `DEVLOG.md` 更新，随后快进合入 `main` 并清理临时 worktree 与功能分支。
   * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**154 / 154 全部通过**（`CoreModelTests` 18、`StorageTests` 39、`CaptureEngineTests` 33、`CaptureCoordinatorTests` 18、`JustHighlightsUITests` 46），零项目 Swift 编译警告。
   * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.5.0` build `11`），并通过 `codesign --verify --deep --strict`。
+
+
+---
+
+## v1.6.0 功能迭代记录（2026-12-14）
+
+### 新增：导出 Markdown 后点击右上角提示浮窗直接打开导出文件或文件夹（`4d6c7fc`、`3bf9ab0`、`e6fc3ac`、`0aec184`、`405a177`）
+
+* **背景与目标**：此前在主窗口（工具栏「Export MD」或侧边栏来源右键）导出 Markdown 后，右上角仅弹出静态提示浮窗（2.5 秒后自动消失，点击无响应）。本次新增导出提示浮窗整卡点击直达能力：单来源导出或批量导出仅 1 个文件时，点击浮窗直接调用 macOS 系统默认关联的 `.md` 应用打开导出的 Markdown 文件；批量导出 2 个及以上文件时，点击浮窗在 Finder 中打开目标导出文件夹。导出提示浮窗采用 3.5 秒自动消失时长，主文案下方显示浅灰色副标题提示（`点击打开文件` / `点击打开文件夹`，右侧不加小箭头），悬停边框微亮并暂停倒计时。
+* **设计与规划文档**：
+  * 设计规格书：`docs/superpowers/specs/2026-12-14-export-toast-open-file-design.md`
+  * 串行实现计划：`docs/superpowers/plans/2026-12-14-export-toast-open-file.md`
+* **实现摘要**：
+  * **Task 1 — 扩展 `ToastPanelController` 支持可点击通知、副标题与自定义停留时长（`e6fc3ac`）**：
+    * `Sources/JustHighlightsUI/Panels/ToastPanelController.swift`：新增 `exportNoticeAutoDismissDuration = 3.5` 与 `activeAutoDismissDuration`；向后兼容扩展 `showNotice(_:isError:subtitle:autoDismissDuration:onTap:)`；可点击通知复用 `ToastCardButtonStyle` + `ZStack` 双层布局与单次幂等 `performOpenAction()`（点击即关闭并清空闭包防重复拉起，悬停离开后保持当前浮窗对应时长重新计时，且后续普通通知 / `showSaved` 自动恢复 2.5 秒默认时长与清空旧回调）。
+    * `Tests/JustHighlightsUITests/ExportToastOpenTests.swift`：新增浮窗层单测，覆盖 3.5s/2.5s 时长隔离、单次触发防重、`dismiss()` / 覆盖清空旧回调及普通通知无副作用。
+  * **Task 2 — `LibraryViewModel` 结构化导出通知、目标校验与 `MainWindowView` 转发接入（`0aec184`）**：
+    * `Sources/JustHighlightsUI/ViewModels/LibraryViewModel.swift`：新增 `ExportOpenTarget`（`.file(URL)` / `.directory(URL)`）、`LibraryBannerNotice`（含唯一 `id: UUID`，确保连续导出同名文件可靠触发）、`@Published pendingNotice`、`consumePendingNotice(id:)` 与 `openExportedTarget(_:)`，并保留 `bannerNotice: String?` 读写兼容；单来源导出及批量导出 1 个文件指向 `.file(...)`（副标题 `点击打开文件`），批量导出 ≥2 个文件指向 `.directory(...)`（副标题 `点击打开文件夹`），打开前通过 `FileManager` 校验文件/目录存在性与类型，缺失或类型不匹配时给出明确错误提示（`无法打开导出文件：文件不存在` / `无法打开导出文件夹：文件夹不存在`）。
+    * `Sources/JustHighlightsUI/Views/MainWindowView.swift`：切换监听 `vm.pendingNotice`，按 `id` 消费并通过 `forwardNotice(_:to:onOpenTarget:)` 将副标题、3.5 秒时长与打开回调转发至 `ToastPanelController`，同时保留 `isErrorNotice(_:)` 兼容既有测试。
+    * `Tests/JustHighlightsUITests/ExportToastOpenTests.swift`：补充单来源导出、批量 0/1/多文件与失败分支、文件/目录缺失与类型不匹配保护、连续同名导出与 `MainWindowContentView.forwardNotice` 端到端转发单测。
+  * **版本升级（`405a177`）**：`AppSupport/Info.plist` 版本号升级为 `1.6.0`（`CFBundleVersion` 升至 `12`）。
+* **审查与验证状态**：
+  * 严格按项目规范在独立 worktree（`.worktrees/feat-export-toast-open-file`，分支 `feat/export-toast-open-file`）串行完成 Task 1 → Task 2 双独立 Subagent（TDD Implementer + Task Reviewer，均一次通过，0 Critical / 0 Important）与最终整分支独立 **Final Whole-Branch Reviewer** 端到端审查（0 Critical / 0 Important，Ready to merge: Yes）。
+  * 合入 `main` 前完成版本号（`1.6.0` build `12`）与 `DEVLOG.md` 更新，随后快进合入 `main` 并清理临时 worktree 与功能分支。
+  * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**161 / 161 全部通过**（`CoreModelTests` 18、`StorageTests` 39、`CaptureEngineTests` 33、`CaptureCoordinatorTests` 18、`JustHighlightsUITests` 53），零项目 Swift 编译警告。
+  * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.6.0` build `12`），并通过 `codesign --verify --deep --strict`。
