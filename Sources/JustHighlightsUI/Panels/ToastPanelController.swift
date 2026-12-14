@@ -34,9 +34,12 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
 @MainActor
 public final class ToastPanelController {
     public static let autoDismissDuration: TimeInterval = 2.5
+    public static let exportNoticeAutoDismissDuration: TimeInterval = 3.5
 
     private static let panelWidth: CGFloat = 344
     private static let screenMargin: CGFloat = 16
+
+    internal private(set) var activeAutoDismissDuration: TimeInterval = ToastPanelController.autoDismissDuration
 
     private var panel: NonActivatingToastPanel?
     private var dismissTask: Task<Void, Never>?
@@ -76,20 +79,34 @@ public final class ToastPanelController {
                 self?.handleHoverChanged(hovering, token: token)
             }
         )
-        present(rootView: content, token: token)
+        present(rootView: content, token: token, autoDismissDuration: Self.autoDismissDuration)
     }
 
-    public func showNotice(_ message: String, isError: Bool) {
+    public func showNotice(
+        _ message: String,
+        isError: Bool,
+        subtitle: String? = nil,
+        autoDismissDuration: TimeInterval? = nil,
+        onTap: (() -> Void)? = nil
+    ) {
         let token = UUID()
         clearActiveActions()
+        if let onTap {
+            activeOpenAction = onTap
+        }
+        let resolvedDuration = autoDismissDuration ?? Self.autoDismissDuration
         let content = ToastNoticeView(
             message: message,
+            subtitle: subtitle,
             isError: isError,
+            onTap: onTap != nil ? { [weak self] in
+                self?.performOpenAction()
+            } : nil,
             onHoverChanged: { [weak self] hovering in
                 self?.handleHoverChanged(hovering, token: token)
             }
         )
-        present(rootView: content, token: token)
+        present(rootView: content, token: token, autoDismissDuration: resolvedDuration)
     }
 
     public func dismiss() {
@@ -128,11 +145,16 @@ public final class ToastPanelController {
 
     // MARK: - Presentation & Timer
 
-    private func present<Content: View>(rootView: Content, token: UUID) {
+    private func present<Content: View>(
+        rootView: Content,
+        token: UUID,
+        autoDismissDuration: TimeInterval
+    ) {
         dismissTask?.cancel()
         dismissTask = nil
         currentToken = token
         isHovered = false
+        activeAutoDismissDuration = autoDismissDuration
 
         guard NSApp != nil else { return }
 
@@ -191,7 +213,7 @@ public final class ToastPanelController {
 
     private func scheduleAutoDismiss(for token: UUID) {
         dismissTask?.cancel()
-        let duration = Self.autoDismissDuration
+        let duration = activeAutoDismissDuration
         dismissTask = Task { @MainActor [weak self] in
             do {
                 try await Task.sleep(for: .seconds(duration))
@@ -307,31 +329,73 @@ private struct ToastSavedView: View {
 
 private struct ToastNoticeView: View {
     let message: String
+    let subtitle: String?
     let isError: Bool
+    let onTap: (() -> Void)?
     let onHoverChanged: (Bool) -> Void
 
+    @State private var isHovered = false
+
+    private var nonEmptySubtitle: String? {
+        guard let subtitle, !subtitle.isEmpty else { return nil }
+        return subtitle
+    }
+
     var body: some View {
+        if let onTap {
+            ZStack {
+                Button(action: onTap) {
+                    Color.clear
+                }
+                .buttonStyle(ToastCardButtonStyle(isHovered: isHovered))
+                .help(nonEmptySubtitle ?? message)
+
+                contentRow
+                    .fixedSize(horizontal: false, vertical: true)
+                    .allowsHitTesting(false)
+            }
+            .frame(width: 344)
+            .onHover { hovering in
+                isHovered = hovering
+                onHoverChanged(hovering)
+            }
+        } else {
+            contentRow
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                )
+                .onHover(perform: onHoverChanged)
+        }
+    }
+
+    private var contentRow: some View {
         HStack(spacing: 10) {
             Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                 .font(.system(size: 15))
                 .foregroundStyle(isError ? Color.orange : Color.accentColor)
 
-            Text(message)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.primary)
-                .lineLimit(2)
-                .multilineTextAlignment(.leading)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(message)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+
+                if let subtitle = nonEmptySubtitle {
+                    Text(subtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
 
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .frame(width: 344, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
-        )
-        .onHover(perform: onHoverChanged)
     }
 }
