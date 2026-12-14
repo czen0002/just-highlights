@@ -415,3 +415,25 @@
   * 合入 `main` 前完成版本号（`1.7.1` build `14`）与 `DEVLOG.md` 更新，随后快进合入 `main` 并清理临时 worktree 与分支。
   * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**188 / 188 全部通过**（`CoreModelTests` 18、`StorageTests` 44、`CaptureEngineTests` 33、`CaptureCoordinatorTests` 22、`JustHighlightsUITests` 71），零项目 Swift 编译警告。
   * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.7.1` build `14`），并通过 `codesign --verify --deep --strict`。
+
+---
+
+## v1.8.0 功能迭代记录（2026-12-14）
+
+### 新增：快速批注弹窗支持「保存并查看」一键保存并打开主窗口聚焦选中新高亮（`334eb93`、`70477b8`、`f79f963`、`fe71407`、`04b7008`）
+
+* **背景与目标**：此前通过「捕获并批注（`⌥⇧N`）」或从静默快存浮窗点击「添加批注」打开快速批注弹窗后，仅提供「取消」和「保存」，保存后弹窗关闭但无法直接跳转至主窗口查看刚保存的高亮及其来源上下文。本次在快速批注弹窗中统一新增「保存并查看」按钮及快捷键 `⇧⌘↩`，保存后立即关闭弹窗、唤起主窗口并复用既有 `openAndFocusHighlight(id:)` 管线自动切至所属来源、退出看板模式（如有）、展开右侧详情栏、滚动定位并选中该条高亮。
+* **设计与规划文档**：
+  * 设计规格书：`docs/superpowers/specs/2026-12-14-quick-note-save-and-view-design.md`
+  * 串行实现计划：`docs/superpowers/plans/2026-12-14-quick-note-save-and-view.md`
+* **实现摘要**：
+  * **Task 1 — 批注弹窗「保存并查看」交互、快捷键与 `AppState` 聚焦联动（`f79f963`、`fe71407`）**：
+    * `Sources/JustHighlightsUI/Panels/QuickNotePanelController.swift`：新增 `QuickNoteSaveMode`（`.saveOnly` / `.saveAndOpen`）与纯函数快捷键解析 `resolveKeyAction(keyCode:modifierFlags:hasMarkedText:)`；在 `QuickNotePanel.performKeyEquivalent` 中接入 `⇧⌘↩`（支持主回车 `36` 与小键盘回车 `76`）并保留中文输入法 `hasMarkedText` 下的 `Esc` 短路保护；统一经 `commitSave(mode:)` 防重入落盘并关闭弹窗；面板宽度放宽至 `460 × 280`，底栏更新为 `Esc 取消 · ⌘↩ 保存 · ⇧⌘↩ 查看` 与 `取消` → `保存并查看`（次要边框样式，提示 `保存并在主窗口查看该高亮 (⇧⌘↩)`）→ `保存`（主按钮）。
+    * `Sources/JustHighlightsUI/AppState.swift`：`openQuickNote(for:)` 与 `openQuickNote(forPendingCapture:)` 统一透传 `openAfterSave: mode == .saveAndOpen`；高亮保存/更新成功后调用 `openAndFocusHighlight(id:)`；入库/更新本身失败时不刷新库、不打开主窗口仅弹出错误 Toast，入库/更新成功但来源重命名失败时仍刷新库、打开聚焦该高亮并弹出错误 Toast。
+    * `Tests/JustHighlightsUITests/QuickNoteSaveAndViewTests.swift`（新建）：新增 8 个 TDD 单元测试覆盖快捷键解析与 IME 保护、捕获并批注保存聚焦与幂等防重入、取消/关窗/普通保存隔离、静默 Toast 添加批注入口、重触发覆盖旧草稿、保存失败隔离、双入口来源重命名失败后聚焦，以及与 `LibraryViewModel.focusHighlight(id:)` 的端到端联动。
+  * **版本升级（`04b7008`）**：`AppSupport/Info.plist` 版本号升级为 `1.8.0`（`CFBundleVersion` 升至 `15`）。
+* **审查与验证状态**：
+  * 严格按项目规范在独立 worktree（`.worktrees/feat-quick-note-save-and-view`，分支 `feat/quick-note-save-and-view`）完成 Task 1 双独立 Subagent（TDD Implementer + Task Reviewer，Spec Compliance ✅ / Approved，0 Critical / 0 Important），随后按用户要求补齐 2 条 Minor 建议（`fe71407`），并通过最终整分支独立 **Final Whole-Branch Reviewer** 端到端审查（0 Critical / 0 Important / 0 Minor，Ready to merge: Yes）。
+  * 合入 `main` 前完成版本号（`1.8.0` build `15`）与 `DEVLOG.md` 更新，随后快进合入 `main` 并清理临时 worktree 与功能分支。
+  * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**196 / 196 全部通过**（`CoreModelTests` 18、`StorageTests` 44、`CaptureEngineTests` 33、`CaptureCoordinatorTests` 22、`JustHighlightsUITests` 79），零项目 Swift 编译警告。
+  * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.8.0` build `15`），并通过 `codesign --verify --deep --strict`。
