@@ -139,6 +139,14 @@ public final class LibraryViewModel: ObservableObject {
         return sources.first(where: { $0.id == sourceID })
     }
 
+    public var selectedSourceSummaries: [SourceSummary] {
+        let selectedIDs = filter.selectedSourceIDs
+        guard !selectedIDs.isEmpty else {
+            return []
+        }
+        return sources.filter { selectedIDs.contains($0.id) }
+    }
+
     public var currentHeaderTitle: String {
         switch filter {
         case .all:
@@ -148,7 +156,8 @@ public final class LibraryViewModel: ObservableObject {
         case .source(let sourceID):
             return sources.first(where: { $0.id == sourceID })?.source.title ?? "来源"
         case .sources(let sourceIDs):
-            return "已选 \(sourceIDs.count) 个来源"
+            let count = selectedSourceSummaries.isEmpty ? sourceIDs.count : selectedSourceSummaries.count
+            return "已选 \(count) 个来源"
         case .tag(let tagID):
             if let tag = tags.first(where: { $0.id == tagID })?.tag {
                 return "#\(tag.name)"
@@ -234,6 +243,12 @@ public final class LibraryViewModel: ObservableObject {
             switch filter {
             case .source(let sourceID) where !fetchedSources.contains(where: { $0.id == sourceID }):
                 filter = .all
+            case .sources(let sourceIDs):
+                let existingIDs = Set(fetchedSources.map(\.id))
+                let normalized = HighlightFilter.forSources(sourceIDs.intersection(existingIDs))
+                if normalized != filter {
+                    filter = normalized
+                }
             case .tag(let tagID) where !fetchedTags.contains(where: { $0.id == tagID }):
                 filter = .all
             default:
@@ -577,12 +592,26 @@ public final class LibraryViewModel: ObservableObject {
     }
 
     public func mergeSources(from sourceID: UUID, into targetSourceID: UUID) {
-        guard sourceID != targetSourceID else { return }
+        mergeSources(from: [sourceID], into: targetSourceID)
+    }
+
+    public func mergeSources(from sourceIDs: Set<UUID>, into targetSourceID: UUID) {
+        let movingIDs = sourceIDs.subtracting([targetSourceID])
+        guard !movingIDs.isEmpty else { return }
         do {
-            try repository.mergeSources(from: sourceID, into: targetSourceID)
-            clearLocalFileStatus(for: sourceID)
-            if filter == .source(sourceID) {
+            try repository.mergeSources(from: movingIDs, into: targetSourceID)
+            for id in movingIDs {
+                clearLocalFileStatus(for: id)
+            }
+            switch filter {
+            case .source(let currentID) where movingIDs.contains(currentID):
                 filter = .source(targetSourceID)
+            case .sources(let activeIDs) where !activeIDs.isDisjoint(with: movingIDs):
+                filter = HighlightFilter.forSources(
+                    activeIDs.subtracting(movingIDs).union([targetSourceID])
+                )
+            default:
+                break
             }
             reload()
             onMutation?()
@@ -592,11 +621,23 @@ public final class LibraryViewModel: ObservableObject {
     }
 
     public func deleteSource(id: UUID) {
+        deleteSources(ids: [id])
+    }
+
+    public func deleteSources(ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
         do {
-            try repository.deleteSource(id: id)
-            clearLocalFileStatus(for: id)
-            if filter == .source(id) {
+            try repository.deleteSources(ids: ids)
+            for id in ids {
+                clearLocalFileStatus(for: id)
+            }
+            switch filter {
+            case .source(let currentID) where ids.contains(currentID):
                 filter = .all
+            case .sources(let activeIDs) where !activeIDs.isDisjoint(with: ids):
+                filter = HighlightFilter.forSources(activeIDs.subtracting(ids))
+            default:
+                break
             }
             reload()
             onMutation?()
@@ -637,27 +678,44 @@ public final class LibraryViewModel: ObservableObject {
     public func exportAllSources(to directoryURL: URL) {
         do {
             let exportedURLs = try ExportService.exportAllSources(from: repository, to: directoryURL)
-            if exportedURLs.isEmpty {
-                bannerNotice = "当前没有可导出的来源"
-            } else if exportedURLs.count == 1 {
-                pendingNotice = LibraryBannerNotice(
-                    message: "已导出 1 个 Markdown 文件",
-                    subtitle: "点击打开文件",
-                    isError: false,
-                    autoDismissDuration: ToastPanelController.exportNoticeAutoDismissDuration,
-                    openTarget: .file(exportedURLs[0])
-                )
-            } else {
-                pendingNotice = LibraryBannerNotice(
-                    message: "已导出 \(exportedURLs.count) 个 Markdown 文件",
-                    subtitle: "点击打开文件夹",
-                    isError: false,
-                    autoDismissDuration: ToastPanelController.exportNoticeAutoDismissDuration,
-                    openTarget: .directory(directoryURL)
-                )
-            }
+            applyBatchExportNotice(exportedURLs: exportedURLs, directoryURL: directoryURL)
         } catch {
             bannerNotice = "导出失败：\(error.localizedDescription)"
+        }
+    }
+
+    public func exportSources(_ sourceIDs: Set<UUID>, to directoryURL: URL) {
+        do {
+            let exportedURLs = try ExportService.exportSources(
+                sourceIDs,
+                from: repository,
+                to: directoryURL
+            )
+            applyBatchExportNotice(exportedURLs: exportedURLs, directoryURL: directoryURL)
+        } catch {
+            bannerNotice = "导出失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func applyBatchExportNotice(exportedURLs: [URL], directoryURL: URL) {
+        if exportedURLs.isEmpty {
+            bannerNotice = "当前没有可导出的来源"
+        } else if exportedURLs.count == 1 {
+            pendingNotice = LibraryBannerNotice(
+                message: "已导出 1 个 Markdown 文件",
+                subtitle: "点击打开文件",
+                isError: false,
+                autoDismissDuration: ToastPanelController.exportNoticeAutoDismissDuration,
+                openTarget: .file(exportedURLs[0])
+            )
+        } else {
+            pendingNotice = LibraryBannerNotice(
+                message: "已导出 \(exportedURLs.count) 个 Markdown 文件",
+                subtitle: "点击打开文件夹",
+                isError: false,
+                autoDismissDuration: ToastPanelController.exportNoticeAutoDismissDuration,
+                openTarget: .directory(directoryURL)
+            )
         }
     }
 
@@ -844,6 +902,20 @@ enum LibraryExportPanels {
         panel.allowsMultipleSelection = false
         if panel.runModal() == .OK, let directoryURL = panel.url {
             vm.exportAllSources(to: directoryURL)
+        }
+    }
+
+    static func exportSources(_ sources: [SourceSummary], using vm: LibraryViewModel) {
+        let panel = NSOpenPanel()
+        panel.title = "导出所选来源为 Markdown"
+        panel.message = "请选择用于保存 \(sources.count) 个 Markdown 文件的文件夹"
+        panel.prompt = "导出到此处"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let directoryURL = panel.url {
+            vm.exportSources(Set(sources.map(\.id)), to: directoryURL)
         }
     }
 }
