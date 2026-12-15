@@ -29,67 +29,76 @@ public struct SidebarView: View {
     }
 
     public var body: some View {
-        List(selection: selectionBinding) {
-            Section {
-                sidebarRow(
-                    title: "全部高亮",
-                    systemImage: "tray.full",
-                    count: vm.counts.all
-                )
-                .tag(SidebarSelectionItem.all)
+        ScrollViewReader { scrollProxy in
+            List(selection: selectionBinding) {
+                Section {
+                    sidebarRow(
+                        title: "全部高亮",
+                        systemImage: "tray.full",
+                        count: vm.counts.all
+                    )
+                    .tag(SidebarSelectionItem.all)
 
-                sidebarRow(
-                    title: "无批注",
-                    systemImage: "note.text",
-                    count: vm.counts.unannotated
-                )
-                .tag(SidebarSelectionItem.unannotated)
-            }
-
-            Section("SOURCES") {
-                if vm.sources.isEmpty {
-                    Text("暂无来源")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                } else {
-                    ForEach(vm.sources) { summary in
-                        sidebarRow(
-                            title: summary.source.title,
-                            systemImage: summary.source.kind.sidebarSymbolName,
-                            count: summary.highlightCount
-                        )
-                        .tag(SidebarSelectionItem.source(summary.id))
-                    }
+                    sidebarRow(
+                        title: "无批注",
+                        systemImage: "note.text",
+                        count: vm.counts.unannotated
+                    )
+                    .tag(SidebarSelectionItem.unannotated)
                 }
-            }
 
-            Section("TAGS") {
-                if vm.tags.isEmpty {
-                    Text("暂无标签")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                } else {
-                    ForEach(vm.tags) { summary in
-                        HStack(spacing: 6) {
-                            Text("#\(summary.tag.name)")
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                            Spacer(minLength: 4)
-                            countBadge(summary.highlightCount)
+                Section("SOURCES") {
+                    if vm.sources.isEmpty {
+                        Text("暂无来源")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    } else {
+                        ForEach(vm.sources) { summary in
+                            sidebarRow(
+                                title: summary.source.title,
+                                systemImage: summary.source.kind.sidebarSymbolName,
+                                count: summary.highlightCount
+                            )
+                            .id(SidebarSelectionItem.source(summary.id))
+                            .tag(SidebarSelectionItem.source(summary.id))
                         }
-                        .tag(SidebarSelectionItem.tag(summary.id))
+                    }
+                }
+
+                Section("TAGS") {
+                    if vm.tags.isEmpty {
+                        Text("暂无标签")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    } else {
+                        ForEach(vm.tags) { summary in
+                            HStack(spacing: 6) {
+                                Text("#\(summary.tag.name)")
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                Spacer(minLength: 4)
+                                countBadge(summary.highlightCount)
+                            }
+                            .tag(SidebarSelectionItem.tag(summary.id))
+                        }
                     }
                 }
             }
-        }
-        .listStyle(.sidebar)
-        .contextMenu(forSelectionType: SidebarSelectionItem.self) { items in
-            let sourceIDs = SidebarSelectionResolver.contextMenuSourceIDs(for: items)
-            let summaries = vm.sources.filter { sourceIDs.contains($0.id) }
-            if summaries.count == 1, let summary = summaries.first {
-                sourceContextMenu(for: summary)
-            } else if summaries.count > 1 {
-                multiSourceContextMenu(for: summaries)
+            .listStyle(.sidebar)
+            .onAppear {
+                handlePendingSidebarScrollIfNeeded(using: scrollProxy)
+            }
+            .onChange(of: vm.sidebarScrollRequest) { _, _ in
+                handlePendingSidebarScrollIfNeeded(using: scrollProxy)
+            }
+            .contextMenu(forSelectionType: SidebarSelectionItem.self) { items in
+                let sourceIDs = SidebarSelectionResolver.contextMenuSourceIDs(for: items)
+                let summaries = vm.sources.filter { sourceIDs.contains($0.id) }
+                if summaries.count == 1, let summary = summaries.first {
+                    sourceContextMenu(for: summary)
+                } else if summaries.count > 1 {
+                    multiSourceContextMenu(for: summaries)
+                }
             }
         }
         .sheet(item: $renamingSource) { summary in
@@ -155,6 +164,17 @@ public struct SidebarView: View {
             } else if let summary = pendingDeleteSources.first {
                 Text("确定要删除「\(summary.source.title)」及其包含的 \(summary.highlightCount) 条高亮吗？此操作无法撤销。")
             }
+        }
+    }
+
+    // MARK: - Scroll Sync
+
+    private func handlePendingSidebarScrollIfNeeded(using scrollProxy: ScrollViewProxy) {
+        guard let request = vm.sidebarScrollRequest else { return }
+        vm.consumeSidebarScrollRequest(id: request.id)
+        guard vm.sources.contains(where: { $0.id == request.sourceID }) else { return }
+        DispatchQueue.main.async {
+            scrollProxy.scrollTo(SidebarSelectionItem.source(request.sourceID), anchor: .center)
         }
     }
 

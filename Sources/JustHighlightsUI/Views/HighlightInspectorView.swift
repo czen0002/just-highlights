@@ -188,14 +188,19 @@ public struct HighlightInspectorView: View {
             .controlSize(.small)
 
             Button {
-                openSource(detail.source)
+                _ = Self.performGoToSource(
+                    highlightID: detail.id,
+                    flushPendingEdits: { flushPendingEdits() },
+                    focusHighlight: { vm.focusHighlight(id: $0) }
+                )
             } label: {
-                Label("Open Source", systemImage: "arrow.up.right.square")
+                Label("Go to Source", systemImage: "arrow.right.circle")
                     .font(.system(size: 12))
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
-            .disabled(!canOpenSource(detail.source))
+            .help("跳转到所属来源分组")
+            .disabled(!vm.canGoToSource(sourceID: detail.source.id))
 
             Spacer()
 
@@ -407,14 +412,17 @@ public struct HighlightInspectorView: View {
                         }
                 }
 
-                if source.kind == .web || !sourceURLDraft.isEmpty {
+                let effectiveURL = editingSourceID == source.id ? sourceURLDraft : (source.url ?? "")
+                let effectiveFilePath = editingSourceID == source.id ? sourceFilePathDraft : (source.filePath ?? "")
+
+                if source.kind == .web || !effectiveURL.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             Text("URL")
                                 .font(.system(size: 10.5, weight: .medium))
                                 .foregroundStyle(.secondary)
                             Spacer()
-                            if let url = resolvedWebURL(from: sourceURLDraft) {
+                            if let url = resolvedWebURL(from: effectiveURL) {
                                 Button("打开链接") {
                                     NSWorkspace.shared.open(url)
                                 }
@@ -435,9 +443,9 @@ public struct HighlightInspectorView: View {
                     }
                 }
 
-                if source.kind == .pdf || !sourceFilePathDraft.isEmpty {
+                if source.kind == .pdf || !effectiveFilePath.isEmpty {
                     let fileStatus = vm.localFileStatus(for: source.id)
-                    let hasPath = !sourceFilePathDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    let hasPath = !effectiveFilePath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
@@ -472,13 +480,13 @@ public struct HighlightInspectorView: View {
                                 .buttonStyle(.link)
                                 .font(.system(size: 10.5))
                             } else if hasPath {
-                                Button("Reveal in Finder") {
+                                Button("打开文件") {
                                     guard flushPendingEdits() else { return }
                                     let latestSource = vm.primarySelectedHighlight?.source ?? source
                                     guard !(latestSource.filePath ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                                         return
                                     }
-                                    vm.revealLocalFileInFinder(for: latestSource.id)
+                                    vm.openLocalFile(for: latestSource.id)
                                 }
                                 .buttonStyle(.link)
                                 .font(.system(size: 10.5))
@@ -797,32 +805,22 @@ public struct HighlightInspectorView: View {
         sourceSaveTask = nil
     }
 
-    // MARK: - Open Source / Finder Helpers
+    // MARK: - Local File & URL Helpers
+
+    internal static func performGoToSource(
+        highlightID: UUID,
+        flushPendingEdits: () -> Bool,
+        focusHighlight: (UUID) -> Bool
+    ) -> Bool {
+        guard flushPendingEdits() else { return false }
+        return focusHighlight(highlightID)
+    }
 
     private func refreshLocalFileStatusIfApplicable(for source: Source?) {
         guard let source else { return }
         let hasFilePath = !(source.filePath ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         guard source.kind == .pdf || hasFilePath else { return }
         vm.refreshLocalFileStatus(for: source.id)
-    }
-
-    private func canOpenSource(_ source: Source) -> Bool {
-        resolvedWebURL(from: sourceURLDraft) != nil
-            || resolvedWebURL(from: source.url ?? "") != nil
-            || !sourceFilePathDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            || !(source.filePath ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private func openSource(_ source: Source) {
-        guard flushPendingEdits() else { return }
-        let latestSource = vm.primarySelectedHighlight?.source ?? source
-        if let url = resolvedWebURL(from: latestSource.url ?? "") {
-            NSWorkspace.shared.open(url)
-            return
-        }
-        if !(latestSource.filePath ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            vm.openLocalFile(for: latestSource.id)
-        }
     }
 
     private func resolvedWebURL(from raw: String) -> URL? {

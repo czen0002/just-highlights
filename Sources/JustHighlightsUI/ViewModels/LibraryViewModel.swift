@@ -26,6 +26,16 @@ public struct HighlightScrollRequest: Equatable, Sendable {
     }
 }
 
+public struct SidebarScrollRequest: Equatable, Sendable {
+    public let id: UUID
+    public let sourceID: UUID
+
+    public init(id: UUID = UUID(), sourceID: UUID) {
+        self.id = id
+        self.sourceID = sourceID
+    }
+}
+
 public enum ExportOpenTarget: Equatable, Sendable {
     case file(URL)
     case directory(URL)
@@ -97,6 +107,7 @@ public final class LibraryViewModel: ObservableObject {
     @Published public private(set) var highlights: [HighlightDetail] = []
     @Published public var selectedHighlightIDs: Set<UUID> = []
     @Published public private(set) var scrollRequest: HighlightScrollRequest?
+    @Published public private(set) var sidebarScrollRequest: SidebarScrollRequest?
     @Published public private(set) var sourceFileStatuses: [UUID: SourceLocalFileStatus] = [:]
     @Published public private(set) var pendingNotice: LibraryBannerNotice?
 
@@ -145,6 +156,12 @@ public final class LibraryViewModel: ObservableObject {
             return []
         }
         return sources.filter { selectedIDs.contains($0.id) }
+    }
+
+    public func canGoToSource(sourceID: UUID) -> Bool {
+        let hasActiveSearchQuery = !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let isAlreadySingleTargetSource = filter.selectedSourceIDs == [sourceID]
+        return !(isAlreadySingleTargetSource && !hasActiveSearchQuery)
     }
 
     public var currentHeaderTitle: String {
@@ -306,6 +323,7 @@ public final class LibraryViewModel: ObservableObject {
                 refreshLocalFileStatus(for: detail.source.id)
             }
             scrollRequest = HighlightScrollRequest(highlightID: detail.id)
+            sidebarScrollRequest = SidebarScrollRequest(sourceID: detail.source.id)
             return true
         } catch {
             bannerNotice = "定位高亮失败：\(error.localizedDescription)"
@@ -316,6 +334,11 @@ public final class LibraryViewModel: ObservableObject {
     public func consumeScrollRequest(id requestID: UUID) {
         guard scrollRequest?.id == requestID else { return }
         scrollRequest = nil
+    }
+
+    public func consumeSidebarScrollRequest(id requestID: UUID) {
+        guard sidebarScrollRequest?.id == requestID else { return }
+        sidebarScrollRequest = nil
     }
 
     private static func cachedPathMatchesStoredPath(cachedPath: String, storedPath: String) -> Bool {
