@@ -437,3 +437,26 @@
   * 合入 `main` 前完成版本号（`1.8.0` build `15`）与 `DEVLOG.md` 更新，随后快进合入 `main` 并清理临时 worktree 与功能分支。
   * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**196 / 196 全部通过**（`CoreModelTests` 18、`StorageTests` 44、`CaptureEngineTests` 33、`CaptureCoordinatorTests` 22、`JustHighlightsUITests` 79），零项目 Swift 编译警告。
   * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.8.0` build `15`），并通过 `codesign --verify --deep --strict`。
+
+---
+
+## v1.9.0 功能迭代记录（2026-12-15）
+
+### 变更：右侧详情栏「Open Source」改造为站内定位「Go to Source」，本地文件「Reveal in Finder」替换为「打开文件」（`7b6029f`、`6630d52`、`1026ac6`、`3222ae4`）
+
+* **背景与目标**：此前右侧详情栏顶部 `Open Source` 按钮用于外部打开原网页或本地 PDF 文件；而在「全部高亮」「无批注」「标签分组」「多选来源分组」或搜索筛选视图中浏览单条高亮时，用户缺少一键跳回该高亮所属唯一来源分组的快捷入口。同时下方「来源信息」卡片中网页来源已有「打开链接」，而本地 PDF 仅有 `Reveal in Finder`。本次将顶部按钮改造为 `Go to Source`，点击后落盘草稿、切至唯一来源分组、清空搜索词、保持当前高亮选中并同步居中滚动中间列表与左侧栏；同时将本地文件行的 `Reveal in Finder` 替换为 `打开文件`，保留直接打开本地 PDF 的能力并与网页「打开链接」保持对称。
+* **设计与规划文档**：
+  * 设计规格书：`docs/superpowers/specs/2026-12-15-inspector-go-to-source-design.md`
+  * 串行实现计划：`docs/superpowers/plans/2026-12-15-inspector-go-to-source.md`
+* **实现摘要**：
+  * **Task 1 — `Go to Source` 站内导航、左侧栏同步滚动与本地文件「打开文件」（`1026ac6`）**：
+    * `Sources/JustHighlightsUI/ViewModels/LibraryViewModel.swift`：新增 `SidebarScrollRequest`、`sidebarScrollRequest` 与按 ID 精确匹配的 `consumeSidebarScrollRequest(id:)`；新增 `canGoToSource(sourceID:)`（仅当 `filter.selectedSourceIDs == [sourceID]` 且去除首尾空白后的 `searchQuery` 为空时返回 `false`，与 `SearchQueryBuilder` 对齐）；在 `focusHighlight(id:)` 成功路径中同步发出 `sidebarScrollRequest`，使 Toast 点击、QuickNote「保存并查看」与详情栏「Go to Source」三条定位路径均支持左侧栏同步滚动；保持 `openLocalFile(for:)` 与 `revealLocalFileInFinder(for:)` 公开 API 兼容不变。
+    * `Sources/JustHighlightsUI/Views/HighlightInspectorView.swift`：顶部工具栏将 `Open Source`（`arrow.up.right.square`）替换为 `Go to Source`（`arrow.right.circle`、`.help("跳转到所属来源分组")`、`.disabled(!vm.canGoToSource(sourceID: detail.source.id))`），点击经静态可测辅助方法 `performGoToSource` 先 `flushPendingEdits()` 再调用 `vm.focusHighlight(id: detail.id)`；移除不再使用的 `canOpenSource(_:)` 与 `openSource(_:)`；下方「来源信息」卡片本地文件行将 `Reveal in Finder` 替换为 `打开文件` 并改调 `vm.openLocalFile(for: latestSource.id)`，保留网页 `打开链接`、文件缺失 `重新定位…` 与未关联 `关联文件…`。
+    * `Sources/JustHighlightsUI/Views/SidebarView.swift`：使用 `ScrollViewReader` 包裹侧边栏 `List`，为 `SOURCES` 行补充 `.id(SidebarSelectionItem.source(summary.id))`，在 `.onAppear` 与 `.onChange(of: vm.sidebarScrollRequest)` 中消费请求并异步居中滚动至目标来源行。
+    * `Tests/JustHighlightsUITests/InspectorGoToSourceTests.swift`（新建）：新增 7 个 TDD 测试用例，覆盖 `canGoToSource` 全筛选与空白/非空搜索组合、`focusHighlight` 跨多选来源/无批注/搜索态及 `sidebarScrollRequest` 消费与失败保护、无批注视图中先落盘批注再跳转及来源保存失败中止、宿主 `NSWindow` 下 `Go to Source` 按钮文案/禁用联动/真实点击、本地文件 `打开文件` 替代 `Reveal in Finder`（调用 `onOpenURL` 而非 `onRevealFile`）与网页 `打开链接` 保留，以及 `SidebarView` 在出现与变更时消费 `sidebarScrollRequest`。
+  * **版本升级（`3222ae4`）**：`AppSupport/Info.plist` 版本号升级为 `1.9.0`（`CFBundleVersion` 升至 `16`）。
+* **审查与验证状态**：
+  * 严格按项目规范在独立 worktree（`.worktrees/feat-inspector-go-to-source`，分支 `feat/inspector-go-to-source`）完成 Task 1 双独立 Subagent（TDD Implementer + Task Reviewer，Spec Compliance ✅ / Approved，0 Critical / 0 Important），并通过最终整分支独立 **Final Whole-Branch Reviewer** 端到端审查（0 Critical / 0 Important，Ready to merge: Yes，且实测验证 macOS 长侧边栏滚动偏移生效）。
+  * 快进合入 `main` 并清理临时 worktree 与功能分支后，在 `main` 上完成版本号（`1.9.0` build `16`）与 `DEVLOG.md` 更新。
+  * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**203 / 203 全部通过**（`CoreModelTests` 18、`StorageTests` 44、`CaptureEngineTests` 33、`CaptureCoordinatorTests` 22、`JustHighlightsUITests` 86），零项目 Swift 编译警告。
+  * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.9.0` build `16`），并通过 `codesign --verify --deep --strict`。
