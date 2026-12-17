@@ -13,6 +13,7 @@ CONTENTS_DIR="${APP_BUNDLE}/Contents"
 MACOS_DIR="${CONTENTS_DIR}/MacOS"
 RESOURCES_DIR="${CONTENTS_DIR}/Resources"
 INFO_PLIST="${ROOT_DIR}/AppSupport/Info.plist"
+LOCALIZATIONS_DIR="${ROOT_DIR}/AppSupport/Localizations"
 
 PRINT_PLATFORM_VERSION=0
 for arg in "$@"; do
@@ -76,6 +77,11 @@ if [[ "${PRINT_PLATFORM_VERSION}" -eq 1 ]]; then
     exit 0
 fi
 
+if [[ ! -d "${LOCALIZATIONS_DIR}" ]]; then
+    echo "Error: Localizations directory not found at ${LOCALIZATIONS_DIR}" >&2
+    exit 1
+fi
+
 # Allow callers to pass extra SwiftPM flags (e.g. sandbox/offline cache flags) via SWIFT_BUILD_ARGS.
 SWIFT_ARGS=(-c "${BUILD_CONFIG}")
 if [[ -n "${SDK_VERSION}" ]]; then
@@ -128,13 +134,34 @@ if [[ -n "${SDK_VERSION}" ]]; then
     fi
 fi
 
-# Copy SwiftPM resource bundles (e.g. KeyboardShortcuts_KeyboardShortcuts.bundle, GRDB_GRDB.bundle)
+# Copy SwiftPM resource bundles (e.g. JustHighlights_AppLocalization.bundle, KeyboardShortcuts_KeyboardShortcuts.bundle, GRDB_GRDB.bundle)
 # so Bundle.module resolves inside Contents/Resources when launching the bundled .app.
 shopt -s nullglob
 BUNDLES=("${BIN_DIR}"/*.bundle)
+LPROJ_DIRS=("${LOCALIZATIONS_DIR}"/*.lproj)
 shopt -u nullglob
 for bundle in "${BUNDLES[@]}"; do
     cp -R "${bundle}" "${RESOURCES_DIR}/"
+done
+
+if [[ "${#LPROJ_DIRS[@]}" -eq 0 ]]; then
+    echo "Error: no .lproj directories found in ${LOCALIZATIONS_DIR}" >&2
+    exit 1
+fi
+for lproj in "${LPROJ_DIRS[@]}"; do
+    cp -R "${lproj}" "${RESOURCES_DIR}/"
+done
+
+# Verify required localization assets were bundled before signing.
+if [[ ! -d "${RESOURCES_DIR}/JustHighlights_AppLocalization.bundle" ]]; then
+    echo "Error: required SwiftPM resource bundle missing at ${RESOURCES_DIR}/JustHighlights_AppLocalization.bundle" >&2
+    exit 1
+fi
+for locale in en zh-Hans zh-Hant; do
+    if [[ ! -f "${RESOURCES_DIR}/${locale}.lproj/InfoPlist.strings" ]]; then
+        echo "Error: required InfoPlist.strings missing at ${RESOURCES_DIR}/${locale}.lproj/InfoPlist.strings" >&2
+        exit 1
+    fi
 done
 
 echo "==> Signing ${APP_BUNDLE} with identity '${CODESIGN_IDENTITY}'..."
