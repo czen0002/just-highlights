@@ -482,3 +482,35 @@
   * 按项目轻量 Bug 修复规范在独立 worktree（`.worktrees/fix-duplicate-highlight-detection`，分支 `fix/duplicate-highlight-detection`）完成 TDD Implementer + 独立 Reviewer 审查（`APPROVED`，0 Critical / 0 Important），经真机实测确认后快进合入 `main` 并清理临时 worktree 与分支。
   * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**210 / 210 全部通过**（`CoreModelTests` 18、`StorageTests` 47、`CaptureEngineTests` 33、`CaptureCoordinatorTests` 26、`JustHighlightsUITests` 86），零项目 Swift 编译警告。
   * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.9.1` build `17`），并通过 `codesign --verify --deep --strict`。
+
+---
+
+## v1.10.0 功能迭代记录（2026-12-17 ～ 2026-12-18）
+
+### 变更：全应用三语本地化（简体中文 / 繁體中文 / English）与即时语言切换（`e227c4d`、`f8b1849`、`0c1d9fd`、`d95bf21`、`2b3cf2b`、`31b6132`、`d6266e6`、`5a2ed13`、`1058b62`）
+
+* **背景与目标**：此前应用 UI 文案直接硬编码在视图与模型代码中，存在明显的中英文混用（如 `Export MD` / `SOURCES` / `TAGS` / `Copy Text` / `Go to Source` / `Add tag` / `Reveal in Finder` 与中文按钮并存），且缺少语言切换能力。本次引入可扩展的标准 `.lproj/Localizable.strings` 本地化架构，完整支持 **简体中文（`zh-Hans`）**、**繁體中文（`zh-Hant`）** 与 **English（`en`）** 三种界面语言，默认「跟随系统」，提供偏好设置与首次引导页双切换入口、全应用即时刷新（含 `KeyboardShortcuts` 控件）、可选安全重启以及 macOS `.app` 顶层本地化资源打包；同时保持导出 Markdown 格式（YAML 键名、`**Note:**`、`Untitled`）英文不变以确保与笔记工具兼容。
+* **设计与规划文档**：
+  * 设计规格书：`docs/superpowers/specs/2026-12-17-app-localization-design.md`
+  * 串行实现计划（5 个 Task）：`docs/superpowers/plans/2026-12-17-app-localization.md`
+* **实现摘要**：
+  * **Task 1 — `AppLocalization` 基础模块与三语资源包（`0c1d9fd`）**：
+    * `Package.swift` 声明 `defaultLocalization: "en"` 并新增零依赖库 `AppLocalization` 与 `AppLocalizationTests`。
+    * 新增 `AppLanguagePreference`（`.system` / `.zhHans` / `.zhHant` / `.en`，显式语言采用固定原生名）、`ResolvedLanguage`（读取 `UserDefaults.globalDomain` 优先解析真实 macOS 系统语言，非中文回退英文）、锁保护的 `AppLocalization` 运行时语言与 `.lproj` 子包缓存、17 个强类型 `L10n` 命名空间，以及三语各 **214 个 key** 的 `Localizable.strings`（繁中遵循 macOS 台湾正体习惯），配套三语 key 完整性与占位符签名一致性单测。
+  * **Task 2 — `AppSettings`、`StorageError`、`CaptureCoordinator` 与 `KeyboardShortcuts` 运行时适配（`d95bf21`）**：
+    * `AppSettings` 新增 `languagePreference` 持久化、`AppleLanguages` 同步/清除、`launchResolvedLanguage` 与 `needsRestartForSystemChrome` 判定，以及写后触发的 `languagePreferenceDidChange` 发布者。
+    * `StorageError.errorDescription` 全量接入 `L10n.StorageError`；`LiveFrontmostAppProvider` 兜底应用名接入 `L10n.Capture.unknownApp()`。
+    * 本地 `Packages/KeyboardShortcuts` 新增线程安全的 `localizationLanguageCode: String?` 与 `.lproj` 子包缓存（支持 `en` / `zh-Hans` / `zh-TW` 即时切换）。
+  * **Task 3 — `AppState` 实时联动、安全重启、`LibraryViewModel` 与 AppKit 浮窗（`2b3cf2b`）**：
+    * 新增 `EnvironmentValues.appLanguage` 与 `Notification.Name.justHighlightsFlushPendingEdits`；`AppState` 订阅 `languagePreferenceDidChange` 同步刷新 `resolvedLanguage`、`AppLocalization`、`KeyboardShortcuts` 与引导窗口标题，新增 `relaunchApplication()` 在重启前先刷盘未保存编辑再拉起 `.app` 新实例。
+    * `LibraryViewModel` 所有内部通知改用显式 `setNotice(_:isError:)`（消除此前依赖中文前缀判断报错的缺陷），完整本地化标题、通知、Undo 动作名与导出/选 PDF 面板；`ToastPanelController` 与 `QuickNotePanelController`（宽度调至 `490 × 280`）全量本地化。
+  * **Task 4 — `JustHighlightsApp` 与全部 9 个 SwiftUI 视图本地化及切换入口（`31b6132`、`d6266e6`）**：
+    * `JustHighlightsApp` 通过 `LocalizedSceneRoot` 与 `WindowOpenCommands` 实时向主窗口、菜单栏弹窗、设置页及窗口命令注入 `\.appLanguage`（保持 `MainWindowSession` 状态不重置）。
+    * `SettingsView` 将「捕获与外观」更名为「通用与外观 / 一般與外觀 / General & Appearance」，新增界面语言选择器、条件重启提示与可选「重新启动」按钮、`KeyboardShortcuts.Recorder` `.id` 即时刷新与 `500 × 470` 窗口尺寸；`OnboardingView` 右上角新增地球图标语言切换菜单，步骤说明与试抓示例文本实时切换；其余 7 个视图全量收归 `L10n` 并由 `HighlightInspectorView` 监听 `.justHighlightsFlushPendingEdits`；补充视图渲染测试并隔离异步 run-loop 与同步 `.body` 反射竞态（`d6266e6`）。
+  * **Task 5 — `.app` 打包本地化与验证（`5a2ed13`）**：
+    * `AppSupport/Info.plist` 新增 `CFBundleLocalizations`（`en`、`zh-Hans`、`zh-Hant`）；新增三语 `AppSupport/Localizations/{en,zh-Hans,zh-Hant}.lproj/InfoPlist.strings`（本地化 `NSAppleEventsUsageDescription`）；`scripts/bundle-app.sh` 复制顶层 `.lproj` 至 `Contents/Resources/` 并在签名前校验 `JustHighlights_AppLocalization.bundle` 与三份 `InfoPlist.strings`。
+  * **版本升级（`1058b62`）**：`AppSupport/Info.plist` 版本号升级为 `1.10.0`（`CFBundleVersion` 升至 `18`）。
+* **审查与验证状态**：
+  * 严格按项目规范在独立 worktree（`.worktrees/app-localization`，分支 `feat/app-localization`）串行完成 Task 1 → Task 5 双独立 Subagent（TDD Implementer + Task Reviewer）闭环审查，并通过最终整分支独立 **Final Global Reviewer** 端到端审查（`APPROVE`，0 Critical / 0 Important，214 个 key 零缺失/零孤儿，201 个 `L10n` 方法全量引用，`Sources/` 零残留中英文混用 UI 文案，`CoreModel`/`MarkdownExporter` 零改动）。
+  * 快进合入 `main`、升级版本号至 `1.10.0`（build `18`）后，在 `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**229 / 229 全部通过**（`CoreModelTests` 18、`StorageTests` 48、`CaptureEngineTests` 33、`CaptureCoordinatorTests` 31、`JustHighlightsUITests` 92、`AppLocalizationTests` 7），零项目 Swift 编译警告。
+  * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.10.0` build `18`），并通过 `codesign --verify --deep --strict`。
