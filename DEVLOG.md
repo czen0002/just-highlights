@@ -460,3 +460,25 @@
   * 快进合入 `main` 并清理临时 worktree 与功能分支后，在 `main` 上完成版本号（`1.9.0` build `16`）与 `DEVLOG.md` 更新。
   * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**203 / 203 全部通过**（`CoreModelTests` 18、`StorageTests` 44、`CaptureEngineTests` 33、`CaptureCoordinatorTests` 22、`JustHighlightsUITests` 86），零项目 Swift 编译警告。
   * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.9.0` build `16`），并通过 `codesign --verify --deep --strict`。
+
+---
+
+## v1.9.1 Bug 修复记录（2026-12-17）
+
+### 修复：同一 PDF 或网页重复截取相同高亮无法识别（`d1a5cde`、`d9d8b99`、`858bfa2`）
+
+* **问题根因**：
+  * 此前 `CaptureCoordinator` 仅在内存中保存最近一条捕获记录 `lastCapture` 并设置 3 秒防误触窗口（`duplicateWindowSeconds = 3.0`），从未查询 SQLite 数据库中同来源的历史高亮。
+  * 导致同一 PDF 或网页中重复截取已保存高亮时，一旦超过 3 秒、中间截取过其他内容（A → B → A）、重启应用，或本地 PDF 移动/改名导致 `canonical_key` 变化，应用都无法识别重复而再次落盘；反之若用户在主窗口删除刚截取的高亮，3 秒内残留的内存状态还会误报重复。
+* **修复方案（持久化同源判重）**：
+  * **Storage 层（`d1a5cde`）**：
+    * `Sources/Storage/HighlightRepository.swift` & `Sources/Storage/SQLiteHighlightRepository.swift`：新增严格只读查询方法 `hasDuplicateHighlight(for source: CapturedSource, quote: String) throws -> Bool`。先按 `sources.canonical_key` 精确匹配来源并检查 `highlights` 是否存在同正文记录（保持与 `upsertSource` 一致的优先顺序）；若为 `.pdf` 且未命中 `canonical_key`，在 SQLite 锁外复用 `file_bookmark` + `isSameFile` 只读逻辑匹配移动/改名后的同一 PDF 来源再查重。
+  * **CaptureCoordinator 层（`d1a5cde`）**：
+    * `Sources/CaptureCoordinator/CaptureCoordinator.swift`：移除内存 `lastCapture` 与 3 秒窗口，在 `handleCapture(mode:)`（同时覆盖 `⌥⇧H` 静默快存与 `⌥⇧N` 捕获并批注）完成文本清洗后直接调用 `repository.hasDuplicateHighlight(for:quote:)`；命中即返回 `.duplicateSkipped(quotePreview:)` 并保持现有「该高亮已保存」Toast 提示且跳过写入，查询异常则映射为 `.failure`。
+  * **回归测试覆盖（`d1a5cde`、`d9d8b99`）**：
+    * `Tests/StorageTests/StorageCRUDTests.swift`、`StorageLocalFileTrackingTests.swift` 与 `Tests/CaptureCoordinatorTests/CaptureCoordinatorTests.swift`：补充覆盖同源同文查重与删后可重截、移动 PDF 经 Bookmark 只读无锁查重及 `canonical_key` 优先顺序、超过 3 秒重复截取、A → B → A 交错重复、跨 Coordinator 实例重启、直接删库后立即可重截以及查重报错映射；同时消除严格并发下测试重启闭包捕获警告（`d9d8b99`）。
+  * **版本升级（`858bfa2`）**：`AppSupport/Info.plist` 版本号升级为 `1.9.1`（`CFBundleVersion` 升至 `17`）。
+* **审查与验证状态**：
+  * 按项目轻量 Bug 修复规范在独立 worktree（`.worktrees/fix-duplicate-highlight-detection`，分支 `fix/duplicate-highlight-detection`）完成 TDD Implementer + 独立 Reviewer 审查（`APPROVED`，0 Critical / 0 Important），经真机实测确认后快进合入 `main` 并清理临时 worktree 与分支。
+  * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**210 / 210 全部通过**（`CoreModelTests` 18、`StorageTests` 47、`CaptureEngineTests` 33、`CaptureCoordinatorTests` 26、`JustHighlightsUITests` 86），零项目 Swift 编译警告。
+  * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.9.1` build `17`），并通过 `codesign --verify --deep --strict`。
