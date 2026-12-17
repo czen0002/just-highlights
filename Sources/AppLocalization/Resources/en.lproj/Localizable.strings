@@ -1,0 +1,247 @@
+/* App & Common Actions */
+"app.open_main_window" = "Open Main Window";
+"app.language.follow_system" = "Follow System";
+"app.action.cancel" = "Cancel";
+"app.action.save" = "Save";
+"app.action.delete" = "Delete";
+"app.action.merge" = "Merge";
+
+/* Settings */
+"settings.section.global_shortcuts" = "Global Shortcuts";
+"settings.shortcut.quick_save" = "Quick Save:";
+"settings.shortcut.capture_with_note" = "Capture with Note:";
+"settings.section.general_and_appearance" = "General & Appearance";
+"settings.language.label" = "Language";
+"settings.language.restart_hint" = "In-app UI updated. Restart to also apply to system menus and file dialogs.";
+"settings.language.restart_button" = "Restart";
+"settings.toggle.clean_pdf_line_breaks" = "Smart PDF Line-Break Cleanup";
+"settings.toggle.show_dock_icon" = "Show Dock Icon";
+"settings.section.accessibility" = "Accessibility Permission";
+"settings.accessibility.granted" = "Granted";
+"settings.accessibility.not_granted" = "Not Granted";
+"settings.accessibility.granted_description" = "Global text capture and source detection are ready.";
+"settings.accessibility.not_granted_description" = "Please enable Accessibility permission for JustHighlights in System Settings.";
+"settings.accessibility.open_system_settings" = "Open System Settings";
+"settings.accessibility.open_setup_guide" = "Open Setup Guide";
+"settings.section.local_storage" = "Local Storage";
+"settings.storage.reveal_in_finder" = "Reveal in Finder";
+
+/* Onboarding */
+"onboarding.window_title" = "Welcome to JustHighlights";
+"onboarding.subtitle" = "Set up in two steps to capture highlights and notes seamlessly from any app.";
+"onboarding.step.accessibility" = "1. Accessibility";
+"onboarding.step.shortcuts_and_practice" = "2. Shortcuts & Practice";
+"onboarding.accessibility.title" = "Grant Accessibility Permission (Required)";
+"onboarding.accessibility.description" = "JustHighlights needs Accessibility permission to read your selected text and detect its source. Everything stays local on your Mac and is never uploaded.";
+"onboarding.accessibility.granted_title" = "Accessibility Permission Granted";
+"onboarding.accessibility.granted_description" = "Verification passed. Continue to the next step to test shortcut capture.";
+"onboarding.accessibility.not_granted_title" = "Current Status: Not Granted";
+"onboarding.accessibility.not_granted_description" = "Enable JustHighlights in System Settings. This status refreshes automatically within 1 second.";
+"onboarding.accessibility.open_system_settings" = "Open System Settings";
+"onboarding.accessibility.automation_tip" = "Tip: When capturing from a browser, macOS will ask for Automation permission on first use to read the page URL—no upfront setup needed.";
+"onboarding.shortcuts.title" = "Confirm Shortcuts & Try Capturing";
+"onboarding.shortcuts.quick_save_title" = "Quick Save";
+"onboarding.shortcuts.quick_save_description" = "Save immediately with a non-intrusive toast in the top-right corner";
+"onboarding.shortcuts.capture_with_note_title" = "Capture with Note";
+"onboarding.shortcuts.capture_with_note_description" = "Open a quick-note panel to add notes and tags before saving";
+"onboarding.practice.prompt" = "Sample text (select any text below and press a shortcut to try)";
+"onboarding.practice.captured_badge" = "Captured!";
+"onboarding.practice.sample_passage" = "The real value of reading isn't how many passages you highlight, but turning scattered insights from web pages, papers, and books into your own connected knowledge.\nSelect any sentence here and press Quick Save (default ⌥⇧H) or Capture with Note (default ⌥⇧N) to try seamless highlight capture!";
+"onboarding.button.back" = "Back";
+"onboarding.button.next" = "Next";
+"onboarding.button.finish" = "Finish & Get Started";
+"onboarding.language.tooltip" = "Switch interface language";
+
+/* Menu Bar */
+"menubar.accessibility.granted" = "Permission Granted";
+"menubar.accessibility.not_granted" = "Accessibility Needed";
+"menubar.accessibility.not_granted_help" = "Click to open setup guide";
+"menubar.recent.title" = "Recent Highlights";
+"menubar.recent.click_to_copy" = "Click to copy text";
+"menubar.recent.empty" = "No highlights yet. Select text and press ⌥⇧H to capture.";
+"menubar.copied" = "Copied";
+"menubar.action.open_main_window" = "Open Main Window";
+"menubar.action.settings" = "Settings";
+"menubar.action.quit" = "Quit JustHighlights";
+
+/* Main Window */
+"main_window.highlight_count_one" = "%d highlight";
+"main_window.highlight_count_other" = "%d highlights";
+"main_window.view_mode.list" = "List";
+"main_window.view_mode.board" = "Board";
+"main_window.view_mode.toggle_help" = "Switch between List and Focus Board mode (⌘2)";
+"main_window.export.button" = "Export";
+"main_window.export.help.single" = "Export current source as Markdown";
+"main_window.export.help.multiple" = "Export selected sources as Markdown";
+"main_window.export.help.all" = "Export all sources as Markdown";
+"main_window.inspector.hide_help" = "Hide Inspector";
+"main_window.inspector.show_help" = "Show Inspector";
+"main_window.search.placeholder" = "Search highlights, notes, or sources…";
+"main_window.header.source_fallback" = "Source";
+"main_window.header.tag_fallback" = "Tag";
+"main_window.header.selected_sources_one" = "%d Selected Source";
+"main_window.header.selected_sources_other" = "%d Selected Sources";
+
+/* Sidebar */
+"sidebar.all_highlights" = "All Highlights";
+"sidebar.unannotated" = "Unannotated";
+"sidebar.section.sources" = "SOURCES";
+"sidebar.section.tags" = "TAGS";
+"sidebar.empty.sources" = "No sources yet";
+"sidebar.empty.tags" = "No tags yet";
+"sidebar.menu.rename_source" = "Rename Source";
+"sidebar.menu.merge_into_other" = "Merge into Another Source…";
+"sidebar.menu.export_markdown" = "Export as Markdown";
+"sidebar.menu.delete_source" = "Delete Source";
+"sidebar.menu.merge_selected_sources" = "Merge Selected Sources…";
+"sidebar.menu.export_selected_markdown" = "Export Selected Sources as Markdown";
+"sidebar.menu.delete_selected_sources" = "Delete Selected Sources";
+"sidebar.rename.title" = "Rename Source";
+"sidebar.rename.placeholder" = "Source title";
+"sidebar.merge_single.title" = "Merge into Another Source";
+"sidebar.merge_single.subtitle_one" = "Move %2$d highlight from \"%1$@\" into the target source and delete the original source.";
+"sidebar.merge_single.subtitle_other" = "Move %2$d highlights from \"%1$@\" into the target source and delete the original source.";
+"sidebar.merge.candidate_count_one" = "%d highlight";
+"sidebar.merge.candidate_count_other" = "%d highlights";
+"sidebar.merge_multiple.title" = "Merge Selected Sources";
+"sidebar.merge_multiple.subtitle_unselected" = "Choose a target source to keep. Highlights from the other sources will be moved into it, and the original sources will be deleted.";
+"sidebar.merge_multiple.subtitle_s1_h1" = "Choose a target source to keep. %2$d highlight from the other %1$d source will be moved into it, and the original source will be deleted.";
+"sidebar.merge_multiple.subtitle_s1_hother" = "Choose a target source to keep. %2$d highlights from the other %1$d source will be moved into it, and the original source will be deleted.";
+"sidebar.merge_multiple.subtitle_sother_h1" = "Choose a target source to keep. %2$d highlight from the other %1$d sources will be moved into it, and the original sources will be deleted.";
+"sidebar.merge_multiple.subtitle_sother_hother" = "Choose a target source to keep. %2$d highlights from the other %1$d sources will be moved into it, and the original sources will be deleted.";
+"sidebar.delete_source.title" = "Delete Source";
+"sidebar.delete_sources.title" = "Delete Selected Sources";
+"sidebar.delete_source.message_one" = "Are you sure you want to delete \"%1$@\" and its %2$d highlight? This action cannot be undone.";
+"sidebar.delete_source.message_other" = "Are you sure you want to delete \"%1$@\" and its %2$d highlights? This action cannot be undone.";
+"sidebar.delete_sources.message_one" = "Are you sure you want to delete the %1$d selected sources and their %2$d highlight? This action cannot be undone.";
+"sidebar.delete_sources.message_other" = "Are you sure you want to delete the %1$d selected sources and their %2$d highlights? This action cannot be undone.";
+
+/* Highlight List */
+"highlight_list.menu.merge_selected" = "Merge Selected Highlights";
+"highlight_list.menu.copy_text" = "Copy Text";
+"highlight_list.menu.delete_highlight" = "Delete Highlight";
+"highlight_list.menu.delete_selected" = "Delete Selected Highlights";
+"highlight_list.delete_single.message" = "Are you sure you want to delete this highlight? This action cannot be undone.";
+"highlight_list.delete_multiple.message_one" = "Are you sure you want to delete the %d selected highlight? This action cannot be undone.";
+"highlight_list.delete_multiple.message_other" = "Are you sure you want to delete the %d selected highlights? This action cannot be undone.";
+"highlight_list.empty.search_title" = "No Matching Highlights";
+"highlight_list.empty.title" = "No Highlights Yet";
+"highlight_list.empty.search_description" = "Try a different search query or switch to another filter.";
+"highlight_list.empty.description" = "Select text in any app and press ⌥⇧H to quick save, or ⌥⇧N to capture with a note.";
+"highlight_list.empty.clear_search" = "Clear Search";
+
+/* Board */
+"board.hint" = "Drag cards from the same source to merge · Double-click to quick edit · ⌘Z to undo";
+"board.menu.quick_edit" = "Quick Edit";
+"board.drop_badge" = "Drop to Merge";
+"board.empty.title" = "No Highlights in This View";
+"board.empty.search_description" = "Try a different search query, or return to List mode to switch sources or tags.";
+"board.empty.return_to_list" = "Return to List Mode (⌘2)";
+
+/* Inspector */
+"inspector.empty.title" = "No Highlight Selected";
+"inspector.empty.description" = "Select a highlight in the list to view and edit its text, note, tags, and source info.";
+"inspector.multi.selected_count_one" = "%d Highlight Selected";
+"inspector.multi.selected_count_other" = "%d Highlights Selected";
+"inspector.multi.merge_description" = "Selected highlights are from the same source and can be merged in capture order (⌘Z to undo).";
+"inspector.action.copy_text" = "Copy Text";
+"inspector.action.copied" = "Copied";
+"inspector.action.go_to_source" = "Go to Source";
+"inspector.action.go_to_source_help" = "Jump to this highlight's source";
+"inspector.action.delete_help" = "Delete Highlight";
+"inspector.action.delete_accessibility_label" = "Delete";
+"inspector.section.quote" = "Highlight Text";
+"inspector.section.note" = "Note";
+"inspector.note.placeholder" = "Add a note…";
+"inspector.section.tags" = "Tags";
+"inspector.tags.placeholder" = "Add tag…";
+"inspector.section.source_info" = "Source Info";
+"inspector.source.title_label" = "Title";
+"inspector.source.title_placeholder" = "Source title";
+"inspector.source.url_label" = "URL";
+"inspector.source.url_placeholder" = "https://…";
+"inspector.source.open_link" = "Open Link";
+"inspector.source.local_file_label" = "Local File";
+"inspector.source.file_missing_badge" = "File Missing";
+"inspector.source.relocate_file" = "Relocate…";
+"inspector.source.link_file" = "Link File…";
+"inspector.source.open_file" = "Open File";
+"inspector.source.file_path_placeholder" = "Local file path";
+"inspector.source.file_missing_description" = "The original file was moved or deleted. Existing highlights are unaffected—click \"Relocate…\" to link a new path.";
+
+/* Quick Edit Sheet */
+"quick_edit.title" = "Quick Edit Highlight";
+"quick_edit.tags.placeholder" = "Add tag (Return or comma to confirm)…";
+"quick_edit.footer.hint" = "Esc Cancel · ⌘↩ Save";
+
+/* Quick Note Panel */
+"quick_note.window_title" = "Add Note";
+"quick_note.source_title_placeholder" = "Source title";
+"quick_note.note_placeholder" = "Add a note…";
+"quick_note.tags_placeholder" = "Add tag…";
+"quick_note.footer.hint" = "Esc Cancel · ⌘↩ Save · ⇧⌘↩ View";
+"quick_note.action.save_and_view" = "Save & View";
+"quick_note.action.save_and_view_help" = "Save and view this highlight in the main window (⇧⌘↩)";
+
+/* Toast Panel */
+"toast.saved.open_help" = "Click to view this highlight in the main window";
+"toast.saved.undo" = "Undo";
+"toast.saved.add_note" = "Add Note";
+
+/* Notices & Errors */
+"notice.empty_selection" = "No selected text detected";
+"notice.duplicate_skipped" = "Highlight already saved";
+"notice.different_sources_merge_rejected" = "Only highlights from the same source can be merged";
+"notice.database_fallback_in_memory" = "Failed to open local database; running in temporary in-memory mode: %@";
+"notice.missing_local_file" = "Local file not found. It may have been moved or deleted. Click \"Relocate…\" to update the path.";
+"notice.relocated_local_file" = "Local file path updated";
+"notice.exported_prefix" = "Exported";
+"notice.exported_file" = "Exported %@";
+"notice.exported_markdown_files_one" = "Exported %d Markdown file";
+"notice.exported_markdown_files_other" = "Exported %d Markdown files";
+"notice.click_to_open_file" = "Click to open file";
+"notice.click_to_open_folder" = "Click to open folder";
+"notice.no_sources_to_export" = "No sources available to export";
+"notice.cannot_open_exported_file" = "Unable to open exported file: file does not exist";
+"notice.cannot_open_exported_folder" = "Unable to open exported folder: folder does not exist";
+"notice.error.load_highlights" = "Failed to load highlights: %@";
+"notice.error.focus_highlight" = "Failed to locate highlight: %@";
+"notice.error.save_highlight" = "Failed to save highlight: %@";
+"notice.error.delete_highlight" = "Failed to delete highlight: %@";
+"notice.error.rename_source" = "Failed to rename source: %@";
+"notice.error.update_source_metadata" = "Failed to update source info: %@";
+"notice.error.open_local_file" = "Failed to open local file: %@";
+"notice.error.reveal_local_file" = "Failed to reveal local file: %@";
+"notice.error.relocate_local_file" = "Failed to update local file path: %@";
+"notice.error.merge_sources" = "Failed to merge sources: %@";
+"notice.error.delete_sources" = "Failed to delete source: %@";
+"notice.error.export_failed" = "Export failed: %@";
+"notice.error.merge_highlights" = "Failed to merge highlights: %@";
+"notice.error.undo_merge" = "Failed to undo merge: %@";
+
+/* Save / Open Panels */
+"panels.export_source.title" = "Export as Markdown";
+"panels.export_source.prompt" = "Export";
+"panels.export_all.title" = "Export All Sources as Markdown";
+"panels.export_all.message" = "Choose a folder to save the Markdown files.";
+"panels.export_selected.title" = "Export Selected Sources as Markdown";
+"panels.export_selected.message_one" = "Choose a folder to save %d Markdown file.";
+"panels.export_selected.message_other" = "Choose a folder to save %d Markdown files.";
+"panels.export_directory.prompt" = "Export Here";
+"panels.choose_pdf.title" = "Choose Local PDF File";
+"panels.choose_pdf.prompt" = "Choose";
+
+/* Storage Errors */
+"storage_error.highlight_not_found" = "The specified highlight could not be found.";
+"storage_error.source_not_found" = "The specified source could not be found.";
+"storage_error.invalid_uuid" = "Invalid identifier: %@";
+"storage_error.invalid_source_kind" = "Invalid source type: %@";
+"storage_error.duplicate_source_canonical_key" = "This local file is already linked to another source. Use \"Merge into Another Source…\" in the sidebar to combine highlights.";
+"storage_error.invalid_local_file_path" = "The selected local file does not exist or cannot be accessed.";
+"storage_error.not_implemented" = "Feature not implemented: %@";
+
+/* Undo */
+"undo.merge_highlights" = "Merge Highlights";
+
+/* Capture */
+"capture.unknown_app" = "Unknown App";

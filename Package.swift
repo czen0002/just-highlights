@@ -24,10 +24,15 @@ private let testSwiftSettings: [SwiftSetting] = useCLTTestingPluginFallback
 
 let package = Package(
     name: "JustHighlights",
+    defaultLocalization: "en",
     platforms: [
         .macOS(.v14)
     ],
     products: [
+        .library(
+            name: "AppLocalization",
+            targets: ["AppLocalization"]
+        ),
         .library(
             name: "CoreModel",
             targets: ["CoreModel"]
@@ -58,6 +63,17 @@ let package = Package(
         .package(path: "Packages/KeyboardShortcuts")
     ],
     targets: [
+        .target(
+            name: "AppLocalization",
+            resources: [
+                .process("Resources")
+            ]
+        ),
+        .testTarget(
+            name: "AppLocalizationTests",
+            dependencies: ["AppLocalization"],
+            swiftSettings: testSwiftSettings
+        ),
         .target(
             name: "CoreModel"
         ),

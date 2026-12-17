@@ -1,0 +1,247 @@
+/* 应用与通用操作 */
+"app.open_main_window" = "打开主窗口";
+"app.language.follow_system" = "跟随系统";
+"app.action.cancel" = "取消";
+"app.action.save" = "保存";
+"app.action.delete" = "删除";
+"app.action.merge" = "合并";
+
+/* 偏好设置 */
+"settings.section.global_shortcuts" = "全局快捷键";
+"settings.shortcut.quick_save" = "静默快存：";
+"settings.shortcut.capture_with_note" = "捕获并批注：";
+"settings.section.general_and_appearance" = "通用与外观";
+"settings.language.label" = "界面语言";
+"settings.language.restart_hint" = "应用内界面已更新。重启后系统菜单栏与文件弹窗也将同步生效。";
+"settings.language.restart_button" = "重新启动";
+"settings.toggle.clean_pdf_line_breaks" = "智能修复 PDF 换行";
+"settings.toggle.show_dock_icon" = "在 Dock 中显示图标";
+"settings.section.accessibility" = "辅助功能权限";
+"settings.accessibility.granted" = "已授权";
+"settings.accessibility.not_granted" = "未授权";
+"settings.accessibility.granted_description" = "全局文本捕获与来源识别已就绪。";
+"settings.accessibility.not_granted_description" = "请在系统设置中启用 JustHighlights 辅助功能权限。";
+"settings.accessibility.open_system_settings" = "前往系统设置";
+"settings.accessibility.open_setup_guide" = "打开配置引导";
+"settings.section.local_storage" = "本地存储";
+"settings.storage.reveal_in_finder" = "在 Finder 中显示";
+
+/* 首次引导 */
+"onboarding.window_title" = "欢迎使用 JustHighlights";
+"onboarding.subtitle" = "两步完成配置，在任意应用中无感保存高亮与批注。";
+"onboarding.step.accessibility" = "1. 辅助功能权限";
+"onboarding.step.shortcuts_and_practice" = "2. 快捷键确认与试抓";
+"onboarding.accessibility.title" = "授予辅助功能权限（必需）";
+"onboarding.accessibility.description" = "JustHighlights 需要辅助功能权限以读取当前应用的选中文本与文档来源。本应用纯本地运行，绝不上传任何文本数据。";
+"onboarding.accessibility.granted_title" = "已授权辅助功能权限";
+"onboarding.accessibility.granted_description" = "检测已通过，可以继续下一步测试快捷键捕获。";
+"onboarding.accessibility.not_granted_title" = "当前状态：未授权";
+"onboarding.accessibility.not_granted_description" = "请在系统设置中开启 JustHighlights，授权后此处将在 1 秒内自动更新。";
+"onboarding.accessibility.open_system_settings" = "前往系统设置";
+"onboarding.accessibility.automation_tip" = "提示：从浏览器抓取网页 URL 时，macOS 会在首次捕获时按需询问自动化权限，无需在此提前配置。";
+"onboarding.shortcuts.title" = "确认全局快捷键并立即试抓";
+"onboarding.shortcuts.quick_save_title" = "静默快存";
+"onboarding.shortcuts.quick_save_description" = "立即保存并在右上角弹出不抢焦点的 Toast";
+"onboarding.shortcuts.capture_with_note_title" = "捕获并批注";
+"onboarding.shortcuts.capture_with_note_description" = "弹出快捷批注浮窗，支持添加批注与标签，确认保存后入库";
+"onboarding.practice.prompt" = "示例文本（请用鼠标划选其中任意文字并按快捷键试抓）";
+"onboarding.practice.captured_badge" = "试抓成功";
+"onboarding.practice.sample_passage" = "阅读的真正价值不在于划下多少句子，而在于把分散在网页、论文与电子书中的灵感沉淀为自己的知识网络。\n试着用鼠标划选这段文字中的任意一句，然后按下静默快存快捷键（默认 ⌥⇧H）或捕获并批注快捷键（默认 ⌥⇧N），立即体验无感高亮捕获！";
+"onboarding.button.back" = "上一步";
+"onboarding.button.next" = "下一步";
+"onboarding.button.finish" = "完成并开始使用";
+"onboarding.language.tooltip" = "切换界面语言";
+
+/* 菜单栏 */
+"menubar.accessibility.granted" = "权限已授权";
+"menubar.accessibility.not_granted" = "未授权辅助功能";
+"menubar.accessibility.not_granted_help" = "点击打开权限引导";
+"menubar.recent.title" = "最近高亮";
+"menubar.recent.click_to_copy" = "点击复制正文";
+"menubar.recent.empty" = "暂无高亮记录，选中文本后按 ⌥⇧H 捕获";
+"menubar.copied" = "已复制";
+"menubar.action.open_main_window" = "打开主窗口";
+"menubar.action.settings" = "偏好设置";
+"menubar.action.quit" = "退出 JustHighlights";
+
+/* 主窗口 */
+"main_window.highlight_count_one" = "%d 条高亮";
+"main_window.highlight_count_other" = "%d 条高亮";
+"main_window.view_mode.list" = "列表";
+"main_window.view_mode.board" = "看板";
+"main_window.view_mode.toggle_help" = "切换列表 / 聚焦看板模式 (⌘2)";
+"main_window.export.button" = "导出";
+"main_window.export.help.single" = "导出当前来源为 Markdown";
+"main_window.export.help.multiple" = "导出所选来源为 Markdown";
+"main_window.export.help.all" = "导出全部来源为 Markdown";
+"main_window.inspector.hide_help" = "隐藏右侧详情栏";
+"main_window.inspector.show_help" = "显示右侧详情栏";
+"main_window.search.placeholder" = "搜索高亮、批注或来源…";
+"main_window.header.source_fallback" = "来源";
+"main_window.header.tag_fallback" = "标签";
+"main_window.header.selected_sources_one" = "已选 %d 个来源";
+"main_window.header.selected_sources_other" = "已选 %d 个来源";
+
+/* 侧边栏 */
+"sidebar.all_highlights" = "全部高亮";
+"sidebar.unannotated" = "无批注";
+"sidebar.section.sources" = "来源";
+"sidebar.section.tags" = "标签";
+"sidebar.empty.sources" = "暂无来源";
+"sidebar.empty.tags" = "暂无标签";
+"sidebar.menu.rename_source" = "重命名来源";
+"sidebar.menu.merge_into_other" = "合并到其他来源…";
+"sidebar.menu.export_markdown" = "导出为 Markdown";
+"sidebar.menu.delete_source" = "删除来源";
+"sidebar.menu.merge_selected_sources" = "合并所选来源…";
+"sidebar.menu.export_selected_markdown" = "导出所选来源为 Markdown";
+"sidebar.menu.delete_selected_sources" = "删除所选来源";
+"sidebar.rename.title" = "重命名来源";
+"sidebar.rename.placeholder" = "来源标题";
+"sidebar.merge_single.title" = "合并到其他来源";
+"sidebar.merge_single.subtitle_one" = "将「%1$@」中的 %2$d 条高亮迁移到目标来源，并删除原来源。";
+"sidebar.merge_single.subtitle_other" = "将「%1$@」中的 %2$d 条高亮迁移到目标来源，并删除原来源。";
+"sidebar.merge.candidate_count_one" = "%d 条";
+"sidebar.merge.candidate_count_other" = "%d 条";
+"sidebar.merge_multiple.title" = "合并所选来源";
+"sidebar.merge_multiple.subtitle_unselected" = "请选择要保留的目标来源，其余来源中的高亮将迁移至目标来源并删除原来源。";
+"sidebar.merge_multiple.subtitle_s1_h1" = "选择要保留的目标来源，其余 %1$d 个来源中的 %2$d 条高亮将迁移至目标来源并删除原来源。";
+"sidebar.merge_multiple.subtitle_s1_hother" = "选择要保留的目标来源，其余 %1$d 个来源中的 %2$d 条高亮将迁移至目标来源并删除原来源。";
+"sidebar.merge_multiple.subtitle_sother_h1" = "选择要保留的目标来源，其余 %1$d 个来源中的 %2$d 条高亮将迁移至目标来源并删除原来源。";
+"sidebar.merge_multiple.subtitle_sother_hother" = "选择要保留的目标来源，其余 %1$d 个来源中的 %2$d 条高亮将迁移至目标来源并删除原来源。";
+"sidebar.delete_source.title" = "删除来源";
+"sidebar.delete_sources.title" = "删除所选来源";
+"sidebar.delete_source.message_one" = "确定要删除「%1$@」及其包含的 %2$d 条高亮吗？此操作无法撤销。";
+"sidebar.delete_source.message_other" = "确定要删除「%1$@」及其包含的 %2$d 条高亮吗？此操作无法撤销。";
+"sidebar.delete_sources.message_one" = "确定要删除所选的 %1$d 个来源及其包含的 %2$d 条高亮吗？此操作无法撤销。";
+"sidebar.delete_sources.message_other" = "确定要删除所选的 %1$d 个来源及其包含的 %2$d 条高亮吗？此操作无法撤销。";
+
+/* 高亮列表 */
+"highlight_list.menu.merge_selected" = "合并所选高亮";
+"highlight_list.menu.copy_text" = "复制正文";
+"highlight_list.menu.delete_highlight" = "删除高亮";
+"highlight_list.menu.delete_selected" = "删除所选高亮";
+"highlight_list.delete_single.message" = "确定要删除这条高亮吗？此操作无法撤销。";
+"highlight_list.delete_multiple.message_one" = "确定要删除所选的 %d 条高亮吗？此操作无法撤销。";
+"highlight_list.delete_multiple.message_other" = "确定要删除所选的 %d 条高亮吗？此操作无法撤销。";
+"highlight_list.empty.search_title" = "未找到匹配的高亮";
+"highlight_list.empty.title" = "暂无高亮";
+"highlight_list.empty.search_description" = "尝试更换搜索关键词，或切换到其他筛选视图。";
+"highlight_list.empty.description" = "在其他应用中选中文本后，按 ⌥⇧H 静默保存，或按 ⌥⇧N 捕获并添加批注。";
+"highlight_list.empty.clear_search" = "清除搜索";
+
+/* 聚焦看板 */
+"board.hint" = "拖拽同来源卡片即可合并 · 双击卡片快速编辑 · ⌘Z 撤销";
+"board.menu.quick_edit" = "快速编辑";
+"board.drop_badge" = "松手合并";
+"board.empty.title" = "当前视图暂无高亮";
+"board.empty.search_description" = "尝试更换搜索关键词，或返回列表切换其他来源与标签。";
+"board.empty.return_to_list" = "返回列表模式 (⌘2)";
+
+/* 右侧详情栏 */
+"inspector.empty.title" = "未选择高亮";
+"inspector.empty.description" = "在中间列表中选择一条高亮以查看和编辑正文、批注、标签及来源信息。";
+"inspector.multi.selected_count_one" = "已选择 %d 条高亮";
+"inspector.multi.selected_count_other" = "已选择 %d 条高亮";
+"inspector.multi.merge_description" = "所选高亮属于同一来源，可按捕获时间顺序合并为一条高亮（支持 ⌘Z 撤销）。";
+"inspector.action.copy_text" = "复制正文";
+"inspector.action.copied" = "已复制";
+"inspector.action.go_to_source" = "前往来源";
+"inspector.action.go_to_source_help" = "跳转到所属来源分组";
+"inspector.action.delete_help" = "删除高亮";
+"inspector.action.delete_accessibility_label" = "删除";
+"inspector.section.quote" = "高亮正文";
+"inspector.section.note" = "批注";
+"inspector.note.placeholder" = "添加批注…";
+"inspector.section.tags" = "标签";
+"inspector.tags.placeholder" = "添加标签…";
+"inspector.section.source_info" = "来源信息";
+"inspector.source.title_label" = "标题";
+"inspector.source.title_placeholder" = "来源标题";
+"inspector.source.url_label" = "URL";
+"inspector.source.url_placeholder" = "https://…";
+"inspector.source.open_link" = "打开链接";
+"inspector.source.local_file_label" = "本地文件";
+"inspector.source.file_missing_badge" = "文件不存在";
+"inspector.source.relocate_file" = "重新定位…";
+"inspector.source.link_file" = "关联文件…";
+"inspector.source.open_file" = "打开文件";
+"inspector.source.file_path_placeholder" = "本地文件路径";
+"inspector.source.file_missing_description" = "原文件已被移动或删除，已有高亮不受影响，可点击「重新定位…」绑定新路径。";
+
+/* 快速编辑弹窗 */
+"quick_edit.title" = "快速编辑高亮";
+"quick_edit.tags.placeholder" = "添加标签（回车或逗号确认）…";
+"quick_edit.footer.hint" = "Esc 取消 · ⌘↩ 保存";
+
+/* 快捷批注浮窗 */
+"quick_note.window_title" = "添加批注";
+"quick_note.source_title_placeholder" = "来源标题";
+"quick_note.note_placeholder" = "输入批注…";
+"quick_note.tags_placeholder" = "添加标签…";
+"quick_note.footer.hint" = "Esc 取消 · ⌘↩ 保存 · ⇧⌘↩ 查看";
+"quick_note.action.save_and_view" = "保存并查看";
+"quick_note.action.save_and_view_help" = "保存并在主窗口查看该高亮 (⇧⌘↩)";
+
+/* 悬浮 Toast */
+"toast.saved.open_help" = "点击在主窗口中查看该高亮";
+"toast.saved.undo" = "撤销";
+"toast.saved.add_note" = "添加批注";
+
+/* 提示与错误信息 */
+"notice.empty_selection" = "未检测到选中文本";
+"notice.duplicate_skipped" = "该高亮已保存";
+"notice.different_sources_merge_rejected" = "仅支持合并同一来源的高亮";
+"notice.database_fallback_in_memory" = "本地数据库打开失败，已临时切换至内存模式：%@";
+"notice.missing_local_file" = "本地文件不存在，可能已被移动或删除，请点击「重新定位…」更新路径。";
+"notice.relocated_local_file" = "已更新本地文件路径";
+"notice.exported_prefix" = "已导出";
+"notice.exported_file" = "已导出 %@";
+"notice.exported_markdown_files_one" = "已导出 %d 个 Markdown 文件";
+"notice.exported_markdown_files_other" = "已导出 %d 个 Markdown 文件";
+"notice.click_to_open_file" = "点击打开文件";
+"notice.click_to_open_folder" = "点击打开文件夹";
+"notice.no_sources_to_export" = "当前没有可导出的来源";
+"notice.cannot_open_exported_file" = "无法打开导出文件：文件不存在";
+"notice.cannot_open_exported_folder" = "无法打开导出文件夹：文件夹不存在";
+"notice.error.load_highlights" = "加载高亮失败：%@";
+"notice.error.focus_highlight" = "定位高亮失败：%@";
+"notice.error.save_highlight" = "保存高亮失败：%@";
+"notice.error.delete_highlight" = "删除高亮失败：%@";
+"notice.error.rename_source" = "重命名来源失败：%@";
+"notice.error.update_source_metadata" = "更新来源信息失败：%@";
+"notice.error.open_local_file" = "打开本地文件失败：%@";
+"notice.error.reveal_local_file" = "定位本地文件失败：%@";
+"notice.error.relocate_local_file" = "更新本地文件路径失败：%@";
+"notice.error.merge_sources" = "合并来源失败：%@";
+"notice.error.delete_sources" = "删除来源失败：%@";
+"notice.error.export_failed" = "导出失败：%@";
+"notice.error.merge_highlights" = "合并高亮失败：%@";
+"notice.error.undo_merge" = "撤销合并失败：%@";
+
+/* 文件选择与导出弹窗 */
+"panels.export_source.title" = "导出为 Markdown";
+"panels.export_source.prompt" = "导出";
+"panels.export_all.title" = "导出全部来源为 Markdown";
+"panels.export_all.message" = "请选择用于保存 Markdown 文件的文件夹";
+"panels.export_selected.title" = "导出所选来源为 Markdown";
+"panels.export_selected.message_one" = "请选择用于保存 %d 个 Markdown 文件的文件夹";
+"panels.export_selected.message_other" = "请选择用于保存 %d 个 Markdown 文件的文件夹";
+"panels.export_directory.prompt" = "导出到此处";
+"panels.choose_pdf.title" = "选择本地 PDF 文件";
+"panels.choose_pdf.prompt" = "选择";
+
+/* 存储错误 */
+"storage_error.highlight_not_found" = "找不到指定的高亮记录";
+"storage_error.source_not_found" = "找不到指定的来源记录";
+"storage_error.invalid_uuid" = "无效的标识符：%@";
+"storage_error.invalid_source_kind" = "无效的来源类型：%@";
+"storage_error.duplicate_source_canonical_key" = "该本地文件已对应另一个来源，请在左侧使用「合并到其他来源…」整合高亮";
+"storage_error.invalid_local_file_path" = "所选本地文件不存在或无法访问";
+"storage_error.not_implemented" = "功能尚未实现：%@";
+
+/* 撤销 */
+"undo.merge_highlights" = "合并高亮";
+
+/* 捕获 */
+"capture.unknown_app" = "未知应用";
