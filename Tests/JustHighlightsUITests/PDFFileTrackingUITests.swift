@@ -113,29 +113,31 @@ struct PDFFileTrackingUITests {
         )
         vm.reload()
 
-        vm.openLocalFile(for: detail.source.id)
-        #expect(openedURLs.isEmpty)
-        #expect(vm.localFileStatus(for: detail.source.id) == .missing(lastKnownPath: expectedLastKnownPath))
-        #expect(vm.bannerNotice == Self.missingFileNotice)
+        AppLocalization.withLanguage(.zhHans) {
+            vm.openLocalFile(for: detail.source.id)
+            #expect(openedURLs.isEmpty)
+            #expect(vm.localFileStatus(for: detail.source.id) == .missing(lastKnownPath: expectedLastKnownPath))
+            #expect(vm.bannerNotice == Self.missingFileNotice)
 
-        vm.dismissBanner()
-        vm.revealLocalFileInFinder(for: detail.source.id)
-        #expect(revealedURLs.isEmpty)
-        #expect(vm.localFileStatus(for: detail.source.id) == .missing(lastKnownPath: expectedLastKnownPath))
-        #expect(vm.bannerNotice == Self.missingFileNotice)
+            vm.dismissBanner()
+            vm.revealLocalFileInFinder(for: detail.source.id)
+            #expect(revealedURLs.isEmpty)
+            #expect(vm.localFileStatus(for: detail.source.id) == .missing(lastKnownPath: expectedLastKnownPath))
+            #expect(vm.bannerNotice == Self.missingFileNotice)
 
-        // Also cover .noFilePath fallback when clicking open/reveal on a source with no path.
-        vm.dismissBanner()
-        vm.openLocalFile(for: noPathDetail.source.id)
-        #expect(openedURLs.isEmpty)
-        #expect(vm.localFileStatus(for: noPathDetail.source.id) == .unknown)
-        #expect(vm.bannerNotice == Self.missingFileNotice)
+            // Also cover .noFilePath fallback when clicking open/reveal on a source with no path.
+            vm.dismissBanner()
+            vm.openLocalFile(for: noPathDetail.source.id)
+            #expect(openedURLs.isEmpty)
+            #expect(vm.localFileStatus(for: noPathDetail.source.id) == .unknown)
+            #expect(vm.bannerNotice == Self.missingFileNotice)
 
-        vm.dismissBanner()
-        vm.revealLocalFileInFinder(for: noPathDetail.source.id)
-        #expect(revealedURLs.isEmpty)
-        #expect(vm.localFileStatus(for: noPathDetail.source.id) == .unknown)
-        #expect(vm.bannerNotice == Self.missingFileNotice)
+            vm.dismissBanner()
+            vm.revealLocalFileInFinder(for: noPathDetail.source.id)
+            #expect(revealedURLs.isEmpty)
+            #expect(vm.localFileStatus(for: noPathDetail.source.id) == .unknown)
+            #expect(vm.bannerNotice == Self.missingFileNotice)
+        }
     }
 
     @Test("openLocalFile and revealLocalFileInFinder auto-heal moved PDFs and invoke callbacks with the new path")
@@ -213,7 +215,9 @@ struct PDFFileTrackingUITests {
         vm.refreshLocalFileStatus(for: detailA.source.id)
         #expect(vm.localFileStatus(for: detailA.source.id) == .missing(lastKnownPath: oldURL.path(percentEncoded: false)))
 
-        vm.relocateSourceFile(id: detailA.source.id, to: relocatedURL)
+        AppLocalization.withLanguage(.zhHans) {
+            vm.relocateSourceFile(id: detailA.source.id, to: relocatedURL)
+        }
         #expect(vm.localFileStatus(for: detailA.source.id) == .available(path: expectedRelocatedPath))
         #expect(vm.bannerNotice == Self.relocatedSuccessNotice)
         #expect(vm.sources.first(where: { $0.id == detailA.source.id })?.source.filePath == expectedRelocatedPath)
@@ -384,16 +388,18 @@ struct PDFFileTrackingUITests {
         #expect(vm.localFileStatus(for: detail.source.id) == .missing(lastKnownPath: "docs/a.pdf"))
 
         // Open and Reveal keep .missing(lastKnownPath: "docs/a.pdf"), show missing notice, and do not invoke callbacks
-        vm.openLocalFile(for: detail.source.id)
-        #expect(openedURLs.isEmpty)
-        #expect(vm.localFileStatus(for: detail.source.id) == .missing(lastKnownPath: "docs/a.pdf"))
-        #expect(vm.bannerNotice == Self.missingFileNotice)
+        AppLocalization.withLanguage(.zhHans) {
+            vm.openLocalFile(for: detail.source.id)
+            #expect(openedURLs.isEmpty)
+            #expect(vm.localFileStatus(for: detail.source.id) == .missing(lastKnownPath: "docs/a.pdf"))
+            #expect(vm.bannerNotice == Self.missingFileNotice)
 
-        vm.dismissBanner()
-        vm.revealLocalFileInFinder(for: detail.source.id)
-        #expect(revealedURLs.isEmpty)
-        #expect(vm.localFileStatus(for: detail.source.id) == .missing(lastKnownPath: "docs/a.pdf"))
-        #expect(vm.bannerNotice == Self.missingFileNotice)
+            vm.dismissBanner()
+            vm.revealLocalFileInFinder(for: detail.source.id)
+            #expect(revealedURLs.isEmpty)
+            #expect(vm.localFileStatus(for: detail.source.id) == .missing(lastKnownPath: "docs/a.pdf"))
+            #expect(vm.bannerNotice == Self.missingFileNotice)
+        }
 
         // LibraryFilePanels ignores relative or empty paths and uses parent directory only for absolute existing dirs
         #expect(LibraryFilePanels.initialDirectoryURL(for: "docs/a.pdf") == nil)

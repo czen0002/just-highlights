@@ -1,15 +1,26 @@
 import AppKit
+import AppLocalization
 import CaptureCoordinator
 import CaptureEngine
+import Combine
 import CoreModel
 import Foundation
+import KeyboardShortcuts
 import Storage
 import SwiftUI
 
 public enum NoticeMessage {
-    public static let emptySelection = "未检测到选中文本"
-    public static let duplicateSkipped = "该高亮已保存"
-    public static let differentSourcesMergeRejected = "仅支持合并同一来源的高亮"
+    public static var emptySelection: String {
+        L10n.Notice.emptySelection()
+    }
+
+    public static var duplicateSkipped: String {
+        L10n.Notice.duplicateSkipped()
+    }
+
+    public static var differentSourcesMergeRejected: String {
+        L10n.Notice.differentSourcesMergeRejected()
+    }
 }
 
 public struct HighlightFocusRequest: Equatable, Sendable {
@@ -40,18 +51,26 @@ public final class AppState: ObservableObject {
     @Published public private(set) var libraryRevision: Int = 0
     @Published public private(set) var pendingHighlightFocus: HighlightFocusRequest?
     @Published public var shouldPresentOnboarding: Bool
+    @Published public private(set) var resolvedLanguage: ResolvedLanguage
+
+    public let canRelaunchApplication: Bool
+    public var needsRestartForSystemChrome: Bool {
+        settings.needsRestartForSystemChrome
+    }
 
     public var onRequestOnboarding: (() -> Void)?
     public var onOpenMainWindow: (() -> Void)?
 
     private let accessibility: any AccessibilityClient
     private let hotkeyService: any HotkeyServicing
+    private let relaunchHandler: (@MainActor () -> Void)?
     private var onboardingWindow: NSWindow?
     private var onboardingWindowDelegate: OnboardingWindowDelegate?
     private var hasStarted = false
     private let startupErrorMessage: String?
     private var pendingCaptureCommitTask: Task<Void, Never>?
     private var pendingCaptureCommitToken: UUID?
+    private var languagePreferenceCancellable: AnyCancellable?
 
     public init(
         repository: any HighlightRepository,
@@ -62,7 +81,9 @@ public final class AppState: ObservableObject {
         hotkeyService: any HotkeyServicing = HotkeyService(),
         toastController: ToastPanelController? = nil,
         quickNoteController: QuickNotePanelController? = nil,
-        startupErrorMessage: String? = nil
+        startupErrorMessage: String? = nil,
+        relaunchHandler: (@MainActor () -> Void)? = nil,
+        canRelaunchApplication: Bool? = nil
     ) {
         self.repository = repository
         self.coordinator = coordinator
@@ -73,8 +94,25 @@ public final class AppState: ObservableObject {
         self.toastController = toastController ?? ToastPanelController()
         self.quickNoteController = quickNoteController ?? QuickNotePanelController()
         self.startupErrorMessage = startupErrorMessage
+        self.relaunchHandler = relaunchHandler
+        self.canRelaunchApplication = canRelaunchApplication ?? (Bundle.main.bundleURL.pathExtension == "app")
         self.isAccessibilityTrusted = accessibility.isTrusted()
         self.shouldPresentOnboarding = !settings.hasCompletedOnboarding
+        self.resolvedLanguage = settings.resolvedLanguage
+
+        syncActiveLanguage()
+        self.languagePreferenceCancellable = settings.languagePreferenceDidChange.sink { [weak self] _ in
+            guard let self else { return }
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    self.syncActiveLanguage()
+                }
+            } else {
+                Task { @MainActor [weak self] in
+                    self?.syncActiveLanguage()
+                }
+            }
+        }
 
         loadRecentHighlights()
     }
@@ -97,10 +135,15 @@ public final class AppState: ObservableObject {
                 ?? FileManager.default.temporaryDirectory.appendingPathComponent("library.sqlite")
             do {
                 let inMemoryDB = try DatabaseManager.openInMemory()
+                let settings = AppSettings()
                 return makeConfigured(
                     databaseManager: inMemoryDB,
                     databaseURL: fallbackURL,
-                    startupErrorMessage: "本地数据库打开失败，已临时切换至内存模式：\(error.localizedDescription)"
+                    settings: settings,
+                    startupErrorMessage: L10n.Notice.databaseFallbackInMemory(
+                        error.localizedDescription,
+                        language: settings.resolvedLanguage
+                    )
                 )
             } catch {
                 fatalError("Unable to initialize JustHighlights database: \(error)")
@@ -111,10 +154,10 @@ public final class AppState: ObservableObject {
     private static func makeConfigured(
         databaseManager: DatabaseManager,
         databaseURL: URL,
+        settings: AppSettings = AppSettings(),
         startupErrorMessage: String?
     ) -> AppState {
         let repository = SQLiteHighlightRepository(dbWriter: databaseManager.dbWriter)
-        let settings = AppSettings()
         let accessibility = LiveAccessibilityClient()
         let pasteboard = LivePasteboardClient()
         let keyPoster = LiveKeyEventPoster()
@@ -310,6 +353,42 @@ public final class AppState: ObservableObject {
 
     // MARK: - App Preferences, Permissions & Onboarding
 
+    private func syncActiveLanguage() {
+        let target = settings.resolvedLanguage
+        AppLocalization.setActiveLanguage(target)
+        KeyboardShortcuts.localizationLanguageCode = target.keyboardShortcutsCode
+        if resolvedLanguage != target {
+            resolvedLanguage = target
+        }
+        onboardingWindow?.title = L10n.Onboarding.windowTitle(language: target)
+    }
+
+    public func relaunchApplication() {
+        guard canRelaunchApplication || relaunchHandler != nil else { return }
+
+        NotificationCenter.default.post(name: .justHighlightsFlushPendingEdits, object: nil)
+
+        if let relaunchHandler {
+            relaunchHandler()
+            return
+        }
+
+        let bundleURL = Bundle.main.bundleURL
+        guard bundleURL.pathExtension == "app" else { return }
+
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: bundleURL, configuration: configuration) { [weak self] _, error in
+            Task { @MainActor [weak self] in
+                if let error {
+                    self?.toastController.showNotice(error.localizedDescription, isError: true)
+                } else {
+                    NSApp?.terminate(nil)
+                }
+            }
+        }
+    }
+
     public func applyDockVisibility() {
         guard let app = NSApp else { return }
         let targetPolicy: NSApplication.ActivationPolicy = settings.showDockIcon ? .regular : .accessory
@@ -348,7 +427,7 @@ public final class AppState: ObservableObject {
 
         guard NSApp != nil else { return }
 
-        let onboardingView = OnboardingView(
+        let onboardingView = OnboardingWindowRootView(
             appState: self,
             onDismiss: { [weak self] in
                 self?.dismissOnboardingWindow()
@@ -356,6 +435,7 @@ public final class AppState: ObservableObject {
         )
 
         if let existing = onboardingWindow {
+            existing.title = L10n.Onboarding.windowTitle(language: resolvedLanguage)
             existing.contentView = NSHostingView(rootView: onboardingView)
             NSApp.activate(ignoringOtherApps: true)
             existing.makeKeyAndOrderFront(nil)
@@ -371,7 +451,7 @@ public final class AppState: ObservableObject {
         let windowDelegate = OnboardingWindowDelegate { [weak self] in
             self?.handleOnboardingWindowClosed()
         }
-        window.title = "欢迎使用 JustHighlights"
+        window.title = L10n.Onboarding.windowTitle(language: resolvedLanguage)
         window.isReleasedWhenClosed = false
         window.delegate = windowDelegate
         window.center()
@@ -494,6 +574,17 @@ public final class AppState: ObservableObject {
             }
         }
         pendingCaptureCommitTask = task
+    }
+}
+
+@MainActor
+private struct OnboardingWindowRootView: View {
+    @ObservedObject var appState: AppState
+    let onDismiss: () -> Void
+
+    var body: some View {
+        OnboardingView(appState: appState, onDismiss: onDismiss)
+            .environment(\.appLanguage, appState.resolvedLanguage)
     }
 }
 

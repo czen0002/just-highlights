@@ -1,3 +1,4 @@
+import AppLocalization
 import CoreModel
 import Foundation
 import Storage
@@ -187,7 +188,9 @@ struct SidebarMultiSelectTests {
 
         #expect(vm.isSingleSourceFilter == false)
         #expect(vm.activeSourceSummary == nil)
-        #expect(vm.currentHeaderTitle == "已选 2 个来源")
+        AppLocalization.withLanguage(.zhHans) {
+            #expect(vm.currentHeaderTitle == "已选 2 个来源")
+        }
 
         let expectedSidebarOrder = vm.sources.map(\.id).filter { $0 == aID || $0 == bID }
         #expect(expectedSidebarOrder.count == 2)
@@ -311,19 +314,21 @@ struct SidebarMultiSelectTests {
         vm.refreshLocalFileStatus(for: bH.source.id)
         let initialStatuses = vm.sourceFileStatuses
 
-        vm.mergeSources(from: [aH.source.id, bH.source.id], into: aH.source.id)
-        #expect(vm.filter == activeFilter)
-        #expect(vm.sourceFileStatuses == initialStatuses)
-        #expect(mutationCount == 0)
-        #expect(vm.bannerNotice?.hasPrefix("合并来源失败：") == true)
-        #expect(vm.pendingNotice?.isError == true)
+        AppLocalization.withLanguage(.zhHans) {
+            vm.mergeSources(from: [aH.source.id, bH.source.id], into: aH.source.id)
+            #expect(vm.filter == activeFilter)
+            #expect(vm.sourceFileStatuses == initialStatuses)
+            #expect(mutationCount == 0)
+            #expect(vm.bannerNotice?.hasPrefix("合并来源失败：") == true)
+            #expect(vm.pendingNotice?.isError == true)
 
-        vm.deleteSources(ids: [aH.source.id, bH.source.id])
-        #expect(vm.filter == activeFilter)
-        #expect(vm.sourceFileStatuses == initialStatuses)
-        #expect(mutationCount == 0)
-        #expect(vm.bannerNotice?.hasPrefix("删除来源失败：") == true)
-        #expect(vm.pendingNotice?.isError == true)
+            vm.deleteSources(ids: [aH.source.id, bH.source.id])
+            #expect(vm.filter == activeFilter)
+            #expect(vm.sourceFileStatuses == initialStatuses)
+            #expect(mutationCount == 0)
+            #expect(vm.bannerNotice?.hasPrefix("删除来源失败：") == true)
+            #expect(vm.pendingNotice?.isError == true)
+        }
     }
 
     @Test("exportSources emits clickable v1.6.0 export notices for multi, single, empty, and error cases")
@@ -344,60 +349,62 @@ struct SidebarMultiSelectTests {
             .appendingPathComponent("justhighlights-multi-export-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempRoot) }
 
-        // Multiple sources -> clickable directory notice
-        let multiDir = tempRoot.appendingPathComponent("multi", isDirectory: true)
-        vm.exportSources([hA.source.id, hB.source.id], to: multiDir)
-        let multiNotice = try #require(vm.pendingNotice)
-        #expect(multiNotice.message == "已导出 2 个 Markdown 文件")
-        #expect(multiNotice.subtitle == "点击打开文件夹")
-        #expect(multiNotice.isError == false)
-        #expect(multiNotice.autoDismissDuration == ToastPanelController.exportNoticeAutoDismissDuration)
-        #expect(multiNotice.openTarget == .directory(multiDir))
-        #expect(vm.openExportedTarget(try #require(multiNotice.openTarget)) == true)
-        #expect(openedURLs == [multiDir])
+        try AppLocalization.withLanguage(.zhHans) {
+            // Multiple sources -> clickable directory notice
+            let multiDir = tempRoot.appendingPathComponent("multi", isDirectory: true)
+            vm.exportSources([hA.source.id, hB.source.id], to: multiDir)
+            let multiNotice = try #require(vm.pendingNotice)
+            #expect(multiNotice.message == "已导出 2 个 Markdown 文件")
+            #expect(multiNotice.subtitle == "点击打开文件夹")
+            #expect(multiNotice.isError == false)
+            #expect(multiNotice.autoDismissDuration == ToastPanelController.exportNoticeAutoDismissDuration)
+            #expect(multiNotice.openTarget == .directory(multiDir))
+            #expect(vm.openExportedTarget(try #require(multiNotice.openTarget)) == true)
+            #expect(openedURLs == [multiDir])
 
-        // Single valid source -> clickable file notice
-        let singleDir = tempRoot.appendingPathComponent("single", isDirectory: true)
-        vm.exportSources([hA.source.id], to: singleDir)
-        let singleNotice = try #require(vm.pendingNotice)
-        let expectedSingleFile = singleDir.appendingPathComponent("Alpha Export.md", isDirectory: false)
-        #expect(singleNotice.message == "已导出 1 个 Markdown 文件")
-        #expect(singleNotice.subtitle == "点击打开文件")
-        #expect(singleNotice.isError == false)
-        #expect(singleNotice.autoDismissDuration == ToastPanelController.exportNoticeAutoDismissDuration)
-        #expect(singleNotice.openTarget == .file(expectedSingleFile))
-        #expect(vm.openExportedTarget(try #require(singleNotice.openTarget)) == true)
-        #expect(openedURLs == [multiDir, expectedSingleFile])
+            // Single valid source -> clickable file notice
+            let singleDir = tempRoot.appendingPathComponent("single", isDirectory: true)
+            vm.exportSources([hA.source.id], to: singleDir)
+            let singleNotice = try #require(vm.pendingNotice)
+            let expectedSingleFile = singleDir.appendingPathComponent("Alpha Export.md", isDirectory: false)
+            #expect(singleNotice.message == "已导出 1 个 Markdown 文件")
+            #expect(singleNotice.subtitle == "点击打开文件")
+            #expect(singleNotice.isError == false)
+            #expect(singleNotice.autoDismissDuration == ToastPanelController.exportNoticeAutoDismissDuration)
+            #expect(singleNotice.openTarget == .file(expectedSingleFile))
+            #expect(vm.openExportedTarget(try #require(singleNotice.openTarget)) == true)
+            #expect(openedURLs == [multiDir, expectedSingleFile])
 
-        // Empty selection -> non-clickable error notice
-        let emptyDir = tempRoot.appendingPathComponent("empty", isDirectory: true)
-        vm.exportSources([], to: emptyDir)
-        let emptyNotice = try #require(vm.pendingNotice)
-        #expect(emptyNotice.message == "当前没有可导出的来源")
-        #expect(emptyNotice.subtitle == nil)
-        #expect(emptyNotice.isError == true)
-        #expect(emptyNotice.openTarget == nil)
-        #expect(emptyNotice.autoDismissDuration == nil)
+            // Empty selection -> non-clickable error notice
+            let emptyDir = tempRoot.appendingPathComponent("empty", isDirectory: true)
+            vm.exportSources([], to: emptyDir)
+            let emptyNotice = try #require(vm.pendingNotice)
+            #expect(emptyNotice.message == "当前没有可导出的来源")
+            #expect(emptyNotice.subtitle == nil)
+            #expect(emptyNotice.isError == true)
+            #expect(emptyNotice.openTarget == nil)
+            #expect(emptyNotice.autoDismissDuration == nil)
 
-        // All invalid source IDs -> non-clickable error notice
-        vm.exportSources([UUID()], to: emptyDir)
-        let invalidNotice = try #require(vm.pendingNotice)
-        #expect(invalidNotice.message == "当前没有可导出的来源")
-        #expect(invalidNotice.subtitle == nil)
-        #expect(invalidNotice.isError == true)
-        #expect(invalidNotice.openTarget == nil)
-        #expect(invalidNotice.autoDismissDuration == nil)
+            // All invalid source IDs -> non-clickable error notice
+            vm.exportSources([UUID()], to: emptyDir)
+            let invalidNotice = try #require(vm.pendingNotice)
+            #expect(invalidNotice.message == "当前没有可导出的来源")
+            #expect(invalidNotice.subtitle == nil)
+            #expect(invalidNotice.isError == true)
+            #expect(invalidNotice.openTarget == nil)
+            #expect(invalidNotice.autoDismissDuration == nil)
 
-        // Failure case (target directory path is an existing regular file)
-        let blockingFile = tempRoot.appendingPathComponent("not-a-dir", isDirectory: false)
-        try Data("block".utf8).write(to: blockingFile)
-        vm.exportSources([hA.source.id], to: blockingFile)
-        let failureNotice = try #require(vm.pendingNotice)
-        #expect(failureNotice.message.hasPrefix("导出失败："))
-        #expect(failureNotice.subtitle == nil)
-        #expect(failureNotice.isError == true)
-        #expect(failureNotice.openTarget == nil)
-        #expect(failureNotice.autoDismissDuration == nil)
+            // Failure case (target directory path is an existing regular file)
+            let blockingFile = tempRoot.appendingPathComponent("not-a-dir", isDirectory: false)
+            try Data("block".utf8).write(to: blockingFile)
+            vm.exportSources([hA.source.id], to: blockingFile)
+            let failureNotice = try #require(vm.pendingNotice)
+            #expect(failureNotice.message.hasPrefix("导出失败："))
+            #expect(failureNotice.subtitle == nil)
+            #expect(failureNotice.isError == true)
+            #expect(failureNotice.openTarget == nil)
+            #expect(failureNotice.autoDismissDuration == nil)
+        }
     }
 
     // MARK: - MainWindowView Toolbar Export Routing & SidebarView Construction

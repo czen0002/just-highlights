@@ -1,4 +1,5 @@
 import AppKit
+import AppLocalization
 import CoreModel
 import SwiftUI
 
@@ -25,7 +26,7 @@ private final class QuickNotePanel: NSPanel {
             backing: .buffered,
             defer: false
         )
-        title = "添加批注"
+        title = L10n.QuickNote.windowTitle()
         titleVisibility = .hidden
         titlebarAppearsTransparent = true
         level = .floating
@@ -144,7 +145,7 @@ private final class QuickNoteDraft: ObservableObject {
 
 @MainActor
 public final class QuickNotePanelController: NSObject, NSWindowDelegate {
-    private static let panelSize = NSSize(width: 460, height: 280)
+    private static let panelSize = NSSize(width: 490, height: 280)
 
     internal static func resolveKeyAction(
         keyCode: UInt16,
@@ -269,7 +270,9 @@ public final class QuickNotePanelController: NSObject, NSWindowDelegate {
 
         guard NSApp != nil else { return }
 
+        let language = AppLocalization.activeLanguage
         let targetPanel = ensurePanel()
+        targetPanel.title = L10n.QuickNote.windowTitle(language: language)
         targetPanel.onSaveShortcut = { [weak self] in
             self?.commitSave(mode: .saveOnly)
         }
@@ -292,6 +295,7 @@ public final class QuickNotePanelController: NSObject, NSWindowDelegate {
                 self?.dismiss()
             }
         )
+        .environment(\.appLanguage, language)
         let hostingView = NSHostingView(rootView: rootView)
         hostingView.frame = NSRect(origin: .zero, size: Self.panelSize)
         targetPanel.contentView = hostingView
@@ -348,6 +352,7 @@ private struct QuickNoteContentView: View {
     let onSaveAndOpen: () -> Void
     let onCancel: () -> Void
 
+    @Environment(\.appLanguage) private var language
     @FocusState private var isNoteFocused: Bool
 
     var body: some View {
@@ -361,7 +366,7 @@ private struct QuickNoteContentView: View {
         .padding(.horizontal, 14)
         .padding(.top, 26)
         .padding(.bottom, 12)
-        .frame(width: 460, height: 280)
+        .frame(width: 490, height: 280)
         .onAppear {
             DispatchQueue.main.async {
                 isNoteFocused = true
@@ -375,7 +380,7 @@ private struct QuickNoteContentView: View {
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
 
-            TextField("来源标题", text: $draft.sourceTitle)
+            TextField(L10n.QuickNote.sourceTitlePlaceholder(language: language), text: $draft.sourceTitle)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12, weight: .medium))
         }
@@ -408,7 +413,7 @@ private struct QuickNoteContentView: View {
                 .padding(6)
 
             if draft.note.isEmpty {
-                Text("输入批注…")
+                Text(L10n.QuickNote.notePlaceholder(language: language))
                     .font(.system(size: 13))
                     .foregroundStyle(.tertiary)
                     .padding(.horizontal, 11)
@@ -450,7 +455,7 @@ private struct QuickNoteContentView: View {
                             .background(Color.accentColor.opacity(0.16), in: Capsule())
                         }
 
-                        TextField("添加标签…", text: $draft.tagInput)
+                        TextField(L10n.QuickNote.tagsPlaceholder(language: language), text: $draft.tagInput)
                             .textFieldStyle(.plain)
                             .font(.system(size: 11))
                             .frame(minWidth: 72)
@@ -490,22 +495,22 @@ private struct QuickNoteContentView: View {
 
     private var footerRow: some View {
         HStack {
-            Text("Esc 取消 · ⌘↩ 保存 · ⇧⌘↩ 查看")
+            Text(L10n.QuickNote.footerHint(language: language))
                 .font(.system(size: 11))
                 .foregroundStyle(.tertiary)
 
             Spacer()
 
-            Button("取消", action: onCancel)
+            Button(L10n.App.cancel(language: language), action: onCancel)
                 .buttonStyle(.bordered)
                 .controlSize(.small)
 
-            Button("保存并查看", action: onSaveAndOpen)
+            Button(L10n.QuickNote.saveAndViewButton(language: language), action: onSaveAndOpen)
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .help("保存并在主窗口查看该高亮 (⇧⌘↩)")
+                .help(L10n.QuickNote.saveAndViewHelp(language: language))
 
-            Button("保存", action: onSave)
+            Button(L10n.App.save(language: language), action: onSave)
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
         }

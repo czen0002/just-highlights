@@ -42,7 +42,9 @@ struct LibraryViewModelAndBoardTests {
         vm.reload()
         let undoManager = UndoManager()
 
-        vm.mergeDrag(targetID: a.id, droppedID: other.id, undoManager: undoManager)
+        AppLocalization.withLanguage(.zhHans) {
+            vm.mergeDrag(targetID: a.id, droppedID: other.id, undoManager: undoManager)
+        }
         #expect(vm.bannerNotice == "仅支持合并同一来源的高亮")
         #expect(vm.highlights.count == 3)
 
@@ -249,7 +251,9 @@ struct LibraryViewModelAndBoardTests {
         #expect(vm.canMergeSelected == false)
 
         let undoManager = UndoManager()
-        vm.mergeSelected(undoManager: undoManager)
+        AppLocalization.withLanguage(.zhHans) {
+            vm.mergeSelected(undoManager: undoManager)
+        }
         #expect(vm.bannerNotice == "仅支持合并同一来源的高亮")
         #expect(vm.highlights.count == 2)
         #expect(undoManager.canUndo == false)
@@ -293,14 +297,18 @@ struct LibraryViewModelAndBoardTests {
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let singleFile = tempDir.appendingPathComponent("single.md")
-        vm.exportSource(saved.source.id, to: singleFile)
+        AppLocalization.withLanguage(.zhHans) {
+            vm.exportSource(saved.source.id, to: singleFile)
+        }
         #expect(FileManager.default.fileExists(atPath: singleFile.path))
         let singleContent = try String(contentsOf: singleFile, encoding: .utf8)
         #expect(singleContent.contains("> Exportable quote"))
         #expect(vm.bannerNotice == "已导出 single.md")
 
         let batchDir = tempDir.appendingPathComponent("batch", isDirectory: true)
-        vm.exportAllSources(to: batchDir)
+        AppLocalization.withLanguage(.zhHans) {
+            vm.exportAllSources(to: batchDir)
+        }
         let exportedFiles = try FileManager.default.contentsOfDirectory(atPath: batchDir.path)
         #expect(exportedFiles == ["Export Test.md"])
         #expect(vm.bannerNotice == "已导出 1 个 Markdown 文件")
@@ -583,7 +591,9 @@ struct LibraryViewModelAndBoardTests {
         vm.reload()
         vm.selectedHighlightIDs = [h1.id, h2.id]
 
-        vm.deleteHighlights(ids: [h1.id, h2.id])
+        AppLocalization.withLanguage(.zhHans) {
+            vm.deleteHighlights(ids: [h1.id, h2.id])
+        }
 
         #expect(mutationCount == 0)
         #expect(vm.bannerNotice?.hasPrefix("删除高亮失败：") == true)
@@ -712,7 +722,9 @@ struct LibraryViewModelAndBoardTests {
         failingVM.reload()
         failingVM.selectedHighlightIDs = [existing.id]
 
-        #expect(failingVM.focusHighlight(id: existing.id) == false)
+        AppLocalization.withLanguage(.zhHans) {
+            #expect(failingVM.focusHighlight(id: existing.id) == false)
+        }
         #expect(failingVM.filter == .unannotated)
         #expect(failingVM.searchQuery == "Surviving")
         #expect(failingVM.isInspectorVisible == false)

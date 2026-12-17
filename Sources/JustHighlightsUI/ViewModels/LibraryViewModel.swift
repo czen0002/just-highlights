@@ -1,4 +1,5 @@
 import AppKit
+import AppLocalization
 import CoreModel
 import Foundation
 import Storage
@@ -126,7 +127,23 @@ public final class LibraryViewModel: ObservableObject {
     }
 
     internal static func isErrorNotice(_ notice: String) -> Bool {
-        !(notice.hasPrefix("已导出") || notice.hasPrefix("已更新"))
+        for language in ResolvedLanguage.allCases {
+            let exportedPrefix = L10n.Notice.exportedPrefix(language: language)
+            if notice.hasPrefix(exportedPrefix) {
+                return false
+            }
+            if notice == L10n.Notice.relocatedLocalFile(language: language) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func setNotice(_ message: String, isError: Bool) {
+        pendingNotice = LibraryBannerNotice(
+            message: message,
+            isError: isError
+        )
     }
 
     public var primarySelectedHighlight: HighlightDetail? {
@@ -167,19 +184,20 @@ public final class LibraryViewModel: ObservableObject {
     public var currentHeaderTitle: String {
         switch filter {
         case .all:
-            return "全部高亮"
+            return L10n.Sidebar.allHighlights()
         case .unannotated:
-            return "无批注"
+            return L10n.Sidebar.unannotated()
         case .source(let sourceID):
-            return sources.first(where: { $0.id == sourceID })?.source.title ?? "来源"
+            return sources.first(where: { $0.id == sourceID })?.source.title
+                ?? L10n.MainWindow.sourceHeaderFallback()
         case .sources(let sourceIDs):
             let count = selectedSourceSummaries.isEmpty ? sourceIDs.count : selectedSourceSummaries.count
-            return "已选 \(count) 个来源"
+            return L10n.MainWindow.selectedSourcesHeader(count)
         case .tag(let tagID):
             if let tag = tags.first(where: { $0.id == tagID })?.tag {
                 return "#\(tag.name)"
             }
-            return "标签"
+            return L10n.MainWindow.tagHeaderFallback()
         }
     }
 
@@ -187,8 +205,8 @@ public final class LibraryViewModel: ObservableObject {
         canMerge(ids: selectedHighlightIDs)
     }
 
-    private static let missingLocalFileNotice = "本地文件不存在，可能已被移动或删除，请点击「重新定位…」更新路径。"
-    private static let relocatedLocalFileNotice = "已更新本地文件路径"
+    private static var missingLocalFileNotice: String { L10n.Notice.missingLocalFile() }
+    private static var relocatedLocalFileNotice: String { L10n.Notice.relocatedLocalFile() }
 
     private let repository: any HighlightRepository
     private let onMutation: (@MainActor () -> Void)?
@@ -284,7 +302,7 @@ public final class LibraryViewModel: ObservableObject {
                 selectedHighlightIDs = prunedSelection
             }
         } catch {
-            bannerNotice = "加载高亮失败：\(error.localizedDescription)"
+            setNotice(L10n.Notice.loadHighlightsFailed(error.localizedDescription), isError: true)
         }
     }
 
@@ -326,7 +344,7 @@ public final class LibraryViewModel: ObservableObject {
             sidebarScrollRequest = SidebarScrollRequest(sourceID: detail.source.id)
             return true
         } catch {
-            bannerNotice = "定位高亮失败：\(error.localizedDescription)"
+            setNotice(L10n.Notice.focusHighlightFailed(error.localizedDescription), isError: true)
             return false
         }
     }
@@ -405,7 +423,7 @@ public final class LibraryViewModel: ObservableObject {
         } catch StorageError.highlightNotFound where ignoreNotFound {
             // Target highlight was deleted before a pending debounced edit flushed.
         } catch {
-            bannerNotice = "保存高亮失败：\(error.localizedDescription)"
+            setNotice(L10n.Notice.saveHighlightFailed(error.localizedDescription), isError: true)
         }
     }
 
@@ -421,7 +439,7 @@ public final class LibraryViewModel: ObservableObject {
             reload()
             onMutation?()
         } catch {
-            bannerNotice = "删除高亮失败：\(error.localizedDescription)"
+            setNotice(L10n.Notice.deleteHighlightFailed(error.localizedDescription), isError: true)
         }
     }
 
@@ -435,7 +453,7 @@ public final class LibraryViewModel: ObservableObject {
             reload()
             onMutation?()
         } catch {
-            bannerNotice = "重命名来源失败：\(error.localizedDescription)"
+            setNotice(L10n.Notice.renameSourceFailed(error.localizedDescription), isError: true)
         }
     }
 
@@ -473,13 +491,13 @@ public final class LibraryViewModel: ObservableObject {
         } catch let error as StorageError {
             switch error {
             case .duplicateSourceCanonicalKey, .invalidLocalFilePath:
-                bannerNotice = error.localizedDescription
+                setNotice(error.localizedDescription, isError: true)
             default:
-                bannerNotice = "更新来源信息失败：\(error.localizedDescription)"
+                setNotice(L10n.Notice.updateSourceMetadataFailed(error.localizedDescription), isError: true)
             }
             return false
         } catch {
-            bannerNotice = "更新来源信息失败：\(error.localizedDescription)"
+            setNotice(L10n.Notice.updateSourceMetadataFailed(error.localizedDescription), isError: true)
             return false
         }
     }
@@ -515,7 +533,7 @@ public final class LibraryViewModel: ObservableObject {
     public func openLocalFile(for sourceID: UUID) {
         resolveAndPerformLocalFileAction(
             for: sourceID,
-            failurePrefix: "打开本地文件失败",
+            formatFailure: { L10n.Notice.openLocalFileFailed($0) },
             action: onOpenURL
         )
     }
@@ -523,7 +541,7 @@ public final class LibraryViewModel: ObservableObject {
     public func revealLocalFileInFinder(for sourceID: UUID) {
         resolveAndPerformLocalFileAction(
             for: sourceID,
-            failurePrefix: "定位本地文件失败",
+            formatFailure: { L10n.Notice.revealLocalFileFailed($0) },
             action: onRevealFile
         )
     }
@@ -535,22 +553,22 @@ public final class LibraryViewModel: ObservableObject {
             setLocalFileStatus(.available(path: updated.filePath ?? newPath), for: sourceID)
             reload()
             onMutation?()
-            bannerNotice = Self.relocatedLocalFileNotice
+            setNotice(Self.relocatedLocalFileNotice, isError: false)
         } catch let error as StorageError {
             switch error {
             case .duplicateSourceCanonicalKey, .invalidLocalFilePath:
-                bannerNotice = error.localizedDescription
+                setNotice(error.localizedDescription, isError: true)
             default:
-                bannerNotice = "更新本地文件路径失败：\(error.localizedDescription)"
+                setNotice(L10n.Notice.relocateLocalFileFailed(error.localizedDescription), isError: true)
             }
         } catch {
-            bannerNotice = "更新本地文件路径失败：\(error.localizedDescription)"
+            setNotice(L10n.Notice.relocateLocalFileFailed(error.localizedDescription), isError: true)
         }
     }
 
     private func resolveAndPerformLocalFileAction(
         for sourceID: UUID,
-        failurePrefix: String,
+        formatFailure: (String) -> String,
         action: @MainActor (URL) -> Void
     ) {
         do {
@@ -566,13 +584,13 @@ public final class LibraryViewModel: ObservableObject {
                 action(URL(fileURLWithPath: newPath, isDirectory: false))
             case .missing(let lastKnownPath):
                 setLocalFileStatus(.missing(lastKnownPath: lastKnownPath), for: sourceID)
-                bannerNotice = Self.missingLocalFileNotice
+                setNotice(Self.missingLocalFileNotice, isError: true)
             case .noFilePath:
                 applyNoFilePathStatus(for: sourceID)
-                bannerNotice = Self.missingLocalFileNotice
+                setNotice(Self.missingLocalFileNotice, isError: true)
             }
         } catch {
-            bannerNotice = "\(failurePrefix)：\(error.localizedDescription)"
+            setNotice(formatFailure(error.localizedDescription), isError: true)
         }
     }
 
@@ -639,7 +657,7 @@ public final class LibraryViewModel: ObservableObject {
             reload()
             onMutation?()
         } catch {
-            bannerNotice = "合并来源失败：\(error.localizedDescription)"
+            setNotice(L10n.Notice.mergeSourcesFailed(error.localizedDescription), isError: true)
         }
     }
 
@@ -665,7 +683,7 @@ public final class LibraryViewModel: ObservableObject {
             reload()
             onMutation?()
         } catch {
-            bannerNotice = "删除来源失败：\(error.localizedDescription)"
+            setNotice(L10n.Notice.deleteSourcesFailed(error.localizedDescription), isError: true)
         }
     }
 
@@ -687,14 +705,14 @@ public final class LibraryViewModel: ObservableObject {
         do {
             try ExportService.exportSource(sourceID, from: repository, to: fileURL)
             pendingNotice = LibraryBannerNotice(
-                message: "已导出 \(fileURL.lastPathComponent)",
-                subtitle: "点击打开文件",
+                message: L10n.Notice.exportedFile(fileURL.lastPathComponent),
+                subtitle: L10n.Notice.clickToOpenFile(),
                 isError: false,
                 autoDismissDuration: ToastPanelController.exportNoticeAutoDismissDuration,
                 openTarget: .file(fileURL)
             )
         } catch {
-            bannerNotice = "导出失败：\(error.localizedDescription)"
+            setNotice(L10n.Notice.exportFailed(error.localizedDescription), isError: true)
         }
     }
 
@@ -703,7 +721,7 @@ public final class LibraryViewModel: ObservableObject {
             let exportedURLs = try ExportService.exportAllSources(from: repository, to: directoryURL)
             applyBatchExportNotice(exportedURLs: exportedURLs, directoryURL: directoryURL)
         } catch {
-            bannerNotice = "导出失败：\(error.localizedDescription)"
+            setNotice(L10n.Notice.exportFailed(error.localizedDescription), isError: true)
         }
     }
 
@@ -716,25 +734,25 @@ public final class LibraryViewModel: ObservableObject {
             )
             applyBatchExportNotice(exportedURLs: exportedURLs, directoryURL: directoryURL)
         } catch {
-            bannerNotice = "导出失败：\(error.localizedDescription)"
+            setNotice(L10n.Notice.exportFailed(error.localizedDescription), isError: true)
         }
     }
 
     private func applyBatchExportNotice(exportedURLs: [URL], directoryURL: URL) {
         if exportedURLs.isEmpty {
-            bannerNotice = "当前没有可导出的来源"
+            setNotice(L10n.Notice.noSourcesToExport(), isError: true)
         } else if exportedURLs.count == 1 {
             pendingNotice = LibraryBannerNotice(
-                message: "已导出 1 个 Markdown 文件",
-                subtitle: "点击打开文件",
+                message: L10n.Notice.exportedMarkdownFiles(1),
+                subtitle: L10n.Notice.clickToOpenFile(),
                 isError: false,
                 autoDismissDuration: ToastPanelController.exportNoticeAutoDismissDuration,
                 openTarget: .file(exportedURLs[0])
             )
         } else {
             pendingNotice = LibraryBannerNotice(
-                message: "已导出 \(exportedURLs.count) 个 Markdown 文件",
-                subtitle: "点击打开文件夹",
+                message: L10n.Notice.exportedMarkdownFiles(exportedURLs.count),
+                subtitle: L10n.Notice.clickToOpenFolder(),
                 isError: false,
                 autoDismissDuration: ToastPanelController.exportNoticeAutoDismissDuration,
                 openTarget: .directory(directoryURL)
@@ -752,20 +770,14 @@ public final class LibraryViewModel: ObservableObject {
         switch target {
         case .file(let url):
             guard exists && !isDirectory.boolValue else {
-                pendingNotice = LibraryBannerNotice(
-                    message: "无法打开导出文件：文件不存在",
-                    isError: true
-                )
+                setNotice(L10n.Notice.cannotOpenExportedFile(), isError: true)
                 return false
             }
             onOpenURL(url)
             return true
         case .directory(let url):
             guard exists && isDirectory.boolValue else {
-                pendingNotice = LibraryBannerNotice(
-                    message: "无法打开导出文件夹：文件夹不存在",
-                    isError: true
-                )
+                setNotice(L10n.Notice.cannotOpenExportedFolder(), isError: true)
                 return false
             }
             onOpenURL(url)
@@ -827,7 +839,7 @@ public final class LibraryViewModel: ObservableObject {
                 result = try repository.mergeHighlightsSelection(ids: ids)
             }
 
-            bannerNotice = nil
+            pendingNotice = nil
             reload()
             let visibleIDs = Set(highlights.map(\.id))
             selectedHighlightIDs = Set([result.merged.id]).intersection(visibleIDs)
@@ -841,11 +853,11 @@ public final class LibraryViewModel: ObservableObject {
                 )
             }
         } catch MergeError.differentSources {
-            bannerNotice = NoticeMessage.differentSourcesMergeRejected
+            setNotice(NoticeMessage.differentSourcesMergeRejected, isError: true)
         } catch MergeError.duplicateHighlightIDs, MergeError.insufficientHighlights {
             // Ignore self-drop or selections with fewer than 2 items.
         } catch {
-            bannerNotice = "合并高亮失败：\(error.localizedDescription)"
+            setNotice(L10n.Notice.mergeHighlightsFailed(error.localizedDescription), isError: true)
         }
     }
 
@@ -865,7 +877,7 @@ public final class LibraryViewModel: ObservableObject {
             }
         }
         if !undoManager.isUndoing && !undoManager.isRedoing {
-            undoManager.setActionName("合并高亮")
+            undoManager.setActionName(L10n.Undo.mergeHighlights())
         }
     }
 
@@ -876,7 +888,7 @@ public final class LibraryViewModel: ObservableObject {
     ) {
         do {
             let restored = try repository.restoreMergeSnapshot(snapshot)
-            bannerNotice = nil
+            pendingNotice = nil
             reload()
             let visibleIDs = Set(highlights.map(\.id))
             selectedHighlightIDs = Set(restored.map(\.id)).intersection(visibleIDs)
@@ -888,9 +900,9 @@ public final class LibraryViewModel: ObservableObject {
                     target.performMerge(operation: redoOperation, undoManager: undoManager)
                 }
             }
-            undoManager.setActionName("合并高亮")
+            undoManager.setActionName(L10n.Undo.mergeHighlights())
         } catch {
-            bannerNotice = "撤销合并失败：\(error.localizedDescription)"
+            setNotice(L10n.Notice.undoMergeFailed(error.localizedDescription), isError: true)
         }
     }
 }
@@ -899,8 +911,8 @@ public final class LibraryViewModel: ObservableObject {
 enum LibraryExportPanels {
     static func exportSource(_ source: Source, using vm: LibraryViewModel) {
         let panel = NSSavePanel()
-        panel.title = "导出为 Markdown"
-        panel.prompt = "导出"
+        panel.title = L10n.Panels.exportSourceTitle()
+        panel.prompt = L10n.Panels.exportSourcePrompt()
         panel.canCreateDirectories = true
         panel.nameFieldStringValue = MarkdownExporter.safeFileName(
             forTitle: source.title,
@@ -916,9 +928,9 @@ enum LibraryExportPanels {
 
     static func exportAllSources(using vm: LibraryViewModel) {
         let panel = NSOpenPanel()
-        panel.title = "导出全部来源为 Markdown"
-        panel.message = "请选择用于保存 Markdown 文件的文件夹"
-        panel.prompt = "导出到此处"
+        panel.title = L10n.Panels.exportAllTitle()
+        panel.message = L10n.Panels.exportAllMessage()
+        panel.prompt = L10n.Panels.exportHerePrompt()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
@@ -930,9 +942,9 @@ enum LibraryExportPanels {
 
     static func exportSources(_ sources: [SourceSummary], using vm: LibraryViewModel) {
         let panel = NSOpenPanel()
-        panel.title = "导出所选来源为 Markdown"
-        panel.message = "请选择用于保存 \(sources.count) 个 Markdown 文件的文件夹"
-        panel.prompt = "导出到此处"
+        panel.title = L10n.Panels.exportSelectedTitle()
+        panel.message = L10n.Panels.exportSelectedMessage(sources.count)
+        panel.prompt = L10n.Panels.exportHerePrompt()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
@@ -964,8 +976,8 @@ enum LibraryFilePanels {
 
     static func choosePDFFile(initialPath: String?) -> URL? {
         let panel = NSOpenPanel()
-        panel.title = "选择本地 PDF 文件"
-        panel.prompt = "选择"
+        panel.title = L10n.Panels.choosePDFTitle()
+        panel.prompt = L10n.Panels.choosePrompt()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false

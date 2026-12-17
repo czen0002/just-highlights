@@ -1,4 +1,5 @@
 import AppKit
+import AppLocalization
 import CoreModel
 import SwiftUI
 
@@ -65,6 +66,7 @@ public final class ToastPanelController {
         activeAnnotateAction = onAnnotate
         activeUndoAction = onUndo
 
+        let language = AppLocalization.activeLanguage
         let content = ToastSavedView(
             quote: Self.collapsedPreview(detail.highlight.quote),
             sourceTitle: detail.source.title,
@@ -81,6 +83,7 @@ public final class ToastPanelController {
                 self?.handleHoverChanged(hovering, token: token)
             }
         )
+        .environment(\.appLanguage, language)
         present(rootView: content, token: token, autoDismissDuration: Self.autoDismissDuration)
     }
 
@@ -97,6 +100,7 @@ public final class ToastPanelController {
         if let onTap {
             activeOpenAction = onTap
         }
+        let language = AppLocalization.activeLanguage
         let resolvedDuration = autoDismissDuration ?? Self.autoDismissDuration
         let content = ToastNoticeView(
             message: message,
@@ -109,6 +113,7 @@ public final class ToastPanelController {
                 self?.handleHoverChanged(hovering, token: token)
             }
         )
+        .environment(\.appLanguage, language)
         present(rootView: content, token: token, autoDismissDuration: resolvedDuration)
     }
 
@@ -275,6 +280,7 @@ private struct ToastSavedView: View {
     let onUndo: () -> Void
     let onHoverChanged: (Bool) -> Void
 
+    @Environment(\.appLanguage) private var language
     @State private var isHovered = false
 
     var body: some View {
@@ -283,7 +289,7 @@ private struct ToastSavedView: View {
                 Color.clear
             }
             .buttonStyle(ToastCardButtonStyle(isHovered: isHovered))
-            .help("点击在主窗口中查看该高亮")
+            .help(L10n.Toast.openHighlightHelp(language: language))
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .top, spacing: 10) {
@@ -311,11 +317,11 @@ private struct ToastSavedView: View {
                 HStack(spacing: 8) {
                     Spacer()
 
-                    Button("撤销", action: onUndo)
+                    Button(L10n.Toast.undoButton(language: language), action: onUndo)
                         .buttonStyle(.bordered)
                         .controlSize(.small)
 
-                    Button("添加批注", action: onAnnotate)
+                    Button(L10n.Toast.addNoteButton(language: language), action: onAnnotate)
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
                 }
