@@ -634,6 +634,7 @@ struct CaptureCoordinatorTests {
         let first = await env.coordinator.handleCapture(mode: .silent)
         guard case .saved = first else { Issue.record("Expected first .saved"); return }
 
+        let clock = env.clock
         let restartedCoordinator = CaptureCoordinator(
             repository: env.repo,
             accessibility: env.ax,
@@ -641,7 +642,7 @@ struct CaptureCoordinatorTests {
             textExtractor: env.extractor,
             sourceResolver: env.sourceResolver,
             settings: env.settings,
-            now: { env.clock.now() }
+            now: { clock.now() }
         )
 
         env.advanceClock(by: 120.0)
