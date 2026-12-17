@@ -42,7 +42,10 @@ struct AppLocalizationViewTests {
         #expect(initialRecorderIDs.count == 2)
 
         // Initial zh-Hans matches launch language -> no restart hint
-        let zhHansStrings = collectSwiftUITextStrings(in: SettingsView(appState: appState).body)
+        let zhHansStrings = collectSwiftUITextStrings(
+            for: SettingsView(appState: appState),
+            language: appState.resolvedLanguage
+        )
         #expect(zhHansStrings.contains("通用与外观"))
         #expect(zhHansStrings.contains("界面语言"))
         #expect(zhHansStrings.contains("在 Finder 中显示"))
@@ -57,7 +60,10 @@ struct AppLocalizationViewTests {
         #expect(enRecorderIDs.count == 2)
         #expect(enRecorderIDs != initialRecorderIDs)
 
-        let enStrings = collectSwiftUITextStrings(in: SettingsView(appState: appState).body)
+        let enStrings = collectSwiftUITextStrings(
+            for: SettingsView(appState: appState),
+            language: appState.resolvedLanguage
+        )
         #expect(enStrings.contains("General & Appearance"))
         #expect(enStrings.contains("Language"))
         #expect(enStrings.contains("Reveal in Finder"))
@@ -73,7 +79,10 @@ struct AppLocalizationViewTests {
         #expect(zhHantRecorderIDs.count == 2)
         #expect(zhHantRecorderIDs != enRecorderIDs)
 
-        let zhHantStrings = collectSwiftUITextStrings(in: SettingsView(appState: appState).body)
+        let zhHantStrings = collectSwiftUITextStrings(
+            for: SettingsView(appState: appState),
+            language: appState.resolvedLanguage
+        )
         #expect(zhHantStrings.contains("一般與外觀"))
         #expect(zhHantStrings.contains("介面語言"))
         #expect(zhHantStrings.contains("在 Finder 中顯示"))
@@ -84,7 +93,10 @@ struct AppLocalizationViewTests {
         // Switch back to launch language (zh-Hans) -> restart button disappears
         appState.settings.languagePreference = .zhHans
         renderWindow(window)
-        let restoredStrings = collectSwiftUITextStrings(in: SettingsView(appState: appState).body)
+        let restoredStrings = collectSwiftUITextStrings(
+            for: SettingsView(appState: appState),
+            language: appState.resolvedLanguage
+        )
         #expect(appState.needsRestartForSystemChrome == false)
         #expect(restoredStrings.contains("在 Finder 中显示"))
         #expect(!restoredStrings.contains("重新启动"))
@@ -117,8 +129,11 @@ struct AppLocalizationViewTests {
         )
         defer { window.close() }
 
-        // Initial zh-Hans (system preference)
-        let zhHansStrings = collectSwiftUITextStrings(in: OnboardingView(appState: appState).body)
+        // Initial zh-Hans (system preference) on Step 1
+        let zhHansStrings = collectSwiftUITextStrings(
+            for: OnboardingView(appState: appState),
+            language: appState.resolvedLanguage
+        )
         #expect(zhHansStrings.contains("欢迎使用 JustHighlights"))
         #expect(zhHansStrings.contains("下一步"))
         #expect(zhHansStrings.contains("前往系统设置"))
@@ -126,10 +141,35 @@ struct AppLocalizationViewTests {
         #expect(!zhHansStrings.contains("Next"))
         #expect(!zhHansStrings.contains("Open System Settings"))
 
-        // Switch to English
+        // Advance hosted OnboardingView to Step 2 so we can verify real hosted NSTextView & RecorderCocoa live updates
+        let nextButtonProxy = try #require(
+            hostedBottomRightActionProxy(in: window),
+            "Expected Next button proxy in hosted OnboardingView footer"
+        )
+        clickViewCenter(nextButtonProxy, in: window)
+        renderWindow(window)
+
+        let zhHansSampleText = try #require(
+            hostedSampleTextView(in: window)?.string,
+            "Expected SelectableSampleTextView NSTextView in hosted OnboardingView Step 2"
+        )
+        #expect(zhHansSampleText == L10n.Onboarding.samplePassage(language: .zhHans))
+        let zhHansRecorderIDs = hostedRecorderIdentifiers(in: window)
+        #expect(zhHansRecorderIDs.count == 2)
+
+        // Switch to English -> hosted sample passage NSTextView, recorders, and Step 1 copy update live
         appState.settings.languagePreference = .en
         renderWindow(window)
-        let enStrings = collectSwiftUITextStrings(in: OnboardingView(appState: appState).body)
+        let enSampleText = try #require(hostedSampleTextView(in: window)?.string)
+        #expect(enSampleText == L10n.Onboarding.samplePassage(language: .en))
+        let enRecorderIDs = hostedRecorderIdentifiers(in: window)
+        #expect(enRecorderIDs.count == 2)
+        #expect(enRecorderIDs != zhHansRecorderIDs)
+
+        let enStrings = collectSwiftUITextStrings(
+            for: OnboardingView(appState: appState),
+            language: appState.resolvedLanguage
+        )
         #expect(enStrings.contains("Welcome to JustHighlights"))
         #expect(enStrings.contains("Next"))
         #expect(enStrings.contains("Open System Settings"))
@@ -137,10 +177,19 @@ struct AppLocalizationViewTests {
         #expect(!enStrings.contains("下一步"))
         #expect(!enStrings.contains("前往系统设置"))
 
-        // Switch to Traditional Chinese
+        // Switch to Traditional Chinese -> hosted sample passage NSTextView, recorders, and copy update live
         appState.settings.languagePreference = .zhHant
         renderWindow(window)
-        let zhHantStrings = collectSwiftUITextStrings(in: OnboardingView(appState: appState).body)
+        let zhHantSampleText = try #require(hostedSampleTextView(in: window)?.string)
+        #expect(zhHantSampleText == L10n.Onboarding.samplePassage(language: .zhHant))
+        let zhHantRecorderIDs = hostedRecorderIdentifiers(in: window)
+        #expect(zhHantRecorderIDs.count == 2)
+        #expect(zhHantRecorderIDs != enRecorderIDs)
+
+        let zhHantStrings = collectSwiftUITextStrings(
+            for: OnboardingView(appState: appState),
+            language: appState.resolvedLanguage
+        )
         #expect(zhHantStrings.contains("歡迎使用 JustHighlights"))
         #expect(zhHantStrings.contains("開啟系統設定"))
         #expect(zhHantStrings.contains("繁體中文"))
@@ -150,13 +199,6 @@ struct AppLocalizationViewTests {
 
     @Test("HighlightInspectorView renders consistent buttons per language, toolbarExportHelpText localizes, and flush notification saves pending edits")
     func inspectorViewRendersConsistentButtonsPerLanguageAndFlushesOnNotification() throws {
-        let previousLanguage = AppLocalization.activeLanguage
-        let previousShortcutsCode = KeyboardShortcuts.localizationLanguageCode
-        defer {
-            AppLocalization.setActiveLanguage(previousLanguage)
-            KeyboardShortcuts.localizationLanguageCode = previousShortcutsCode
-        }
-
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("justhighlights-view-l10n-\(UUID().uuidString)", isDirectory: true)
             .resolvingSymlinksInPath()
@@ -187,7 +229,6 @@ struct AppLocalizationViewTests {
         vm.selectedHighlightIDs = [pdfHighlight.id]
 
         let languageHolder = TestLanguageHolder(language: .zhHans)
-        AppLocalization.setActiveLanguage(.zhHans)
 
         let window = makeHostedWindow(
             rootView: LocalizedLanguageHolderHost(holder: languageHolder) {
@@ -198,7 +239,10 @@ struct AppLocalizationViewTests {
         defer { window.close() }
 
         // zh-Hans
-        let zhHansStrings = collectSwiftUITextStrings(in: HighlightInspectorView(vm: vm).body)
+        let zhHansStrings = collectSwiftUITextStrings(
+            for: HighlightInspectorView(vm: vm),
+            language: languageHolder.language
+        )
         #expect(zhHansStrings.contains("复制正文"))
         #expect(zhHansStrings.contains("前往来源"))
         #expect(zhHansStrings.contains("打开文件"))
@@ -208,10 +252,12 @@ struct AppLocalizationViewTests {
         #expect(!zhHansStrings.contains("Open File"))
 
         // zh-Hant
-        AppLocalization.setActiveLanguage(.zhHant)
         languageHolder.language = .zhHant
         renderWindow(window)
-        let zhHantStrings = collectSwiftUITextStrings(in: HighlightInspectorView(vm: vm).body)
+        let zhHantStrings = collectSwiftUITextStrings(
+            for: HighlightInspectorView(vm: vm),
+            language: languageHolder.language
+        )
         #expect(zhHantStrings.contains("複製內文"))
         #expect(zhHantStrings.contains("前往來源"))
         #expect(zhHantStrings.contains("開啟檔案"))
@@ -220,10 +266,12 @@ struct AppLocalizationViewTests {
         #expect(!zhHantStrings.contains("Go to Source"))
 
         // en
-        AppLocalization.setActiveLanguage(.en)
         languageHolder.language = .en
         renderWindow(window)
-        let enStrings = collectSwiftUITextStrings(in: HighlightInspectorView(vm: vm).body)
+        let enStrings = collectSwiftUITextStrings(
+            for: HighlightInspectorView(vm: vm),
+            language: languageHolder.language
+        )
         #expect(enStrings.contains("Copy Text"))
         #expect(enStrings.contains("Go to Source"))
         #expect(enStrings.contains("Open File"))
@@ -355,10 +403,72 @@ struct AppLocalizationViewTests {
         return Set(recorders.map { ObjectIdentifier($0) })
     }
 
-    private func collectSwiftUITextStrings(in value: Any) -> Set<String> {
-        var result = Set<String>()
-        walkSwiftUIValue(value, depth: 0, into: &result)
-        return result
+    private func hostedSampleTextView(in window: NSWindow) -> NSTextView? {
+        guard let rootView = window.contentView else { return nil }
+        return descendants(of: rootView, matching: NSTextView.self)
+            .first(where: { !$0.isEditable && $0.isSelectable })
+    }
+
+    private func hostedBottomRightActionProxy(in window: NSWindow) -> NSView? {
+        guard let rootView = window.contentView else { return nil }
+        return descendants(of: rootView, matching: NSView.self)
+            .filter { view in
+                String(describing: type(of: view)).contains("KeyViewProxy")
+                    && view.bounds.width > 0
+                    && view.bounds.height > 0
+            }
+            .max { lhs, rhs in
+                let lhsFrame = lhs.convert(lhs.bounds, to: nil)
+                let rhsFrame = rhs.convert(rhs.bounds, to: nil)
+                // In NSWindow coordinates (origin bottom-left), footer is lowest minY and rightmost maxX.
+                if abs(lhsFrame.minY - rhsFrame.minY) > 10 {
+                    return lhsFrame.minY > rhsFrame.minY
+                }
+                return lhsFrame.maxX < rhsFrame.maxX
+            }
+    }
+
+    private func clickViewCenter(_ view: NSView, in window: NSWindow) {
+        let centerInView = NSPoint(x: view.bounds.midX, y: view.bounds.midY)
+        let pointInWindow = view.convert(centerInView, to: nil)
+        let timestamp = ProcessInfo.processInfo.systemUptime
+        if let down = NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: pointInWindow,
+            modifierFlags: [],
+            timestamp: timestamp,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 1,
+            clickCount: 1,
+            pressure: 1.0
+        ) {
+            window.sendEvent(down)
+        }
+        if let up = NSEvent.mouseEvent(
+            with: .leftMouseUp,
+            location: pointInWindow,
+            modifierFlags: [],
+            timestamp: timestamp + 0.01,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 2,
+            clickCount: 1,
+            pressure: 0.0
+        ) {
+            window.sendEvent(up)
+        }
+    }
+
+    private func collectSwiftUITextStrings<V: View>(
+        for view: @autoclosure () -> V,
+        language: ResolvedLanguage
+    ) -> Set<String> {
+        AppLocalization.withLanguage(language) {
+            var result = Set<String>()
+            walkSwiftUIValue(view().body, depth: 0, into: &result)
+            return result
+        }
     }
 
     private func walkSwiftUIValue(_ value: Any, depth: Int, into result: inout Set<String>) {
