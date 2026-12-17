@@ -836,4 +836,120 @@ struct StorageLocalFileTrackingTests {
         #expect(latestSource.fileBookmark == bmManual)
         #expect(latestSource.canonicalKey == "file:\(pathManualRelocate)")
     }
+
+    @Test("hasDuplicateHighlight matches moved and renamed PDF via bookmark without mutating DB")
+    func hasDuplicateHighlightMatchesMovedPDFViaBookmarkReadOnly() throws {
+        let tempDir = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let tracker = LiveLocalFileTracker()
+        let db = try DatabaseManager.openInMemory()
+        let repo = SQLiteHighlightRepository(dbWriter: db.dbWriter, fileTracker: tracker)
+
+        let originalURL = try writeTempPDF(in: tempDir, name: "OriginalReadOnly.pdf")
+        let originalPath = originalURL.path(percentEncoded: false)
+        let capturedAt = Date(timeIntervalSince1970: 1_700_000_900)
+
+        let saved = try repo.saveCaptured(
+            CapturedPayload(
+                quote: "Moved PDF quote",
+                source: makePDFCapturedSource(path: originalPath, title: "OriginalReadOnly.pdf"),
+                capturedAt: capturedAt
+            ),
+            note: "",
+            tagNames: []
+        )
+        let originalBookmark = try #require(saved.source.fileBookmark)
+
+        let movedDir = tempDir.appendingPathComponent("Relocated", isDirectory: true)
+        try FileManager.default.createDirectory(at: movedDir, withIntermediateDirectories: true)
+        let movedURL = movedDir.appendingPathComponent("RenamedReadOnly.pdf", isDirectory: false)
+        try FileManager.default.moveItem(at: originalURL, to: movedURL)
+        let movedSource = makePDFCapturedSource(
+            path: movedURL.path(percentEncoded: false),
+            title: "RenamedReadOnly.pdf"
+        )
+
+        #expect(try repo.hasDuplicateHighlight(for: movedSource, quote: "Moved PDF quote") == true)
+        #expect(try repo.hasDuplicateHighlight(for: movedSource, quote: "Brand new quote") == false)
+
+        // Verify read-only: source row in DB was NOT mutated by hasDuplicateHighlight
+        let summaryAfterCheck = try #require(
+            try repo.fetchSourceSummaries().first(where: { $0.id == saved.source.id })
+        )
+        #expect(summaryAfterCheck.source.filePath == saved.source.filePath)
+        #expect(summaryAfterCheck.source.canonicalKey == saved.source.canonicalKey)
+        #expect(summaryAfterCheck.source.fileBookmark == originalBookmark)
+        #expect(summaryAfterCheck.source.updatedAt == capturedAt)
+    }
+
+    @Test("hasDuplicateHighlight preserves canonical_key precedence and resolves bookmarks outside SQLite locks")
+    func hasDuplicateHighlightCanonicalKeyPrecedenceAndLockFreeBookmarkResolution() throws {
+        let db = try DatabaseManager.openInMemory()
+        let pathA = "/Users/example/Docs/SourceA.pdf"
+        let pathB = "/Users/example/Docs/SourceB.pdf"
+        let bmA = Data("bm-source-a".utf8)
+        let bmB = Data("bm-source-b".utf8)
+
+        let stubTracker = StubLocalFileTracker(
+            initialState: .init(
+                accessiblePaths: [pathA, pathB],
+                bookmarksByPath: [pathA: bmA, pathB: bmB],
+                resolvedByBookmark: [
+                    bmA: ResolvedLocalFile(path: pathA, isStale: false),
+                    bmB: ResolvedLocalFile(path: pathB, isStale: false)
+                ]
+            )
+        )
+        let repo = SQLiteHighlightRepository(dbWriter: db.dbWriter, fileTracker: stubTracker)
+
+        let savedA = try repo.saveCaptured(
+            CapturedPayload(
+                quote: "Quote in A",
+                source: makePDFCapturedSource(path: pathA, title: "Source A"),
+                capturedAt: Date(timeIntervalSince1970: 1_700_001_000)
+            ),
+            note: "",
+            tagNames: []
+        )
+        _ = try repo.saveCaptured(
+            CapturedPayload(
+                quote: "Quote in B",
+                source: makePDFCapturedSource(path: pathB, title: "Source B"),
+                capturedAt: Date(timeIntervalSince1970: 1_700_001_010)
+            ),
+            note: "",
+            tagNames: []
+        )
+
+        // 1. Canonical key precedence: pathB already matches Source B, so even if bmA resolves to pathB,
+        //    checking pathB for "Quote in A" must NOT fall back to Source A via bookmark.
+        stubTracker.update { state in
+            state.accessiblePaths.remove(pathA)
+            state.resolvedByBookmark[bmA] = ResolvedLocalFile(path: pathB, isStale: false)
+        }
+        let sourceAtPathB = makePDFCapturedSource(path: pathB, title: "Source B")
+        #expect(try repo.hasDuplicateHighlight(for: sourceAtPathB, quote: "Quote in A") == false)
+        #expect(try repo.hasDuplicateHighlight(for: sourceAtPathB, quote: "Quote in B") == true)
+
+        // 2. Bookmark resolution runs outside any SQLite lock and never creates new bookmarks
+        let movedPath = "/Users/example/Docs/MovedA.pdf"
+        let callsBeforeCheck = stubTracker.createBookmarkCallCount
+        let writeSucceededDuringResolve = OSAllocatedUnfairLock(initialState: false)
+        stubTracker.update { state in
+            state.accessiblePaths.insert(movedPath)
+            state.resolvedByBookmark[bmA] = ResolvedLocalFile(path: movedPath, isStale: true)
+            state.onResolveBookmark = {
+                // Performing a DB write inside resolveBookmark succeeds only if no SQLite lock is held
+                if (try? repo.renameSource(id: savedA.source.id, newTitle: "Renamed During Resolve")) != nil {
+                    writeSucceededDuringResolve.withLock { $0 = true }
+                }
+            }
+        }
+
+        let movedSourceA = makePDFCapturedSource(path: movedPath, title: "MovedA.pdf")
+        #expect(try repo.hasDuplicateHighlight(for: movedSourceA, quote: "Quote in A") == true)
+        #expect(writeSucceededDuringResolve.withLock { $0 } == true)
+        #expect(stubTracker.createBookmarkCallCount == callsBeforeCheck)
+    }
 }

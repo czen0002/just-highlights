@@ -92,6 +92,7 @@ public enum StorageError: Error, LocalizedError, Equatable, Sendable {
 }
 
 public protocol HighlightRepository: Sendable {
+    func hasDuplicateHighlight(for source: CapturedSource, quote: String) throws -> Bool
     func saveCaptured(_ payload: CapturedPayload, note: String, tagNames: [String]) throws -> HighlightDetail
     func fetchHighlights(filter: HighlightFilter, searchQuery: String) throws -> [HighlightDetail]
     func fetchHighlight(id: UUID) throws -> HighlightDetail?

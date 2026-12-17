@@ -697,6 +697,10 @@ private struct ThrowingFetchHighlightRepository: HighlightRepository, Sendable {
 
     let inner: any HighlightRepository
 
+    func hasDuplicateHighlight(for source: CapturedSource, quote: String) throws -> Bool {
+        try inner.hasDuplicateHighlight(for: source, quote: quote)
+    }
+
     func saveCaptured(_ payload: CapturedPayload, note: String, tagNames: [String]) throws -> HighlightDetail {
         try inner.saveCaptured(payload, note: note, tagNames: tagNames)
     }

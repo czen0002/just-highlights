@@ -638,6 +638,10 @@ private final class SaveAndViewFailingRepository: HighlightRepository, Sendable 
         shouldFailRename.withLock { $0 = fail }
     }
 
+    func hasDuplicateHighlight(for source: CapturedSource, quote: String) throws -> Bool {
+        try inner.hasDuplicateHighlight(for: source, quote: quote)
+    }
+
     func saveCaptured(_ payload: CapturedPayload, note: String, tagNames: [String]) throws -> HighlightDetail {
         if shouldFailSave.withLock({ $0 }) {
             throw SaveAndViewFailingRepositoryError.saveFailed

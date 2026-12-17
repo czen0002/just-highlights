@@ -16,6 +16,95 @@ public final class SQLiteHighlightRepository: HighlightRepository, Sendable {
 
     // MARK: - Capture & CRUD
 
+    public func hasDuplicateHighlight(for source: CapturedSource, quote: String) throws -> Bool {
+        struct PDFCandidate {
+            let id: String
+            let filePath: String?
+            let fileBookmark: Data
+        }
+
+        enum LookupResult {
+            case found(Bool)
+            case pdfCandidates([PDFCandidate])
+            case notFound
+        }
+
+        let capturedPDFPath = source.kind == .pdf
+            ? source.filePath.flatMap(fileTracker.normalizePath)
+            : nil
+
+        let initialResult: LookupResult = try dbWriter.read { db in
+            if let sourceID = try String.fetchOne(
+                db,
+                sql: "SELECT id FROM sources WHERE canonical_key = ?",
+                arguments: [source.canonicalKey]
+            ) {
+                let exists = try Bool.fetchOne(
+                    db,
+                    sql: "SELECT EXISTS(SELECT 1 FROM highlights WHERE source_id = ? AND quote = ?)",
+                    arguments: [sourceID, quote]
+                ) ?? false
+                return .found(exists)
+            }
+
+            guard capturedPDFPath != nil else {
+                return .notFound
+            }
+
+            let rows = try Row.fetchAll(
+                db,
+                sql: """
+                SELECT id, file_path, file_bookmark
+                FROM sources
+                WHERE kind = 'pdf' AND file_bookmark IS NOT NULL
+                ORDER BY updated_at DESC
+                """
+            )
+            let candidates = rows.compactMap { row -> PDFCandidate? in
+                guard let id: String = row["id"],
+                      let bookmark: Data = row["file_bookmark"] else {
+                    return nil
+                }
+                return PDFCandidate(
+                    id: id,
+                    filePath: row["file_path"],
+                    fileBookmark: bookmark
+                )
+            }
+            return .pdfCandidates(candidates)
+        }
+
+        switch initialResult {
+        case .found(let exists):
+            return exists
+        case .notFound:
+            return false
+        case .pdfCandidates(let candidates):
+            guard let capturedPath = capturedPDFPath else {
+                return false
+            }
+            for candidate in candidates {
+                if let existingFilePath = candidate.filePath,
+                   fileTracker.isAccessibleLocalFile(atPath: existingFilePath),
+                   !fileTracker.isSameFile(pathA: existingFilePath, pathB: capturedPath) {
+                    continue
+                }
+                guard let resolved = fileTracker.resolveBookmark(candidate.fileBookmark),
+                      fileTracker.isSameFile(pathA: resolved.path, pathB: capturedPath) else {
+                    continue
+                }
+                return try dbWriter.read { db in
+                    try Bool.fetchOne(
+                        db,
+                        sql: "SELECT EXISTS(SELECT 1 FROM highlights WHERE source_id = ? AND quote = ?)",
+                        arguments: [candidate.id, quote]
+                    ) ?? false
+                }
+            }
+            return false
+        }
+    }
+
     public func saveCaptured(
         _ payload: CapturedPayload,
         note: String,

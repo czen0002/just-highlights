@@ -103,6 +103,7 @@ private final class StubSettings: CaptureSettingsProviding, Sendable {
 private enum MockRepositoryError: LocalizedError {
     case diskFull
     case renameFailed
+    case duplicateCheckFailed
 
     var errorDescription: String? {
         switch self {
@@ -110,6 +111,8 @@ private enum MockRepositoryError: LocalizedError {
             return "Simulated disk full error"
         case .renameFailed:
             return "Simulated rename source error"
+        case .duplicateCheckFailed:
+            return "Simulated duplicate check error"
         }
     }
 }
@@ -118,15 +121,18 @@ private final class FailingSaveRepository: HighlightRepository, Sendable {
     private let inner: any HighlightRepository
     private let shouldFailSave: OSAllocatedUnfairLock<Bool>
     private let shouldFailRename: OSAllocatedUnfairLock<Bool>
+    private let shouldFailDuplicateCheck: OSAllocatedUnfairLock<Bool>
 
     init(
         inner: any HighlightRepository,
         shouldFailSave: Bool = true,
-        shouldFailRename: Bool = false
+        shouldFailRename: Bool = false,
+        shouldFailDuplicateCheck: Bool = false
     ) {
         self.inner = inner
         self.shouldFailSave = OSAllocatedUnfairLock(initialState: shouldFailSave)
         self.shouldFailRename = OSAllocatedUnfairLock(initialState: shouldFailRename)
+        self.shouldFailDuplicateCheck = OSAllocatedUnfairLock(initialState: shouldFailDuplicateCheck)
     }
 
     func setShouldFailSave(_ fail: Bool) {
@@ -135,6 +141,17 @@ private final class FailingSaveRepository: HighlightRepository, Sendable {
 
     func setShouldFailRename(_ fail: Bool) {
         shouldFailRename.withLock { $0 = fail }
+    }
+
+    func setShouldFailDuplicateCheck(_ fail: Bool) {
+        shouldFailDuplicateCheck.withLock { $0 = fail }
+    }
+
+    func hasDuplicateHighlight(for source: CapturedSource, quote: String) throws -> Bool {
+        if shouldFailDuplicateCheck.withLock({ $0 }) {
+            throw MockRepositoryError.duplicateCheckFailed
+        }
+        return try inner.hasDuplicateHighlight(for: source, quote: quote)
     }
 
     func saveCaptured(_ payload: CapturedPayload, note: String, tagNames: [String]) throws -> HighlightDetail {
@@ -412,8 +429,8 @@ struct CaptureCoordinatorTests {
         #expect(event == .emptySelection)
     }
 
-    @Test("Cleans PDF line breaks when source is PDF and setting enabled; skips duplicate within 3s")
-    func pdfCleanupAndThreeSecondDedup() async throws {
+    @Test("Cleans PDF line breaks when source is PDF and setting enabled; skips duplicate persistently beyond 3s")
+    func pdfCleanupAndPersistentDedup() async throws {
         let env = try TestCaptureEnv(axTrusted: true, extractedText: "reliabil-\nity test", sourceKind: .pdf, cleanPDF: true)
         let first = await env.coordinator.handleCapture(mode: .silent)
         guard case .saved(let detail, .silent) = first else { Issue.record("Expected .saved"); return }
@@ -421,16 +438,15 @@ struct CaptureCoordinatorTests {
 
         env.advanceClock(by: 2.0)
         let second = await env.coordinator.handleCapture(mode: .silent)
-        guard case .duplicateSkipped = second else { Issue.record("Expected .duplicateSkipped"); return }
+        #expect(second == .duplicateSkipped(quotePreview: "reliability test"))
         #expect(try env.repo.fetchCounts().all == 1)
 
-        env.advanceClock(by: 1.5) // total 3.5s > 3.0s
-        let third = await env.coordinator.handleCapture(mode: .withNote)
-        guard case .pendingNote(let pendingPayload) = third else {
-            Issue.record("Expected .pendingNote after 3s")
-            return
-        }
-        #expect(pendingPayload.quote == "reliability test")
+        env.advanceClock(by: 60.0) // total 62s > 3.0s
+        let thirdSilent = await env.coordinator.handleCapture(mode: .silent)
+        #expect(thirdSilent == .duplicateSkipped(quotePreview: "reliability test"))
+
+        let thirdWithNote = await env.coordinator.handleCapture(mode: .withNote)
+        #expect(thirdWithNote == .duplicateSkipped(quotePreview: "reliability test"))
         #expect(try env.repo.fetchCounts().all == 1)
     }
 
@@ -553,7 +569,7 @@ struct CaptureCoordinatorTests {
         #expect(detail.highlight.quote == rawText)
     }
 
-    @Test("Same quote from a different source within 3s is not deduped")
+    @Test("Same quote from a different source is not deduped")
     func sameQuoteDifferentSourceNotDeduped() async throws {
         let env = try TestCaptureEnv(
             axTrusted: true,
@@ -573,9 +589,9 @@ struct CaptureCoordinatorTests {
         #expect(try env.repo.fetchCounts().all == 2)
     }
 
-    @Test("Dedup boundary skips at exactly 3.0s and includes quote preview")
-    func exactThreeSecondBoundaryAndQuotePreview() async throws {
-        let env = try TestCaptureEnv(axTrusted: true, extractedText: "Boundary check quote")
+    @Test("Persistent dedup skips repeated capture after > 3s with quote preview in both silent and withNote modes")
+    func persistentDedupAfterLongDelayAndQuotePreview() async throws {
+        let env = try TestCaptureEnv(axTrusted: true, extractedText: "Boundary check quote", sourceKind: .web)
         let first = await env.coordinator.handleCapture(mode: .silent)
         guard case .saved = first else { Issue.record("Expected .saved"); return }
 
@@ -584,13 +600,115 @@ struct CaptureCoordinatorTests {
         #expect(second == .duplicateSkipped(quotePreview: "Boundary check quote"))
         #expect(try env.repo.fetchCounts().all == 1)
 
-        env.advanceClock(by: 0.001)
+        env.advanceClock(by: 3600.0)
         let third = await env.coordinator.handleCapture(mode: .silent)
-        guard case .saved = third else { Issue.record("Expected .saved just past 3.0s"); return }
+        #expect(third == .duplicateSkipped(quotePreview: "Boundary check quote"))
+
+        let fourth = await env.coordinator.handleCapture(mode: .withNote)
+        #expect(fourth == .duplicateSkipped(quotePreview: "Boundary check quote"))
+        #expect(try env.repo.fetchCounts().all == 1)
+    }
+
+    @Test("Interleaved captures A -> B -> A detect repeated A as duplicate")
+    func interleavedCapturesDetectDuplicate() async throws {
+        let env = try TestCaptureEnv(axTrusted: true, extractedText: "Quote A", sourceKind: .web)
+        let firstA = await env.coordinator.handleCapture(mode: .silent)
+        guard case .saved = firstA else { Issue.record("Expected first A .saved"); return }
+
+        env.extractor.setText("Quote B")
+        let firstB = await env.coordinator.handleCapture(mode: .silent)
+        guard case .saved = firstB else { Issue.record("Expected first B .saved"); return }
+
+        env.extractor.setText("Quote A")
+        let secondASilent = await env.coordinator.handleCapture(mode: .silent)
+        #expect(secondASilent == .duplicateSkipped(quotePreview: "Quote A"))
+
+        let secondAWithNote = await env.coordinator.handleCapture(mode: .withNote)
+        #expect(secondAWithNote == .duplicateSkipped(quotePreview: "Quote A"))
         #expect(try env.repo.fetchCounts().all == 2)
     }
 
-    @Test("undoCapturedHighlight clears dedup state so re-capturing within 3s succeeds")
+    @Test("Duplicate is detected across a new CaptureCoordinator instance simulating app restart")
+    func duplicateDetectedAcrossCoordinatorRestart() async throws {
+        let env = try TestCaptureEnv(axTrusted: true, extractedText: "Persisted quote", sourceKind: .pdf)
+        let first = await env.coordinator.handleCapture(mode: .silent)
+        guard case .saved = first else { Issue.record("Expected first .saved"); return }
+
+        let restartedCoordinator = CaptureCoordinator(
+            repository: env.repo,
+            accessibility: env.ax,
+            frontmostAppProvider: env.frontmostAppProvider,
+            textExtractor: env.extractor,
+            sourceResolver: env.sourceResolver,
+            settings: env.settings,
+            now: { env.clock.now() }
+        )
+
+        env.advanceClock(by: 120.0)
+        let secondSilent = await restartedCoordinator.handleCapture(mode: .silent)
+        #expect(secondSilent == .duplicateSkipped(quotePreview: "Persisted quote"))
+
+        let secondWithNote = await restartedCoordinator.handleCapture(mode: .withNote)
+        #expect(secondWithNote == .duplicateSkipped(quotePreview: "Persisted quote"))
+        #expect(try env.repo.fetchCounts().all == 1)
+    }
+
+    @Test("Deleting a highlight directly from repository allows immediate re-capture")
+    func directRepositoryDeletionAllowsImmediateRecapture() async throws {
+        let env = try TestCaptureEnv(axTrusted: true, extractedText: "Delete me directly", sourceKind: .web)
+        let first = await env.coordinator.handleCapture(mode: .silent)
+        guard case .saved(let detail, .silent) = first else { Issue.record("Expected first .saved"); return }
+
+        // Delete directly via repository (simulating deletion from main window rather than toast undo)
+        try env.repo.deleteHighlight(id: detail.id)
+        #expect(try env.repo.fetchCounts().all == 0)
+
+        env.advanceClock(by: 0.1)
+        let recaptured = await env.coordinator.handleCapture(mode: .silent)
+        guard case .saved(let secondDetail, .silent) = recaptured else {
+            Issue.record("Expected re-capture to succeed immediately after repository deletion, got \(recaptured)")
+            return
+        }
+        #expect(secondDetail.highlight.quote == "Delete me directly")
+        #expect(try env.repo.fetchCounts().all == 1)
+
+        // Also verify batch deleteHighlights allows re-capture
+        try env.repo.deleteHighlights(ids: [secondDetail.id])
+        let recapturedWithNote = await env.coordinator.handleCapture(mode: .withNote)
+        guard case .pendingNote(let pending) = recapturedWithNote else {
+            Issue.record("Expected .pendingNote after batch deletion, got \(recapturedWithNote)")
+            return
+        }
+        #expect(pending.quote == "Delete me directly")
+    }
+
+    @Test("Repository error from hasDuplicateHighlight maps to .failure in both silent and withNote modes")
+    func duplicateCheckRepositoryErrorMapsToFailure() async throws {
+        let env = try TestCaptureEnv(
+            axTrusted: true,
+            extractedText: "Lookup failure quote",
+            repositoryOverride: { base in
+                FailingSaveRepository(inner: base, shouldFailSave: false, shouldFailDuplicateCheck: true)
+            }
+        )
+
+        let silentEvent = await env.coordinator.handleCapture(mode: .silent)
+        guard case .failure(let silentMessage) = silentEvent else {
+            Issue.record("Expected .failure for silent capture when duplicate lookup fails, got \(silentEvent)")
+            return
+        }
+        #expect(silentMessage.contains("Simulated duplicate check error"))
+
+        let withNoteEvent = await env.coordinator.handleCapture(mode: .withNote)
+        guard case .failure(let withNoteMessage) = withNoteEvent else {
+            Issue.record("Expected .failure for withNote capture when duplicate lookup fails, got \(withNoteEvent)")
+            return
+        }
+        #expect(withNoteMessage.contains("Simulated duplicate check error"))
+        #expect(try env.repo.fetchCounts().all == 0)
+    }
+
+    @Test("undoCapturedHighlight deletes highlight so immediate re-capture succeeds")
     func undoClearsDedupState() async throws {
         let env = try TestCaptureEnv(axTrusted: true, extractedText: "Re-capture me")
         let first = await env.coordinator.handleCapture(mode: .silent)
@@ -681,7 +799,7 @@ struct CaptureCoordinatorTests {
         #expect(preview.count == 80)
     }
 
-    @Test("withNote mode returns pendingNote without persisting or populating 3s dedup state")
+    @Test("withNote mode returns pendingNote without persisting so cancelling allows re-capture")
     func withNoteDoesNotPersistOrPopulateDedupState() async throws {
         let env = try TestCaptureEnv(axTrusted: true, extractedText: "Draft quote")
         let first = await env.coordinator.handleCapture(mode: .withNote)
@@ -697,14 +815,14 @@ struct CaptureCoordinatorTests {
         env.advanceClock(by: 0.5)
         let second = await env.coordinator.handleCapture(mode: .withNote)
         guard case .pendingNote(let secondPayload) = second else {
-            Issue.record("Expected second .pendingNote without 3s dedup")
+            Issue.record("Expected second .pendingNote after cancel")
             return
         }
         #expect(secondPayload.quote == "Draft quote")
         #expect(try env.repo.fetchCounts().all == 0)
     }
 
-    @Test("commitPendingCapture saves quote, note, tags, handles new & existing source titles, and records 3s dedup")
+    @Test("commitPendingCapture saves quote, note, tags, handles new & existing source titles, and enables persistent dedup")
     func commitPendingCapturePersistenceTitlesAndDedup() async throws {
         let env = try TestCaptureEnv(axTrusted: true, extractedText: "First pending quote")
         let firstEvent = await env.coordinator.handleCapture(mode: .withNote)
@@ -727,11 +845,11 @@ struct CaptureCoordinatorTests {
         #expect(firstDetail.source.title == "Custom New Title")
         #expect(try env.repo.fetchCounts().all == 1)
 
-        // 3s dedup is active after commit
-        env.advanceClock(by: 1.0)
+        // Dedup is active after commit even beyond 3 seconds
+        env.advanceClock(by: 10.0)
         let dedupEvent = await env.coordinator.handleCapture(mode: .withNote)
         guard case .duplicateSkipped = dedupEvent else {
-            Issue.record("Expected .duplicateSkipped within 3s after commitPendingCapture")
+            Issue.record("Expected .duplicateSkipped after commitPendingCapture")
             return
         }
 
@@ -870,11 +988,11 @@ struct CaptureCoordinatorTests {
         #expect(summaries.count == 1)
         #expect(summaries[0].source.title == seeded.source.title)
 
-        // Dedup state must reflect the persisted highlight
-        env.advanceClock(by: 0.5)
+        // Highlight was persisted so persistent dedup detects it even beyond 3s
+        env.advanceClock(by: 10.0)
         let duplicateEvent = await env.coordinator.handleCapture(mode: .withNote)
         guard case .duplicateSkipped = duplicateEvent else {
-            Issue.record("Expected .duplicateSkipped within 3s when highlight was already persisted before renameSource failed")
+            Issue.record("Expected .duplicateSkipped when highlight was already persisted before renameSource failed")
             return
         }
     }

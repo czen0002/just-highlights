@@ -775,4 +775,56 @@ struct StorageCRUDTests {
         #expect(ftsSourceTitles[hB.id.uuidString] == "Gamma Source")
         #expect(ftsSourceTitles[hC.id.uuidString] == "Gamma Source")
     }
+
+    @Test("hasDuplicateHighlight matches same source and quote, isolates different quotes/sources, and clears after deletion")
+    func hasDuplicateHighlightMatchesCanonicalKeyAndClearsOnDelete() throws {
+        let db = try DatabaseManager.openInMemory()
+        let repo = SQLiteHighlightRepository(dbWriter: db.dbWriter)
+
+        let sourceA = CapturedSource(
+            kind: .web,
+            title: "Article A",
+            url: "https://example.com/a",
+            filePath: nil,
+            appName: "Safari",
+            appBundleID: "com.apple.Safari",
+            canonicalKey: "web:https://example.com/a"
+        )
+        let sourceB = CapturedSource(
+            kind: .web,
+            title: "Article B",
+            url: "https://example.com/b",
+            filePath: nil,
+            appName: "Safari",
+            appBundleID: "com.apple.Safari",
+            canonicalKey: "web:https://example.com/b"
+        )
+
+        #expect(try repo.hasDuplicateHighlight(for: sourceA, quote: "Shared quote") == false)
+
+        let savedA1 = try repo.saveCaptured(
+            CapturedPayload(quote: "Shared quote", source: sourceA, capturedAt: Date(timeIntervalSince1970: 100)),
+            note: "",
+            tagNames: []
+        )
+        let savedA2 = try repo.saveCaptured(
+            CapturedPayload(quote: "Second quote", source: sourceA, capturedAt: Date(timeIntervalSince1970: 200)),
+            note: "",
+            tagNames: []
+        )
+
+        #expect(try repo.hasDuplicateHighlight(for: sourceA, quote: "Shared quote") == true)
+        #expect(try repo.hasDuplicateHighlight(for: sourceA, quote: "Second quote") == true)
+        #expect(try repo.hasDuplicateHighlight(for: sourceA, quote: "Different quote") == false)
+        #expect(try repo.hasDuplicateHighlight(for: sourceB, quote: "Shared quote") == false)
+
+        // Direct single deletion clears duplicate for that quote only
+        try repo.deleteHighlight(id: savedA1.id)
+        #expect(try repo.hasDuplicateHighlight(for: sourceA, quote: "Shared quote") == false)
+        #expect(try repo.hasDuplicateHighlight(for: sourceA, quote: "Second quote") == true)
+
+        // Batch deletion clears remaining highlight
+        try repo.deleteHighlights(ids: [savedA2.id])
+        #expect(try repo.hasDuplicateHighlight(for: sourceA, quote: "Second quote") == false)
+    }
 }

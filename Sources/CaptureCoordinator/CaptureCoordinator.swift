@@ -50,15 +50,7 @@ public enum PendingCaptureCommitError: Error, LocalizedError, Sendable {
 }
 
 public actor CaptureCoordinator {
-    public static let duplicateWindowSeconds: TimeInterval = 3.0
     private static let quotePreviewMaxLength = 80
-
-    private struct LastCapture {
-        let highlightID: UUID
-        let canonicalKey: String
-        let quote: String
-        let timestamp: Date
-    }
 
     private let repository: any HighlightRepository
     private let accessibility: any AccessibilityClient
@@ -68,7 +60,6 @@ public actor CaptureCoordinator {
     private let settings: any CaptureSettingsProviding
     private let now: @Sendable () -> Date
 
-    private var lastCapture: LastCapture?
     private var isCapturing = false
 
     public init(
@@ -125,20 +116,18 @@ public actor CaptureCoordinator {
             return .emptySelection
         }
 
-        let captureTime = now()
-        if let lastCapture,
-           lastCapture.canonicalKey == source.canonicalKey,
-           lastCapture.quote == finalQuote {
-            let elapsed = captureTime.timeIntervalSince(lastCapture.timestamp)
-            if elapsed >= 0 && elapsed <= Self.duplicateWindowSeconds {
+        do {
+            if try repository.hasDuplicateHighlight(for: source, quote: finalQuote) {
                 return .duplicateSkipped(quotePreview: Self.makeQuotePreview(finalQuote))
             }
+        } catch {
+            return .failure(error.localizedDescription)
         }
 
         let payload = CapturedPayload(
             quote: finalQuote,
             source: source,
-            capturedAt: captureTime
+            capturedAt: now()
         )
 
         if mode == .withNote {
@@ -147,12 +136,6 @@ public actor CaptureCoordinator {
 
         do {
             let detail = try repository.saveCaptured(payload, note: "", tagNames: [])
-            lastCapture = LastCapture(
-                highlightID: detail.id,
-                canonicalKey: source.canonicalKey,
-                quote: finalQuote,
-                timestamp: captureTime
-            )
             return .saved(detail, mode: mode)
         } catch {
             return .failure(error.localizedDescription)
@@ -173,12 +156,6 @@ public actor CaptureCoordinator {
         }
 
         var detail = try repository.saveCaptured(payloadToSave, note: note, tagNames: tagNames)
-        lastCapture = LastCapture(
-            highlightID: detail.id,
-            canonicalKey: payload.source.canonicalKey,
-            quote: payload.quote,
-            timestamp: now()
-        )
 
         if didEditSourceTitle && !trimmedTitle.isEmpty && trimmedTitle != detail.source.title {
             do {
@@ -194,9 +171,6 @@ public actor CaptureCoordinator {
 
     public func undoCapturedHighlight(id: UUID) throws {
         try repository.deleteHighlightAndPruneEmptySource(id: id)
-        if lastCapture?.highlightID == id {
-            lastCapture = nil
-        }
     }
 
     private static func makeQuotePreview(_ quote: String) -> String {
