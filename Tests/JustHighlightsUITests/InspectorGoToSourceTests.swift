@@ -1,4 +1,5 @@
 import AppKit
+import AppLocalization
 import Foundation
 import SwiftUI
 import Testing
@@ -282,185 +283,189 @@ struct InspectorGoToSourceTests {
 
     @Test("inspector toolbar Go to Source button state and click behavior")
     func inspectorToolbarGoToSourceButtonStateAndClickBehavior() throws {
-        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
-        let sourceAInput = CapturedSource(
-            kind: .pdf,
-            title: "Book A.pdf",
-            url: nil,
-            filePath: "/books/BookA.pdf",
-            appName: "Preview",
-            appBundleID: "com.apple.Preview",
-            canonicalKey: "file:/books/BookA.pdf"
-        )
-        let sourceBInput = CapturedSource(
-            kind: .web,
-            title: "Article B",
-            url: "https://example.com/b",
-            filePath: nil,
-            appName: "Safari",
-            appBundleID: "com.apple.Safari",
-            canonicalKey: "web:https://example.com/b"
-        )
+        try AppLocalization.withLanguage(.en) {
+            let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+            let sourceAInput = CapturedSource(
+                kind: .pdf,
+                title: "Book A.pdf",
+                url: nil,
+                filePath: "/books/BookA.pdf",
+                appName: "Preview",
+                appBundleID: "com.apple.Preview",
+                canonicalKey: "file:/books/BookA.pdf"
+            )
+            let sourceBInput = CapturedSource(
+                kind: .web,
+                title: "Article B",
+                url: "https://example.com/b",
+                filePath: nil,
+                appName: "Safari",
+                appBundleID: "com.apple.Safari",
+                canonicalKey: "web:https://example.com/b"
+            )
 
-        let hA1 = try repo.saveCaptured(
-            CapturedPayload(quote: "Alpha A1 quote", source: sourceAInput, capturedAt: Date(timeIntervalSince1970: 100)),
-            note: "",
-            tagNames: []
-        )
-        _ = try repo.saveCaptured(
-            CapturedPayload(quote: "Beta A2 quote", source: sourceAInput, capturedAt: Date(timeIntervalSince1970: 200)),
-            note: "",
-            tagNames: []
-        )
-        let hB1 = try repo.saveCaptured(
-            CapturedPayload(quote: "Gamma B1 A1 quote", source: sourceBInput, capturedAt: Date(timeIntervalSince1970: 300)),
-            note: "",
-            tagNames: []
-        )
+            let hA1 = try repo.saveCaptured(
+                CapturedPayload(quote: "Alpha A1 quote", source: sourceAInput, capturedAt: Date(timeIntervalSince1970: 100)),
+                note: "",
+                tagNames: []
+            )
+            _ = try repo.saveCaptured(
+                CapturedPayload(quote: "Beta A2 quote", source: sourceAInput, capturedAt: Date(timeIntervalSince1970: 200)),
+                note: "",
+                tagNames: []
+            )
+            let hB1 = try repo.saveCaptured(
+                CapturedPayload(quote: "Gamma B1 A1 quote", source: sourceBInput, capturedAt: Date(timeIntervalSince1970: 300)),
+                note: "",
+                tagNames: []
+            )
 
-        let sourceA = hA1.source
-        let sourceB = hB1.source
-        let vm = LibraryViewModel(repository: repo)
-        vm.filter = .sources([sourceA.id, sourceB.id])
-        vm.searchQuery = "A1"
-        vm.reload()
-        vm.selectedHighlightIDs = [hA1.id]
+            let sourceA = hA1.source
+            let sourceB = hB1.source
+            let vm = LibraryViewModel(repository: repo)
+            vm.filter = .sources([sourceA.id, sourceB.id])
+            vm.searchQuery = "A1"
+            vm.reload()
+            vm.selectedHighlightIDs = [hA1.id]
 
-        let window = makeHostedWindow(
-            rootView: HighlightInspectorView(vm: vm),
-            size: NSSize(width: 360, height: 820)
-        )
-        defer { window.close() }
+            let window = makeHostedWindow(
+                rootView: HighlightInspectorView(vm: vm).environment(\.appLanguage, .en),
+                size: NSSize(width: 360, height: 820)
+            )
+            defer { window.close() }
 
-        // Verify exact SwiftUI toolbar button label & enabled state from view tree
-        let initialButtons = inspectButtons(in: HighlightInspectorView(vm: vm))
-        #expect(initialButtons.contains(where: { $0.title == "Go to Source" && $0.isEnabled == true }))
-        #expect(!initialButtons.contains(where: { $0.title == "Open Source" }))
+            // Verify exact SwiftUI toolbar button label & enabled state from view tree
+            let initialButtons = inspectButtons(in: HighlightInspectorView(vm: vm))
+            #expect(initialButtons.contains(where: { $0.title == "Go to Source" && $0.isEnabled == true }))
+            #expect(!initialButtons.contains(where: { $0.title == "Open Source" }))
 
-        // Locate the rendered "Go to Source" button frame in the hosted NSWindow (2nd toolbar button after "Copy Text")
-        let toolbarButtons = hostedToolbarButtonViews(in: window)
-        #expect(toolbarButtons.count == 3)
-        let goToSourceView = toolbarButtons[1]
+            // Locate the rendered "Go to Source" button frame in the hosted NSWindow (2nd toolbar button after "Copy Text")
+            let toolbarButtons = hostedToolbarButtonViews(in: window)
+            #expect(toolbarButtons.count == 3)
+            let goToSourceView = toolbarButtons[1]
 
-        // Click the real rendered "Go to Source" button via AppKit mouse events
-        clickViewCenter(goToSourceView, in: window)
-        renderWindow(window)
+            // Click the real rendered "Go to Source" button via AppKit mouse events
+            clickViewCenter(goToSourceView, in: window)
+            renderWindow(window)
 
-        #expect(vm.filter == .source(sourceA.id))
-        #expect(vm.searchQuery == "")
-        #expect(vm.selectedHighlightIDs == [hA1.id])
-        #expect(vm.scrollRequest?.highlightID == hA1.id)
-        #expect(vm.sidebarScrollRequest?.sourceID == sourceA.id)
+            #expect(vm.filter == .source(sourceA.id))
+            #expect(vm.searchQuery == "")
+            #expect(vm.selectedHighlightIDs == [hA1.id])
+            #expect(vm.scrollRequest?.highlightID == hA1.id)
+            #expect(vm.sidebarScrollRequest?.sourceID == sourceA.id)
 
-        // Verify disabled state in SwiftUI view tree and confirm clicking while disabled is a no-op
-        let disabledButtons = inspectButtons(in: HighlightInspectorView(vm: vm))
-        #expect(disabledButtons.contains(where: { $0.title == "Go to Source" && $0.isEnabled == false }))
-        if let req = vm.scrollRequest {
-            vm.consumeScrollRequest(id: req.id)
+            // Verify disabled state in SwiftUI view tree and confirm clicking while disabled is a no-op
+            let disabledButtons = inspectButtons(in: HighlightInspectorView(vm: vm))
+            #expect(disabledButtons.contains(where: { $0.title == "Go to Source" && $0.isEnabled == false }))
+            if let req = vm.scrollRequest {
+                vm.consumeScrollRequest(id: req.id)
+            }
+            if let req = vm.sidebarScrollRequest {
+                vm.consumeSidebarScrollRequest(id: req.id)
+            }
+            clickViewCenter(goToSourceView, in: window)
+            renderWindow(window)
+            #expect(vm.scrollRequest == nil)
+            #expect(vm.sidebarScrollRequest == nil)
+
+            // Non-empty search query re-enables "Go to Source" and clicking clears search + emits scroll requests
+            vm.searchQuery = "A1"
+            renderWindow(window)
+
+            let reenabledButtons = inspectButtons(in: HighlightInspectorView(vm: vm))
+            #expect(reenabledButtons.contains(where: { $0.title == "Go to Source" && $0.isEnabled == true }))
+            clickViewCenter(goToSourceView, in: window)
+            renderWindow(window)
+            #expect(vm.searchQuery == "")
+            #expect(vm.scrollRequest?.highlightID == hA1.id)
+            #expect(vm.sidebarScrollRequest?.sourceID == sourceA.id)
         }
-        if let req = vm.sidebarScrollRequest {
-            vm.consumeSidebarScrollRequest(id: req.id)
-        }
-        clickViewCenter(goToSourceView, in: window)
-        renderWindow(window)
-        #expect(vm.scrollRequest == nil)
-        #expect(vm.sidebarScrollRequest == nil)
-
-        // Non-empty search query re-enables "Go to Source" and clicking clears search + emits scroll requests
-        vm.searchQuery = "A1"
-        renderWindow(window)
-
-        let reenabledButtons = inspectButtons(in: HighlightInspectorView(vm: vm))
-        #expect(reenabledButtons.contains(where: { $0.title == "Go to Source" && $0.isEnabled == true }))
-        clickViewCenter(goToSourceView, in: window)
-        renderWindow(window)
-        #expect(vm.searchQuery == "")
-        #expect(vm.scrollRequest?.highlightID == hA1.id)
-        #expect(vm.sidebarScrollRequest?.sourceID == sourceA.id)
     }
 
     @Test("inspector local file row replaces Reveal in Finder with 打开文件 while keeping web 打开链接")
     func inspectorLocalFileRowReplacesRevealWithOpenFileWhileKeepingWebOpenLink() throws {
-        let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("justhighlights-open-file-test-\(UUID().uuidString)", isDirectory: true)
-            .resolvingSymlinksInPath()
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
+        try AppLocalization.withLanguage(.zhHans) {
+            let tempDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("justhighlights-open-file-test-\(UUID().uuidString)", isDirectory: true)
+                .resolvingSymlinksInPath()
+            try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: tempDir) }
 
-        let pdfURL = tempDir.appendingPathComponent("Sample.pdf", isDirectory: false)
-        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+            let pdfURL = tempDir.appendingPathComponent("Sample.pdf", isDirectory: false)
+            try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
 
-        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
-        let pdfSource = CapturedSource(
-            kind: .pdf,
-            title: "Sample.pdf",
-            url: nil,
-            filePath: pdfURL.path,
-            appName: "Preview",
-            appBundleID: "com.apple.Preview",
-            canonicalKey: "file:\(pdfURL.path)"
-        )
-        let webSource = CapturedSource(
-            kind: .web,
-            title: "Web Article",
-            url: "https://example.com/article",
-            filePath: nil,
-            appName: "Safari",
-            appBundleID: "com.apple.Safari",
-            canonicalKey: "web:https://example.com/article"
-        )
+            let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+            let pdfSource = CapturedSource(
+                kind: .pdf,
+                title: "Sample.pdf",
+                url: nil,
+                filePath: pdfURL.path,
+                appName: "Preview",
+                appBundleID: "com.apple.Preview",
+                canonicalKey: "file:\(pdfURL.path)"
+            )
+            let webSource = CapturedSource(
+                kind: .web,
+                title: "Web Article",
+                url: "https://example.com/article",
+                filePath: nil,
+                appName: "Safari",
+                appBundleID: "com.apple.Safari",
+                canonicalKey: "web:https://example.com/article"
+            )
 
-        let pdfHighlight = try repo.saveCaptured(
-            CapturedPayload(quote: "PDF quote", source: pdfSource, capturedAt: Date(timeIntervalSince1970: 100)),
-            note: "",
-            tagNames: []
-        )
-        let webHighlight = try repo.saveCaptured(
-            CapturedPayload(quote: "Web quote", source: webSource, capturedAt: Date(timeIntervalSince1970: 200)),
-            note: "",
-            tagNames: []
-        )
+            let pdfHighlight = try repo.saveCaptured(
+                CapturedPayload(quote: "PDF quote", source: pdfSource, capturedAt: Date(timeIntervalSince1970: 100)),
+                note: "",
+                tagNames: []
+            )
+            let webHighlight = try repo.saveCaptured(
+                CapturedPayload(quote: "Web quote", source: webSource, capturedAt: Date(timeIntervalSince1970: 200)),
+                note: "",
+                tagNames: []
+            )
 
-        var openedURLs: [URL] = []
-        var revealedURLs: [URL] = []
-        let vm = LibraryViewModel(
-            repository: repo,
-            onOpenURL: { url in openedURLs.append(url) },
-            onRevealFile: { url in revealedURLs.append(url) }
-        )
-        vm.reload()
-        vm.selectedHighlightIDs = [pdfHighlight.id]
+            var openedURLs: [URL] = []
+            var revealedURLs: [URL] = []
+            let vm = LibraryViewModel(
+                repository: repo,
+                onOpenURL: { url in openedURLs.append(url) },
+                onRevealFile: { url in revealedURLs.append(url) }
+            )
+            vm.reload()
+            vm.selectedHighlightIDs = [pdfHighlight.id]
 
-        let window = makeHostedWindow(
-            rootView: HighlightInspectorView(vm: vm),
-            size: NSSize(width: 360, height: 960)
-        )
-        defer { window.close() }
+            let window = makeHostedWindow(
+                rootView: HighlightInspectorView(vm: vm).environment(\.appLanguage, .zhHans),
+                size: NSSize(width: 360, height: 960)
+            )
+            defer { window.close() }
 
-        // Verify exact SwiftUI button titles for PDF local file row
-        let pdfButtons = inspectButtons(in: HighlightInspectorView(vm: vm))
-        #expect(pdfButtons.contains(where: { $0.title == "打开文件" }))
-        #expect(!pdfButtons.contains(where: { $0.title == "Reveal in Finder" }))
+            // Verify exact SwiftUI button titles for PDF local file row
+            let pdfButtons = inspectButtons(in: HighlightInspectorView(vm: vm))
+            #expect(pdfButtons.contains(where: { $0.title == "打开文件" }))
+            #expect(!pdfButtons.contains(where: { $0.title == "Reveal in Finder" }))
 
-        let pdfLinkButtons = hostedLinkButtons(in: window)
-        #expect(pdfLinkButtons.count == 1, "Expected local file link button (打开文件) in PDF inspector")
-        let openFileButton = try #require(pdfLinkButtons.first)
-        #expect(openFileButton.isEnabled == true)
+            let pdfLinkButtons = hostedLinkButtons(in: window)
+            #expect(pdfLinkButtons.count == 1, "Expected local file link button (打开文件) in PDF inspector")
+            let openFileButton = try #require(pdfLinkButtons.first)
+            #expect(openFileButton.isEnabled == true)
 
-        clickViewCenter(openFileButton, in: window)
-        renderWindow(window)
+            clickViewCenter(openFileButton, in: window)
+            renderWindow(window)
 
-        #expect(openedURLs.map { $0.resolvingSymlinksInPath() } == [pdfURL.resolvingSymlinksInPath()])
-        #expect(revealedURLs.isEmpty)
+            #expect(openedURLs.map { $0.resolvingSymlinksInPath() } == [pdfURL.resolvingSymlinksInPath()])
+            #expect(revealedURLs.isEmpty)
 
-        vm.selectedHighlightIDs = [webHighlight.id]
-        renderWindow(window)
+            vm.selectedHighlightIDs = [webHighlight.id]
+            renderWindow(window)
 
-        let webButtons = inspectButtons(in: HighlightInspectorView(vm: vm))
-        #expect(webButtons.contains(where: { $0.title == "打开链接" }))
-        let webLinkButtons = hostedLinkButtons(in: window)
-        #expect(webLinkButtons.count == 1, "Expected web URL link button (打开链接) in web inspector")
-        #expect(webLinkButtons.first?.isEnabled == true)
+            let webButtons = inspectButtons(in: HighlightInspectorView(vm: vm))
+            #expect(webButtons.contains(where: { $0.title == "打开链接" }))
+            let webLinkButtons = hostedLinkButtons(in: window)
+            #expect(webLinkButtons.count == 1, "Expected web URL link button (打开链接) in web inspector")
+            #expect(webLinkButtons.first?.isEnabled == true)
+        }
     }
 
     @Test("SidebarView consumes pending sidebarScrollRequest on appear and on change")

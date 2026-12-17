@@ -1,4 +1,6 @@
 import AppKit
+import AppLocalization
+import CaptureCoordinator
 import CaptureEngine
 import KeyboardShortcuts
 import SwiftUI
@@ -9,12 +11,9 @@ public struct OnboardingView: View {
         case shortcutsAndPractice = 2
     }
 
-    private static let samplePassage = """
-        阅读的真正价值不在于划下多少句子，而在于把分散在网页、论文与电子书中的灵感沉淀为自己的知识网络。
-        试着用鼠标划选这段文字中的任意一句，然后按下静默快存快捷键（默认 ⌥⇧H）或捕获并批注快捷键（默认 ⌥⇧N），立即体验无感高亮捕获！
-        """
-
     @ObservedObject private var appState: AppState
+    @ObservedObject private var settings: AppSettings
+    @Environment(\.appLanguage) private var language
     private let onDismiss: (() -> Void)?
 
     @State private var currentStep: Step = .accessibility
@@ -23,6 +22,7 @@ public struct OnboardingView: View {
 
     public init(appState: AppState, onDismiss: (() -> Void)? = nil) {
         self.appState = appState
+        self.settings = appState.settings
         self.onDismiss = onDismiss
     }
 
@@ -72,7 +72,7 @@ public struct OnboardingView: View {
     // MARK: - Header & Step Indicator
 
     private var headerSection: some View {
-        HStack(spacing: 12) {
+        HStack(alignment: .top, spacing: 12) {
             Image(systemName: "highlighter")
                 .font(.system(size: 28, weight: .semibold))
                 .foregroundStyle(.orange)
@@ -80,12 +80,39 @@ public struct OnboardingView: View {
                 .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
             VStack(alignment: .leading, spacing: 3) {
-                Text("欢迎使用 JustHighlights")
+                Text(L10n.Onboarding.windowTitle(language: language))
                     .font(.title2.weight(.semibold))
-                Text("两步完成配置，在任意应用中无感保存高亮与批注。")
+                Text(L10n.Onboarding.subtitle(language: language))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
+
+            Spacer(minLength: 8)
+
+            Menu {
+                ForEach(AppLanguagePreference.allCases) { option in
+                    Button {
+                        settings.languagePreference = option
+                    } label: {
+                        if settings.languagePreference == option {
+                            Label(option.displayName(in: language), systemImage: "checkmark")
+                        } else {
+                            Text(option.displayName(in: language))
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "globe")
+                        .font(.system(size: 11))
+                    Text(settings.languagePreference.displayName(in: language))
+                        .font(.system(size: 11.5))
+                }
+                .foregroundStyle(.secondary)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help(L10n.Onboarding.languageMenuTooltip(language: language))
         }
     }
 
@@ -93,7 +120,7 @@ public struct OnboardingView: View {
         HStack(spacing: 12) {
             stepBadge(
                 step: .accessibility,
-                title: "1. 辅助功能权限",
+                title: L10n.Onboarding.stepAccessibility(language: language),
                 isComplete: appState.isAccessibilityTrusted
             )
             Image(systemName: "chevron.right")
@@ -101,7 +128,7 @@ public struct OnboardingView: View {
                 .foregroundStyle(.tertiary)
             stepBadge(
                 step: .shortcutsAndPractice,
-                title: "2. 快捷键确认与试抓",
+                title: L10n.Onboarding.stepShortcutsAndPractice(language: language),
                 isComplete: practiceCapturedQuote != nil
             )
             Spacer()
@@ -139,10 +166,10 @@ public struct OnboardingView: View {
 
     private var accessibilityStepView: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("授予辅助功能权限（必需）")
+            Text(L10n.Onboarding.accessibilityTitle(language: language))
                 .font(.headline)
 
-            Text("JustHighlights 需要辅助功能权限以读取当前应用的选中文本与文档来源。本应用纯本地运行，绝不上传任何文本数据。")
+            Text(L10n.Onboarding.accessibilityDescription(language: language))
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -153,14 +180,18 @@ public struct OnboardingView: View {
                     .foregroundStyle(appState.isAccessibilityTrusted ? .green : .orange)
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(appState.isAccessibilityTrusted ? "已授权辅助功能权限" : "当前状态：未授权")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(appState.isAccessibilityTrusted ? .green : .primary)
+                    Text(
+                        appState.isAccessibilityTrusted
+                            ? L10n.Onboarding.accessibilityGrantedTitle(language: language)
+                            : L10n.Onboarding.accessibilityNotGrantedTitle(language: language)
+                    )
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(appState.isAccessibilityTrusted ? .green : .primary)
 
                     Text(
                         appState.isAccessibilityTrusted
-                            ? "检测已通过，可以继续下一步测试快捷键捕获。"
-                            : "请在系统设置中开启 JustHighlights，授权后此处将在 1 秒内自动更新。"
+                            ? L10n.Onboarding.accessibilityGrantedDescription(language: language)
+                            : L10n.Onboarding.accessibilityNotGrantedDescription(language: language)
                     )
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -169,7 +200,7 @@ public struct OnboardingView: View {
                 Spacer()
 
                 if !appState.isAccessibilityTrusted {
-                    Button("前往系统设置") {
+                    Button(L10n.Onboarding.openSystemSettingsButton(language: language)) {
                         appState.openAccessibilitySettings()
                     }
                     .buttonStyle(.borderedProminent)
@@ -187,7 +218,7 @@ public struct OnboardingView: View {
                     )
             )
 
-            Text("提示：从浏览器抓取网页 URL 时，macOS 会在首次捕获时按需询问自动化权限，无需在此提前配置。")
+            Text(L10n.Onboarding.automationTip(language: language))
                 .font(.caption)
                 .foregroundStyle(.tertiary)
         }
@@ -197,34 +228,36 @@ public struct OnboardingView: View {
 
     private var shortcutsPracticeStepView: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("确认全局快捷键并立即试抓")
+            Text(L10n.Onboarding.shortcutsTitle(language: language))
                 .font(.headline)
 
             VStack(spacing: 8) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("静默快存")
+                        Text(L10n.Onboarding.quickSaveTitle(language: language))
                             .font(.system(size: 13, weight: .medium))
-                        Text("立即保存并在右上角弹出不抢焦点的 Toast")
+                        Text(L10n.Onboarding.quickSaveDescription(language: language))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
                     KeyboardShortcuts.Recorder(for: .captureSilent)
+                        .id("onboarding-captureSilent-\(language.rawValue)")
                 }
 
                 Divider()
 
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("捕获并批注")
+                        Text(L10n.Onboarding.captureWithNoteTitle(language: language))
                             .font(.system(size: 13, weight: .medium))
-                        Text("弹出快捷批注浮窗，支持添加批注与标签，确认保存后入库")
+                        Text(L10n.Onboarding.captureWithNoteDescription(language: language))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
                     KeyboardShortcuts.Recorder(for: .captureWithNote)
+                        .id("onboarding-captureWithNote-\(language.rawValue)")
                 }
             }
             .padding(12)
@@ -232,18 +265,21 @@ public struct OnboardingView: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text("示例文本（请用鼠标划选其中任意文字并按快捷键试抓）")
+                    Text(L10n.Onboarding.samplePrompt(language: language))
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
                     Spacer()
                     if practiceCapturedQuote != nil {
-                        Label("试抓成功", systemImage: "checkmark.circle.fill")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.green)
+                        Label(
+                            L10n.Onboarding.capturedBadge(language: language),
+                            systemImage: "checkmark.circle.fill"
+                        )
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.green)
                     }
                 }
 
-                SelectableSampleTextView(text: Self.samplePassage)
+                SelectableSampleTextView(text: L10n.Onboarding.samplePassage(language: language))
                     .frame(height: 82)
                     .padding(8)
                     .background(
@@ -268,7 +304,7 @@ public struct OnboardingView: View {
     private var footerSection: some View {
         HStack {
             if currentStep == .shortcutsAndPractice {
-                Button("上一步") {
+                Button(L10n.Onboarding.backButton(language: language)) {
                     currentStep = .accessibility
                 }
             }
@@ -276,13 +312,13 @@ public struct OnboardingView: View {
             Spacer()
 
             if currentStep == .accessibility {
-                Button("下一步") {
+                Button(L10n.Onboarding.nextButton(language: language)) {
                     baselineLibraryRevision = appState.libraryRevision
                     currentStep = .shortcutsAndPractice
                 }
                 .buttonStyle(.borderedProminent)
             } else {
-                Button("完成并开始使用") {
+                Button(L10n.Onboarding.finishButton(language: language)) {
                     appState.completeOnboarding()
                     onDismiss?()
                 }

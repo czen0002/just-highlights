@@ -1,3 +1,4 @@
+import AppLocalization
 import CoreModel
 import Storage
 import SwiftUI
@@ -28,6 +29,7 @@ struct MainWindowContentView: View {
     @ObservedObject var appState: AppState
     @ObservedObject var vm: LibraryViewModel
     let revisionBridge: LibraryRevisionBridge
+    @Environment(\.appLanguage) private var language
 
     var body: some View {
         NavigationSplitView(columnVisibility: $vm.columnVisibility) {
@@ -83,14 +85,17 @@ struct MainWindowContentView: View {
         return .all
     }
 
-    internal static func toolbarExportHelpText(for mode: ToolbarExportMode) -> String {
+    internal static func toolbarExportHelpText(
+        for mode: ToolbarExportMode,
+        language: ResolvedLanguage? = nil
+    ) -> String {
         switch mode {
         case .single:
-            return "导出当前来源为 Markdown"
+            return L10n.MainWindow.exportHelpSingle(language: language)
         case .multiple:
-            return "导出所选来源为 Markdown"
+            return L10n.MainWindow.exportHelpMultiple(language: language)
         case .all:
-            return "导出全部来源为 Markdown"
+            return L10n.MainWindow.exportHelpAll(language: language)
         }
     }
 
@@ -153,12 +158,12 @@ struct MainWindowContentView: View {
     private var headerBar: some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(vm.currentHeaderTitle)
+                Text(vm.headerTitle(language: language))
                     .font(.system(size: 14, weight: .semibold))
                     .lineLimit(1)
                     .truncationMode(.tail)
 
-                Text("\(vm.highlights.count) 条高亮")
+                Text(L10n.MainWindow.highlightCount(vm.highlights.count, language: language))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
@@ -171,7 +176,9 @@ struct MainWindowContentView: View {
                 vm.toggleBoardMode()
             } label: {
                 Label(
-                    vm.viewMode == .list ? "看板" : "列表",
+                    vm.viewMode == .list
+                        ? L10n.MainWindow.boardMode(language: language)
+                        : L10n.MainWindow.listMode(language: language),
                     systemImage: vm.viewMode == .list ? "square.grid.2x2" : "list.bullet"
                 )
                 .font(.system(size: 12))
@@ -179,7 +186,7 @@ struct MainWindowContentView: View {
             .buttonStyle(.bordered)
             .controlSize(.small)
             .keyboardShortcut("2", modifiers: .command)
-            .help("切换列表 / 聚焦看板模式 (⌘2)")
+            .help(L10n.MainWindow.toggleViewModeHelp(language: language))
 
             Button {
                 switch Self.toolbarExportMode(for: vm) {
@@ -191,12 +198,12 @@ struct MainWindowContentView: View {
                     LibraryExportPanels.exportAllSources(using: vm)
                 }
             } label: {
-                Label("Export MD", systemImage: "square.and.arrow.up")
+                Label(L10n.MainWindow.exportButton(language: language), systemImage: "square.and.arrow.up")
                     .font(.system(size: 12))
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
-            .help(Self.toolbarExportHelpText(for: Self.toolbarExportMode(for: vm)))
+            .help(Self.toolbarExportHelpText(for: Self.toolbarExportMode(for: vm), language: language))
 
             if vm.viewMode == .list {
                 Button {
@@ -207,7 +214,11 @@ struct MainWindowContentView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .help(vm.isInspectorVisible ? "隐藏右侧详情栏" : "显示右侧详情栏")
+                .help(
+                    vm.isInspectorVisible
+                        ? L10n.MainWindow.hideInspectorHelp(language: language)
+                        : L10n.MainWindow.showInspectorHelp(language: language)
+                )
             }
         }
         .padding(.horizontal, 14)
@@ -220,7 +231,7 @@ struct MainWindowContentView: View {
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
 
-            TextField("搜索高亮、批注或来源…", text: $vm.searchQuery)
+            TextField(L10n.MainWindow.searchPlaceholder(language: language), text: $vm.searchQuery)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12))
                 .frame(width: 180)

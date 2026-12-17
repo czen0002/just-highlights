@@ -182,22 +182,26 @@ public final class LibraryViewModel: ObservableObject {
     }
 
     public var currentHeaderTitle: String {
+        headerTitle(language: nil)
+    }
+
+    public func headerTitle(language: ResolvedLanguage?) -> String {
         switch filter {
         case .all:
-            return L10n.Sidebar.allHighlights()
+            return L10n.Sidebar.allHighlights(language: language)
         case .unannotated:
-            return L10n.Sidebar.unannotated()
+            return L10n.Sidebar.unannotated(language: language)
         case .source(let sourceID):
             return sources.first(where: { $0.id == sourceID })?.source.title
-                ?? L10n.MainWindow.sourceHeaderFallback()
+                ?? L10n.MainWindow.sourceHeaderFallback(language: language)
         case .sources(let sourceIDs):
             let count = selectedSourceSummaries.isEmpty ? sourceIDs.count : selectedSourceSummaries.count
-            return L10n.MainWindow.selectedSourcesHeader(count)
+            return L10n.MainWindow.selectedSourcesHeader(count, language: language)
         case .tag(let tagID):
             if let tag = tags.first(where: { $0.id == tagID })?.tag {
                 return "#\(tag.name)"
             }
-            return L10n.MainWindow.tagHeaderFallback()
+            return L10n.MainWindow.tagHeaderFallback(language: language)
         }
     }
 

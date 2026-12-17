@@ -1,9 +1,11 @@
+import AppLocalization
 import CoreModel
 import Storage
 import SwiftUI
 
 public struct SidebarView: View {
     @ObservedObject private var vm: LibraryViewModel
+    @Environment(\.appLanguage) private var language
 
     @State private var renamingSource: SourceSummary?
     @State private var renameDraft: String = ""
@@ -33,23 +35,23 @@ public struct SidebarView: View {
             List(selection: selectionBinding) {
                 Section {
                     sidebarRow(
-                        title: "全部高亮",
+                        title: L10n.Sidebar.allHighlights(language: language),
                         systemImage: "tray.full",
                         count: vm.counts.all
                     )
                     .tag(SidebarSelectionItem.all)
 
                     sidebarRow(
-                        title: "无批注",
+                        title: L10n.Sidebar.unannotated(language: language),
                         systemImage: "note.text",
                         count: vm.counts.unannotated
                     )
                     .tag(SidebarSelectionItem.unannotated)
                 }
 
-                Section("SOURCES") {
+                Section(L10n.Sidebar.sourcesSection(language: language)) {
                     if vm.sources.isEmpty {
-                        Text("暂无来源")
+                        Text(L10n.Sidebar.emptySources(language: language))
                             .font(.caption)
                             .foregroundStyle(.tertiary)
                     } else {
@@ -65,9 +67,9 @@ public struct SidebarView: View {
                     }
                 }
 
-                Section("TAGS") {
+                Section(L10n.Sidebar.tagsSection(language: language)) {
                     if vm.tags.isEmpty {
-                        Text("暂无标签")
+                        Text(L10n.Sidebar.emptyTags(language: language))
                             .font(.caption)
                             .foregroundStyle(.tertiary)
                     } else {
@@ -149,20 +151,34 @@ public struct SidebarView: View {
             )
         }
         .alert(
-            pendingDeleteSources.count > 1 ? "删除所选来源" : "删除来源",
+            pendingDeleteSources.count > 1
+                ? L10n.Sidebar.deleteSourcesAlertTitle(language: language)
+                : L10n.Sidebar.deleteSourceAlertTitle(language: language),
             isPresented: $isConfirmingDeleteSources
         ) {
-            Button("取消", role: .cancel) {}
-            Button("删除", role: .destructive) {
+            Button(L10n.App.cancel(language: language), role: .cancel) {}
+            Button(L10n.App.delete(language: language), role: .destructive) {
                 let ids = Set(pendingDeleteSources.map(\.id))
                 vm.deleteSources(ids: ids)
             }
         } message: {
             if pendingDeleteSources.count > 1 {
                 let totalHighlights = pendingDeleteSources.reduce(0) { $0 + $1.highlightCount }
-                Text("确定要删除所选的 \(pendingDeleteSources.count) 个来源及其包含的 \(totalHighlights) 条高亮吗？此操作无法撤销。")
+                Text(
+                    L10n.Sidebar.deleteMultipleSourcesMessage(
+                        sourceCount: pendingDeleteSources.count,
+                        highlightCount: totalHighlights,
+                        language: language
+                    )
+                )
             } else if let summary = pendingDeleteSources.first {
-                Text("确定要删除「\(summary.source.title)」及其包含的 \(summary.highlightCount) 条高亮吗？此操作无法撤销。")
+                Text(
+                    L10n.Sidebar.deleteSingleSourceMessage(
+                        sourceTitle: summary.source.title,
+                        highlightCount: summary.highlightCount,
+                        language: language
+                    )
+                )
             }
         }
     }
@@ -208,24 +224,24 @@ public struct SidebarView: View {
 
     @ViewBuilder
     private func sourceContextMenu(for summary: SourceSummary) -> some View {
-        Button("重命名来源") {
+        Button(L10n.Sidebar.renameSource(language: language)) {
             renameDraft = summary.source.title
             renamingSource = summary
         }
 
-        Button("合并到其他来源…") {
+        Button(L10n.Sidebar.mergeIntoOther(language: language)) {
             mergeTargetID = vm.sources.first(where: { $0.id != summary.id })?.id
             mergingSource = summary
         }
         .disabled(vm.sources.count < 2)
 
-        Button("导出为 Markdown") {
+        Button(L10n.Sidebar.exportMarkdown(language: language)) {
             LibraryExportPanels.exportSource(summary.source, using: vm)
         }
 
         Divider()
 
-        Button("删除来源", role: .destructive) {
+        Button(L10n.Sidebar.deleteSource(language: language), role: .destructive) {
             pendingDeleteSources = [summary]
             isConfirmingDeleteSources = true
         }
@@ -233,18 +249,18 @@ public struct SidebarView: View {
 
     @ViewBuilder
     private func multiSourceContextMenu(for summaries: [SourceSummary]) -> some View {
-        Button("合并所选来源…") {
+        Button(L10n.Sidebar.mergeSelectedSources(language: language)) {
             batchMergeTargetID = SidebarSelectionResolver.defaultMergeTargetID(for: summaries)
             batchMergeContext = BatchMergeContext(sources: summaries)
         }
 
-        Button("导出所选来源为 Markdown") {
+        Button(L10n.Sidebar.exportSelectedMarkdown(language: language)) {
             LibraryExportPanels.exportSources(summaries, using: vm)
         }
 
         Divider()
 
-        Button("删除所选来源", role: .destructive) {
+        Button(L10n.Sidebar.deleteSelectedSources(language: language), role: .destructive) {
             pendingDeleteSources = summaries
             isConfirmingDeleteSources = true
         }
@@ -263,6 +279,7 @@ private struct RenameSourceSheet: View {
     @Binding var titleDraft: String
     let onCancel: () -> Void
     let onConfirm: () -> Void
+    @Environment(\.appLanguage) private var language
 
     private var canSave: Bool {
         !titleDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -270,10 +287,10 @@ private struct RenameSourceSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("重命名来源")
+            Text(L10n.Sidebar.renameSheetTitle(language: language))
                 .font(.headline)
 
-            TextField("来源标题", text: $titleDraft)
+            TextField(L10n.Sidebar.sourceTitlePlaceholder(language: language), text: $titleDraft)
                 .textFieldStyle(.roundedBorder)
                 .onSubmit {
                     if canSave {
@@ -283,9 +300,9 @@ private struct RenameSourceSheet: View {
 
             HStack {
                 Spacer()
-                Button("取消", action: onCancel)
+                Button(L10n.App.cancel(language: language), action: onCancel)
                     .keyboardShortcut(.cancelAction)
-                Button("保存", action: onConfirm)
+                Button(L10n.App.save(language: language), action: onConfirm)
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!canSave)
@@ -302,15 +319,22 @@ private struct MergeSourceSheet: View {
     @Binding var selectedTargetID: UUID?
     let onCancel: () -> Void
     let onConfirm: (UUID) -> Void
+    @Environment(\.appLanguage) private var language
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("合并到其他来源")
+                Text(L10n.Sidebar.mergeSingleSheetTitle(language: language))
                     .font(.headline)
-                Text("将「\(source.source.title)」中的 \(source.highlightCount) 条高亮迁移到目标来源，并删除原来源。")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                Text(
+                    L10n.Sidebar.mergeSingleSubtitle(
+                        sourceTitle: source.source.title,
+                        highlightCount: source.highlightCount,
+                        language: language
+                    )
+                )
+                .font(.callout)
+                .foregroundStyle(.secondary)
             }
 
             List(candidates, selection: $selectedTargetID) { candidate in
@@ -321,7 +345,7 @@ private struct MergeSourceSheet: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                     Spacer()
-                    Text("\(candidate.highlightCount) 条")
+                    Text(L10n.Sidebar.candidateHighlightCount(candidate.highlightCount, language: language))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -332,9 +356,9 @@ private struct MergeSourceSheet: View {
 
             HStack {
                 Spacer()
-                Button("取消", action: onCancel)
+                Button(L10n.App.cancel(language: language), action: onCancel)
                     .keyboardShortcut(.cancelAction)
-                Button("合并") {
+                Button(L10n.App.merge(language: language)) {
                     if let targetID = selectedTargetID {
                         onConfirm(targetID)
                     }
@@ -354,6 +378,7 @@ private struct MergeMultipleSourcesSheet: View {
     @Binding var selectedTargetID: UUID?
     let onCancel: () -> Void
     let onConfirm: (UUID) -> Void
+    @Environment(\.appLanguage) private var language
 
     private var validSelectedTargetID: UUID? {
         guard let selectedTargetID, sources.contains(where: { $0.id == selectedTargetID }) else {
@@ -364,17 +389,21 @@ private struct MergeMultipleSourcesSheet: View {
 
     private var subtitleText: String {
         guard let targetID = validSelectedTargetID else {
-            return "请选择要保留的目标来源，其余来源中的高亮将迁移至目标来源并删除原来源。"
+            return L10n.Sidebar.mergeMultipleSubtitleUnselected(language: language)
         }
         let movingSources = sources.filter { $0.id != targetID }
         let movingHighlightCount = movingSources.reduce(0) { $0 + $1.highlightCount }
-        return "选择要保留的目标来源，其余 \(movingSources.count) 个来源中的 \(movingHighlightCount) 条高亮将迁移至目标来源并删除原来源。"
+        return L10n.Sidebar.mergeMultipleSubtitleSelected(
+            movingSourceCount: movingSources.count,
+            movingHighlightCount: movingHighlightCount,
+            language: language
+        )
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("合并所选来源")
+                Text(L10n.Sidebar.mergeMultipleSheetTitle(language: language))
                     .font(.headline)
                 Text(subtitleText)
                     .font(.callout)
@@ -389,7 +418,7 @@ private struct MergeMultipleSourcesSheet: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                     Spacer()
-                    Text("\(candidate.highlightCount) 条")
+                    Text(L10n.Sidebar.candidateHighlightCount(candidate.highlightCount, language: language))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -400,9 +429,9 @@ private struct MergeMultipleSourcesSheet: View {
 
             HStack {
                 Spacer()
-                Button("取消", action: onCancel)
+                Button(L10n.App.cancel(language: language), action: onCancel)
                     .keyboardShortcut(.cancelAction)
-                Button("合并") {
+                Button(L10n.App.merge(language: language)) {
                     if let targetID = validSelectedTargetID {
                         onConfirm(targetID)
                     }

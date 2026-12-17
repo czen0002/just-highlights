@@ -1,4 +1,5 @@
 import AppKit
+import AppLocalization
 import JustHighlightsUI
 import SwiftUI
 
@@ -22,28 +23,31 @@ struct JustHighlightsApp: App {
 
     var body: some Scene {
         Window("JustHighlights", id: "main") {
-            MainWindowView(appState: appDelegate.appState)
-                .onAppear(perform: registerOpenMainWindowHandler)
+            LocalizedSceneRoot(appState: appDelegate.appState) {
+                MainWindowView(appState: appDelegate.appState)
+                    .onAppear(perform: registerOpenMainWindowHandler)
+            }
         }
         .defaultSize(width: 1080, height: 700)
         .commands {
-            CommandGroup(after: .windowList) {
-                Button("打开主窗口") {
-                    openMainWindow()
-                }
-                .keyboardShortcut("0", modifiers: .command)
+            WindowOpenCommands(appState: appDelegate.appState) {
+                openMainWindow()
             }
         }
 
         MenuBarExtra("JustHighlights", systemImage: "highlighter") {
-            MenuBarView(appState: appDelegate.appState)
-                .onAppear(perform: registerOpenMainWindowHandler)
+            LocalizedSceneRoot(appState: appDelegate.appState) {
+                MenuBarView(appState: appDelegate.appState)
+                    .onAppear(perform: registerOpenMainWindowHandler)
+            }
         }
         .menuBarExtraStyle(.window)
 
         Settings {
-            SettingsView(appState: appDelegate.appState)
-                .onAppear(perform: registerOpenMainWindowHandler)
+            LocalizedSceneRoot(appState: appDelegate.appState) {
+                SettingsView(appState: appDelegate.appState)
+                    .onAppear(perform: registerOpenMainWindowHandler)
+            }
         }
     }
 
@@ -64,5 +68,36 @@ struct JustHighlightsApp: App {
     private static func openMainWindow(using openWindow: OpenWindowAction) {
         NSApp?.activate(ignoringOtherApps: true)
         openWindow(id: "main")
+    }
+}
+
+@MainActor
+private struct LocalizedSceneRoot<Content: View>: View {
+    @ObservedObject var appState: AppState
+    private let content: () -> Content
+
+    init(appState: AppState, @ViewBuilder content: @escaping () -> Content) {
+        self.appState = appState
+        self.content = content
+    }
+
+    var body: some View {
+        content()
+            .environment(\.appLanguage, appState.resolvedLanguage)
+    }
+}
+
+@MainActor
+private struct WindowOpenCommands: Commands {
+    @ObservedObject var appState: AppState
+    let openMainWindow: @MainActor () -> Void
+
+    var body: some Commands {
+        CommandGroup(after: .windowList) {
+            Button(L10n.App.openMainWindow(language: appState.resolvedLanguage)) {
+                openMainWindow()
+            }
+            .keyboardShortcut("0", modifiers: .command)
+        }
     }
 }

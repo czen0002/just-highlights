@@ -1,3 +1,4 @@
+import AppLocalization
 import CoreModel
 import Storage
 import SwiftUI
@@ -5,6 +6,7 @@ import SwiftUI
 public struct BoardGridView: View {
     @ObservedObject private var vm: LibraryViewModel
     @Environment(\.undoManager) private var undoManager
+    @Environment(\.appLanguage) private var language
 
     @State private var targetedHighlightID: UUID?
     @State private var editingHighlight: HighlightDetail?
@@ -25,7 +27,7 @@ public struct BoardGridView: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("拖拽同来源卡片即可合并 · 双击卡片快速编辑 · ⌘Z 撤销")
+                        Text(L10n.Board.dragHint(language: language))
                             .font(.system(size: 11))
                             .foregroundStyle(.tertiary)
 
@@ -40,17 +42,17 @@ public struct BoardGridView: View {
                                     editingHighlight = detail
                                 }
                                 .contextMenu {
-                                    Button("快速编辑") {
+                                    Button(L10n.Board.quickEdit(language: language)) {
                                         editingHighlight = detail
                                     }
 
-                                    Button("Copy Text") {
+                                    Button(L10n.HighlightList.copyText(language: language)) {
                                         _ = vm.copyHighlightText(id: detail.id)
                                     }
 
                                     Divider()
 
-                                    Button("删除高亮", role: .destructive) {
+                                    Button(L10n.HighlightList.deleteHighlight(language: language), role: .destructive) {
                                         deletingHighlightID = detail.id
                                     }
                                 }
@@ -85,7 +87,7 @@ public struct BoardGridView: View {
             }
         }
         .alert(
-            "删除高亮",
+            L10n.HighlightList.deleteHighlight(language: language),
             isPresented: Binding(
                 get: { deletingHighlightID != nil },
                 set: { presented in
@@ -96,15 +98,15 @@ public struct BoardGridView: View {
             ),
             presenting: deletingHighlightID
         ) { highlightID in
-            Button("取消", role: .cancel) {
+            Button(L10n.App.cancel(language: language), role: .cancel) {
                 deletingHighlightID = nil
             }
-            Button("删除", role: .destructive) {
+            Button(L10n.App.delete(language: language), role: .destructive) {
                 deletingHighlightID = nil
                 vm.deleteHighlight(id: highlightID)
             }
         } message: { _ in
-            Text("确定要删除这条高亮吗？此操作无法撤销。")
+            Text(L10n.HighlightList.deleteSingleMessage(language: language))
         }
     }
 
@@ -128,13 +130,17 @@ public struct BoardGridView: View {
                 .font(.system(size: 32))
                 .foregroundStyle(hasQuery ? Color.secondary : Color.justHighlightsAmber)
 
-            Text(hasQuery ? "未找到匹配的高亮" : "当前视图暂无高亮")
-                .font(.headline)
+            Text(
+                hasQuery
+                    ? L10n.HighlightList.emptySearchTitle(language: language)
+                    : L10n.Board.emptyTitle(language: language)
+            )
+            .font(.headline)
 
             Text(
                 hasQuery
-                    ? "尝试更换搜索关键词，或返回列表切换其他来源与标签。"
-                    : "在其他应用中选中文本后，按 ⌥⇧H 静默保存，或按 ⌥⇧N 捕获并添加批注。"
+                    ? L10n.Board.emptySearchDescription(language: language)
+                    : L10n.HighlightList.emptyDescription(language: language)
             )
             .font(.callout)
             .foregroundStyle(.secondary)
@@ -143,14 +149,14 @@ public struct BoardGridView: View {
 
             HStack(spacing: 10) {
                 if hasQuery {
-                    Button("清除搜索") {
+                    Button(L10n.HighlightList.clearSearchButton(language: language)) {
                         vm.searchQuery = ""
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                 }
 
-                Button("返回列表模式 (⌘2)") {
+                Button(L10n.Board.returnToListButton(language: language)) {
                     vm.toggleBoardMode()
                 }
                 .buttonStyle(.borderedProminent)
@@ -166,6 +172,7 @@ private struct BoardCardView: View {
     let detail: HighlightDetail
     let showSourceBadge: Bool
     let isDropTargeted: Bool
+    @Environment(\.appLanguage) private var language
 
     private var trimmedNote: String {
         detail.highlight.note.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -260,7 +267,7 @@ private struct BoardCardView: View {
         )
         .overlay(alignment: .topTrailing) {
             if isDropTargeted {
-                Label("松手合并", systemImage: "arrow.triangle.merge")
+                Label(L10n.Board.dropToMergeBadge(language: language), systemImage: "arrow.triangle.merge")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 9)

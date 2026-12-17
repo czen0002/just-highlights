@@ -1,4 +1,5 @@
 import AppKit
+import AppLocalization
 import CoreModel
 import Storage
 import SwiftUI
@@ -6,6 +7,7 @@ import SwiftUI
 public struct HighlightListView: View {
     @ObservedObject private var vm: LibraryViewModel
     @Environment(\.undoManager) private var undoManager
+    @Environment(\.appLanguage) private var language
 
     @State private var pendingDeleteIDs: Set<UUID> = []
     @State private var isConfirmingDelete: Bool = false
@@ -42,7 +44,7 @@ public struct HighlightListView: View {
                         handlePendingScrollIfNeeded(using: scrollProxy)
                     }
                     .contextMenu(forSelectionType: UUID.self) { selectedIDs in
-                        Button("合并所选高亮") {
+                        Button(L10n.HighlightList.mergeSelected(language: language)) {
                             vm.selectedHighlightIDs = selectedIDs
                             vm.mergeSelected(undoManager: undoManager)
                         }
@@ -51,18 +53,18 @@ public struct HighlightListView: View {
                         if selectedIDs.count == 1, let id = selectedIDs.first {
                             Divider()
 
-                            Button("Copy Text") {
+                            Button(L10n.HighlightList.copyText(language: language)) {
                                 _ = vm.copyHighlightText(id: id)
                             }
 
-                            Button("删除高亮", role: .destructive) {
+                            Button(L10n.HighlightList.deleteHighlight(language: language), role: .destructive) {
                                 pendingDeleteIDs = [id]
                                 isConfirmingDelete = true
                             }
                         } else if selectedIDs.count > 1 {
                             Divider()
 
-                            Button("删除所选高亮", role: .destructive) {
+                            Button(L10n.HighlightList.deleteSelectedHighlights(language: language), role: .destructive) {
                                 pendingDeleteIDs = selectedIDs
                                 isConfirmingDelete = true
                             }
@@ -72,19 +74,21 @@ public struct HighlightListView: View {
             }
         }
         .alert(
-            pendingDeleteIDs.count > 1 ? "删除所选高亮" : "删除高亮",
+            pendingDeleteIDs.count > 1
+                ? L10n.HighlightList.deleteSelectedHighlights(language: language)
+                : L10n.HighlightList.deleteHighlight(language: language),
             isPresented: $isConfirmingDelete
         ) {
-            Button("取消", role: .cancel) {}
-            Button("删除", role: .destructive) {
+            Button(L10n.App.cancel(language: language), role: .cancel) {}
+            Button(L10n.App.delete(language: language), role: .destructive) {
                 let ids = pendingDeleteIDs
                 vm.deleteHighlights(ids: ids)
             }
         } message: {
             if pendingDeleteIDs.count > 1 {
-                Text("确定要删除所选的 \(pendingDeleteIDs.count) 条高亮吗？此操作无法撤销。")
+                Text(L10n.HighlightList.deleteMultipleMessage(pendingDeleteIDs.count, language: language))
             } else {
-                Text("确定要删除这条高亮吗？此操作无法撤销。")
+                Text(L10n.HighlightList.deleteSingleMessage(language: language))
             }
         }
     }
@@ -105,13 +109,17 @@ public struct HighlightListView: View {
                 .font(.system(size: 32))
                 .foregroundStyle(hasQuery ? Color.secondary : Color.justHighlightsAmber)
 
-            Text(hasQuery ? "未找到匹配的高亮" : "暂无高亮")
-                .font(.headline)
+            Text(
+                hasQuery
+                    ? L10n.HighlightList.emptySearchTitle(language: language)
+                    : L10n.HighlightList.emptyTitle(language: language)
+            )
+            .font(.headline)
 
             Text(
                 hasQuery
-                    ? "尝试更换搜索关键词，或切换到其他筛选视图。"
-                    : "在其他应用中选中文本后，按 ⌥⇧H 静默保存，或按 ⌥⇧N 捕获并添加批注。"
+                    ? L10n.HighlightList.emptySearchDescription(language: language)
+                    : L10n.HighlightList.emptyDescription(language: language)
             )
             .font(.callout)
             .foregroundStyle(.secondary)
@@ -119,7 +127,7 @@ public struct HighlightListView: View {
             .frame(maxWidth: 320)
 
             if hasQuery {
-                Button("清除搜索") {
+                Button(L10n.HighlightList.clearSearchButton(language: language)) {
                     vm.searchQuery = ""
                 }
                 .buttonStyle(.bordered)

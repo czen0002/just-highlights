@@ -1,4 +1,5 @@
 import AppKit
+import AppLocalization
 import CoreModel
 import SwiftUI
 
@@ -8,6 +9,7 @@ public struct QuickEditHighlightSheet: View {
     public let onSave: (_ quote: String, _ note: String, _ tagNames: [String]) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appLanguage) private var language
 
     @State private var quoteDraft: String
     @State private var noteDraft: String
@@ -70,7 +72,7 @@ public struct QuickEditHighlightSheet: View {
                 .foregroundStyle(Color.justHighlightsAmber)
 
             VStack(alignment: .leading, spacing: 1) {
-                Text("快速编辑高亮")
+                Text(L10n.QuickEdit.title(language: language))
                     .font(.system(size: 14, weight: .semibold))
 
                 Text(detail.source.title)
@@ -90,7 +92,7 @@ public struct QuickEditHighlightSheet: View {
 
     private var quoteSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("高亮正文")
+            Text(L10n.Inspector.quoteTitle(language: language))
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.secondary)
 
@@ -121,7 +123,7 @@ public struct QuickEditHighlightSheet: View {
 
     private var noteSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("批注")
+            Text(L10n.Inspector.noteTitle(language: language))
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.secondary)
 
@@ -134,7 +136,7 @@ public struct QuickEditHighlightSheet: View {
                     .padding(6)
 
                 if noteDraft.isEmpty {
-                    Text("添加批注…")
+                    Text(L10n.Inspector.notePlaceholder(language: language))
                         .font(.system(size: 13))
                         .foregroundStyle(.tertiary)
                         .padding(.horizontal, 11)
@@ -155,7 +157,7 @@ public struct QuickEditHighlightSheet: View {
 
     private var tagsSection: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text("标签")
+            Text(L10n.Inspector.tagsTitle(language: language))
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.secondary)
 
@@ -192,7 +194,7 @@ public struct QuickEditHighlightSheet: View {
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.secondary)
 
-                TextField("添加标签（回车或逗号确认）…", text: $newTagInput)
+                TextField(L10n.QuickEdit.tagsPlaceholder(language: language), text: $newTagInput)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
                     .focused($focusedField, equals: .tagInput)
@@ -240,20 +242,20 @@ public struct QuickEditHighlightSheet: View {
 
     private var footerRow: some View {
         HStack {
-            Text("Esc 取消 · ⌘↩ 保存")
+            Text(L10n.QuickEdit.footerHint(language: language))
                 .font(.system(size: 11))
                 .foregroundStyle(.tertiary)
 
             Spacer()
 
-            Button("取消") {
+            Button(L10n.App.cancel(language: language)) {
                 dismiss()
             }
             .buttonStyle(.bordered)
             .controlSize(.regular)
             .keyboardShortcut(.cancelAction)
 
-            Button("保存") {
+            Button(L10n.App.save(language: language)) {
                 save()
             }
             .buttonStyle(.borderedProminent)

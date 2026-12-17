@@ -1,4 +1,5 @@
 import AppKit
+import AppLocalization
 import CoreModel
 import SwiftUI
 
@@ -6,6 +7,7 @@ public struct MenuBarView: View {
     @ObservedObject private var appState: AppState
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.appLanguage) private var language
 
     @State private var copiedHighlightID: UUID?
 
@@ -49,7 +51,7 @@ public struct MenuBarView: View {
                 Circle()
                     .fill(Color.green)
                     .frame(width: 6, height: 6)
-                Text("权限已授权")
+                Text(L10n.MenuBar.accessibilityGranted(language: language))
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
             }
@@ -63,7 +65,7 @@ public struct MenuBarView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.system(size: 10))
-                    Text("未授权辅助功能")
+                    Text(L10n.MenuBar.accessibilityNotGranted(language: language))
                         .font(.system(size: 11, weight: .medium))
                 }
                 .foregroundStyle(.orange)
@@ -72,19 +74,19 @@ public struct MenuBarView: View {
                 .background(Color.orange.opacity(0.14), in: Capsule())
             }
             .buttonStyle(.plain)
-            .help("点击打开权限引导")
+            .help(L10n.MenuBar.accessibilityNotGrantedHelp(language: language))
         }
     }
 
     private var recentHighlightsSection: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text("最近高亮")
+                Text(L10n.MenuBar.recentHighlightsTitle(language: language))
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
                 Spacer()
                 if !appState.recentHighlights.isEmpty {
-                    Text("点击复制正文")
+                    Text(L10n.MenuBar.clickToCopyHint(language: language))
                         .font(.system(size: 10))
                         .foregroundStyle(.tertiary)
                 }
@@ -94,7 +96,7 @@ public struct MenuBarView: View {
             .padding(.bottom, 2)
 
             if appState.recentHighlights.isEmpty {
-                Text("暂无高亮记录，选中文本后按 ⌥⇧H 捕获")
+                Text(L10n.MenuBar.recentHighlightsEmpty(language: language))
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .center)
@@ -148,7 +150,7 @@ public struct MenuBarView: View {
                         Spacer(minLength: 4)
 
                         if isCopied {
-                            Text("已复制")
+                            Text(L10n.MenuBar.copied(language: language))
                                 .font(.system(size: 10, weight: .medium))
                                 .foregroundStyle(.green)
                         }
@@ -170,7 +172,7 @@ public struct MenuBarView: View {
                 openWindow(id: "main")
             } label: {
                 HStack {
-                    Label("打开主窗口", systemImage: "macwindow")
+                    Label(L10n.MenuBar.openMainWindow(language: language), systemImage: "macwindow")
                         .font(.system(size: 13))
                     Spacer()
                     Text("⌘0")
@@ -188,7 +190,7 @@ public struct MenuBarView: View {
                 openSettings()
             } label: {
                 HStack {
-                    Label("偏好设置", systemImage: "gearshape")
+                    Label(L10n.MenuBar.settings(language: language), systemImage: "gearshape")
                         .font(.system(size: 13))
                     Spacer()
                     Text("⌘,")
@@ -208,7 +210,7 @@ public struct MenuBarView: View {
                 NSApp?.terminate(nil)
             } label: {
                 HStack {
-                    Label("退出 JustHighlights", systemImage: "power")
+                    Label(L10n.MenuBar.quit(language: language), systemImage: "power")
                         .font(.system(size: 13))
                     Spacer()
                 }

@@ -1,4 +1,5 @@
 import AppKit
+import AppLocalization
 import CoreModel
 import Storage
 import SwiftUI
@@ -6,6 +7,7 @@ import SwiftUI
 public struct HighlightInspectorView: View {
     @ObservedObject private var vm: LibraryViewModel
     @Environment(\.undoManager) private var undoManager
+    @Environment(\.appLanguage) private var language
 
     @State private var editingHighlightID: UUID?
     @State private var quoteDraft: String = ""
@@ -56,8 +58,11 @@ public struct HighlightInspectorView: View {
         .onDisappear {
             flushPendingEdits()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .justHighlightsFlushPendingEdits)) { _ in
+            _ = flushPendingEdits()
+        }
         .alert(
-            "删除所选高亮",
+            L10n.HighlightList.deleteSelectedHighlights(language: language),
             isPresented: Binding(
                 get: { pendingBatchDeleteIDs != nil },
                 set: { presented in
@@ -68,15 +73,15 @@ public struct HighlightInspectorView: View {
             ),
             presenting: pendingBatchDeleteIDs
         ) { ids in
-            Button("取消", role: .cancel) {
+            Button(L10n.App.cancel(language: language), role: .cancel) {
                 pendingBatchDeleteIDs = nil
             }
-            Button("删除", role: .destructive) {
+            Button(L10n.App.delete(language: language), role: .destructive) {
                 pendingBatchDeleteIDs = nil
                 vm.deleteHighlights(ids: ids)
             }
         } message: { ids in
-            Text("确定要删除所选的 \(ids.count) 条高亮吗？此操作无法撤销。")
+            Text(L10n.HighlightList.deleteMultipleMessage(ids.count, language: language))
         }
     }
 
@@ -87,10 +92,10 @@ public struct HighlightInspectorView: View {
             Image(systemName: "sidebar.right")
                 .font(.system(size: 28))
                 .foregroundStyle(.tertiary)
-            Text("未选择高亮")
+            Text(L10n.Inspector.emptyTitle(language: language))
                 .font(.headline)
                 .foregroundStyle(.secondary)
-            Text("在中间列表中选择一条高亮以查看和编辑正文、批注、标签及来源信息。")
+            Text(L10n.Inspector.emptyDescription(language: language))
                 .font(.caption)
                 .foregroundStyle(.tertiary)
                 .multilineTextAlignment(.center)
@@ -105,29 +110,29 @@ public struct HighlightInspectorView: View {
                 .font(.system(size: 28))
                 .foregroundStyle(Color.justHighlightsAmber)
 
-            Text("已选择 \(vm.selectedHighlightIDs.count) 条高亮")
+            Text(L10n.Inspector.multiSelectedCount(vm.selectedHighlightIDs.count, language: language))
                 .font(.headline)
 
             if vm.canMergeSelected {
-                Text("所选高亮属于同一来源，可按捕获时间顺序合并为一条高亮（支持 ⌘Z 撤销）。")
+                Text(L10n.Inspector.multiMergeDescription(language: language))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 230)
 
-                Button("合并所选高亮") {
+                Button(L10n.HighlightList.mergeSelected(language: language)) {
                     vm.mergeSelected(undoManager: undoManager)
                 }
                 .buttonStyle(.borderedProminent)
             } else {
-                Text(NoticeMessage.differentSourcesMergeRejected)
+                Text(L10n.Notice.differentSourcesMergeRejected(language: language))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 230)
             }
 
-            Button("删除所选高亮", role: .destructive) {
+            Button(L10n.HighlightList.deleteSelectedHighlights(language: language), role: .destructive) {
                 let snapshot = vm.selectedHighlightIDs
                 guard snapshot.count > 1 else { return }
                 pendingBatchDeleteIDs = snapshot
@@ -154,16 +159,16 @@ public struct HighlightInspectorView: View {
                 .padding(16)
             }
         }
-        .alert("删除高亮", isPresented: $isConfirmingDelete) {
-            Button("取消", role: .cancel) {}
-            Button("删除", role: .destructive) {
+        .alert(L10n.HighlightList.deleteHighlight(language: language), isPresented: $isConfirmingDelete) {
+            Button(L10n.App.cancel(language: language), role: .cancel) {}
+            Button(L10n.App.delete(language: language), role: .destructive) {
                 cancelPendingTasks()
                 editingHighlightID = nil
                 editingSourceID = nil
                 vm.deleteHighlight(id: detail.id)
             }
         } message: {
-            Text("确定要删除这条高亮吗？此操作无法撤销。")
+            Text(L10n.HighlightList.deleteSingleMessage(language: language))
         }
     }
 
@@ -179,7 +184,9 @@ public struct HighlightInspectorView: View {
                 }
             } label: {
                 Label(
-                    copiedFeedback ? "已复制" : "Copy Text",
+                    copiedFeedback
+                        ? L10n.Inspector.copied(language: language)
+                        : L10n.Inspector.copyText(language: language),
                     systemImage: copiedFeedback ? "checkmark" : "doc.on.doc"
                 )
                 .font(.system(size: 12))
@@ -194,12 +201,12 @@ public struct HighlightInspectorView: View {
                     focusHighlight: { vm.focusHighlight(id: $0) }
                 )
             } label: {
-                Label("Go to Source", systemImage: "arrow.right.circle")
+                Label(L10n.Inspector.goToSource(language: language), systemImage: "arrow.right.circle")
                     .font(.system(size: 12))
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
-            .help("跳转到所属来源分组")
+            .help(L10n.Inspector.goToSourceHelp(language: language))
             .disabled(!vm.canGoToSource(sourceID: detail.source.id))
 
             Spacer()
@@ -212,8 +219,8 @@ public struct HighlightInspectorView: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
-            .help("删除高亮")
-            .accessibilityLabel("Delete")
+            .help(L10n.Inspector.deleteHelp(language: language))
+            .accessibilityLabel(L10n.Inspector.deleteAccessibilityLabel(language: language))
         }
         .padding(.horizontal, 14)
         .frame(height: MainWindowLayout.paneHeaderHeight)
@@ -221,7 +228,7 @@ public struct HighlightInspectorView: View {
 
     private func quoteSection(for detail: HighlightDetail) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("高亮正文")
+            Text(L10n.Inspector.quoteTitle(language: language))
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.secondary)
 
@@ -254,7 +261,7 @@ public struct HighlightInspectorView: View {
 
     private func noteSection(for detail: HighlightDetail) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("批注")
+            Text(L10n.Inspector.noteTitle(language: language))
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.secondary)
 
@@ -269,7 +276,7 @@ public struct HighlightInspectorView: View {
                     }
 
                 if noteDraft.isEmpty {
-                    Text("添加批注…")
+                    Text(L10n.Inspector.notePlaceholder(language: language))
                         .font(.system(size: 13))
                         .foregroundStyle(.tertiary)
                         .padding(.horizontal, 11)
@@ -293,7 +300,7 @@ public struct HighlightInspectorView: View {
         let suggestions = vm.tags.filter { !selectedNormalized.contains($0.tag.normalizedName) }
 
         return VStack(alignment: .leading, spacing: 8) {
-            Text("标签")
+            Text(L10n.Inspector.tagsTitle(language: language))
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.secondary)
 
@@ -329,7 +336,7 @@ public struct HighlightInspectorView: View {
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.secondary)
 
-                TextField("Add tag", text: $newTagInput)
+                TextField(L10n.Inspector.addTagPlaceholder(language: language), text: $newTagInput)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
                     .onSubmit {
@@ -377,7 +384,7 @@ public struct HighlightInspectorView: View {
     private func sourceMetadataCard(for detail: HighlightDetail) -> some View {
         let source = detail.source
         return VStack(alignment: .leading, spacing: 10) {
-            Text("来源信息")
+            Text(L10n.Inspector.sourceInfoTitle(language: language))
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.secondary)
 
@@ -397,11 +404,11 @@ public struct HighlightInspectorView: View {
                 Divider()
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("标题")
+                    Text(L10n.Inspector.sourceTitleFieldLabel(language: language))
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(.secondary)
 
-                    TextField("来源标题", text: $sourceTitleDraft)
+                    TextField(L10n.Inspector.sourceTitlePlaceholder(language: language), text: $sourceTitleDraft)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12))
                         .onSubmit {
@@ -418,12 +425,12 @@ public struct HighlightInspectorView: View {
                 if source.kind == .web || !effectiveURL.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
-                            Text("URL")
+                            Text(L10n.Inspector.urlLabel(language: language))
                                 .font(.system(size: 10.5, weight: .medium))
                                 .foregroundStyle(.secondary)
                             Spacer()
                             if let url = resolvedWebURL(from: effectiveURL) {
-                                Button("打开链接") {
+                                Button(L10n.Inspector.openLink(language: language)) {
                                     NSWorkspace.shared.open(url)
                                 }
                                 .buttonStyle(.link)
@@ -431,7 +438,7 @@ public struct HighlightInspectorView: View {
                             }
                         }
 
-                        TextField("https://…", text: $sourceURLDraft)
+                        TextField(L10n.Inspector.urlPlaceholder(language: language), text: $sourceURLDraft)
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: 11.5, design: .monospaced))
                             .onSubmit {
@@ -449,20 +456,23 @@ public struct HighlightInspectorView: View {
 
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
-                            Text("本地文件")
+                            Text(L10n.Inspector.localFileLabel(language: language))
                                 .font(.system(size: 10.5, weight: .medium))
                                 .foregroundStyle(.secondary)
 
                             if case .missing = fileStatus {
-                                Label("文件不存在", systemImage: "exclamationmark.triangle.fill")
-                                    .font(.system(size: 10.5, weight: .medium))
-                                    .foregroundStyle(Color.justHighlightsAmber)
+                                Label(
+                                    L10n.Inspector.fileMissingBadge(language: language),
+                                    systemImage: "exclamationmark.triangle.fill"
+                                )
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(Color.justHighlightsAmber)
                             }
 
                             Spacer()
 
                             if case .missing(let lastKnownPath) = fileStatus {
-                                Button("重新定位…") {
+                                Button(L10n.Inspector.relocateFile(language: language)) {
                                     guard flushPendingEdits() else { return }
                                     if let chosenURL = LibraryFilePanels.choosePDFFile(initialPath: lastKnownPath) {
                                         vm.relocateSourceFile(id: source.id, to: chosenURL)
@@ -471,7 +481,7 @@ public struct HighlightInspectorView: View {
                                 .buttonStyle(.link)
                                 .font(.system(size: 10.5))
                             } else if !hasPath && source.kind == .pdf {
-                                Button("关联文件…") {
+                                Button(L10n.Inspector.linkFile(language: language)) {
                                     guard flushPendingEdits() else { return }
                                     if let chosenURL = LibraryFilePanels.choosePDFFile(initialPath: nil) {
                                         vm.relocateSourceFile(id: source.id, to: chosenURL)
@@ -480,7 +490,7 @@ public struct HighlightInspectorView: View {
                                 .buttonStyle(.link)
                                 .font(.system(size: 10.5))
                             } else if hasPath {
-                                Button("打开文件") {
+                                Button(L10n.Inspector.openFile(language: language)) {
                                     guard flushPendingEdits() else { return }
                                     let latestSource = vm.primarySelectedHighlight?.source ?? source
                                     guard !(latestSource.filePath ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -493,7 +503,7 @@ public struct HighlightInspectorView: View {
                             }
                         }
 
-                        TextField("本地文件路径", text: $sourceFilePathDraft)
+                        TextField(L10n.Inspector.localFilePathPlaceholder(language: language), text: $sourceFilePathDraft)
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: 11.5, design: .monospaced))
                             .onSubmit {
@@ -504,7 +514,7 @@ public struct HighlightInspectorView: View {
                             }
 
                         if case .missing = fileStatus {
-                            Text("原文件已被移动或删除，已有高亮不受影响，可点击「重新定位…」绑定新路径。")
+                            Text(L10n.Inspector.fileMissingDescription(language: language))
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
