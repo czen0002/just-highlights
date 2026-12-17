@@ -5,6 +5,62 @@ import AppKit.NSMenu
 Global keyboard shortcuts for your macOS app.
 */
 public enum KeyboardShortcuts {
+	private final class LocalizationStorage: @unchecked Sendable {
+		private let lock = NSLock()
+		private var code: String?
+		private var bundleCache: [String: Bundle] = [:]
+
+		var languageCode: String? {
+			get {
+				lock.lock()
+				defer { lock.unlock() }
+				return code
+			}
+			set {
+				lock.lock()
+				code = newValue
+				lock.unlock()
+			}
+		}
+
+		func bundle(for languageCode: String) -> Bundle? {
+			lock.lock()
+			if let cached = bundleCache[languageCode] {
+				lock.unlock()
+				return cached
+			}
+			lock.unlock()
+
+			guard
+				let path = Bundle.module.path(forResource: languageCode, ofType: "lproj"),
+				let loaded = Bundle(path: path)
+			else {
+				return nil
+			}
+
+			lock.lock()
+			bundleCache[languageCode] = loaded
+			lock.unlock()
+			return loaded
+		}
+	}
+
+	private static let localizationStorage = LocalizationStorage()
+
+	/**
+	Optional runtime language code override (for example `"en"`, `"zh-Hans"`, or `"zh-TW"`) used when resolving localized strings from `KeyboardShortcuts`'s resource bundle.
+
+	When `nil`, standard `NSLocalizedString` bundle lookup is used.
+	*/
+	public static var localizationLanguageCode: String? {
+		get { localizationStorage.languageCode }
+		set { localizationStorage.languageCode = newValue }
+	}
+
+	static func localizedBundle(for languageCode: String) -> Bundle? {
+		localizationStorage.bundle(for: languageCode)
+	}
+
 	private static var registeredShortcuts = Set<Shortcut>()
 
 	private static var legacyKeyDownHandlers = [Name: [() -> Void]]()

@@ -9,7 +9,14 @@ extension String {
 	Makes the string localizable.
 	*/
 	var localized: String {
-		NSLocalizedString(self, bundle: .module, comment: self)
+		if
+			let languageCode = KeyboardShortcuts.localizationLanguageCode,
+			let bundle = KeyboardShortcuts.localizedBundle(for: languageCode)
+		{
+			return bundle.localizedString(forKey: self, value: nil, table: nil)
+		}
+
+		return NSLocalizedString(self, bundle: .module, comment: self)
 	}
 }
 

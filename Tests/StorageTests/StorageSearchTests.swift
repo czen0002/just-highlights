@@ -1,3 +1,4 @@
+import AppLocalization
 import Foundation
 import Testing
 @testable import CoreModel
@@ -240,8 +241,10 @@ struct StorageSearchTests {
 
     @Test("StorageError provides localized Chinese error descriptions")
     func storageErrorLocalizedDescriptions() {
-        #expect(StorageError.highlightNotFound(UUID()).errorDescription == "找不到指定的高亮记录")
-        #expect(StorageError.sourceNotFound(UUID()).errorDescription == "找不到指定的来源记录")
-        #expect(StorageError.notImplemented("sync").errorDescription == "功能尚未实现：sync")
+        StorageTestLocalizationLock.withLanguage(.zhHans) {
+            #expect(StorageError.highlightNotFound(UUID()).errorDescription == "找不到指定的高亮记录")
+            #expect(StorageError.sourceNotFound(UUID()).errorDescription == "找不到指定的来源记录")
+            #expect(StorageError.notImplemented("sync").errorDescription == "功能尚未实现：sync")
+        }
     }
 }

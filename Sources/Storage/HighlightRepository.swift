@@ -1,3 +1,4 @@
+import AppLocalization
 import CoreModel
 import Foundation
 
@@ -74,19 +75,19 @@ public enum StorageError: Error, LocalizedError, Equatable, Sendable {
     public var errorDescription: String? {
         switch self {
         case .highlightNotFound:
-            return "找不到指定的高亮记录"
+            return L10n.StorageError.highlightNotFound()
         case .sourceNotFound:
-            return "找不到指定的来源记录"
+            return L10n.StorageError.sourceNotFound()
         case .invalidUUID(let raw):
-            return "无效的标识符：\(raw)"
+            return L10n.StorageError.invalidUUID(raw)
         case .invalidSourceKind(let raw):
-            return "无效的来源类型：\(raw)"
+            return L10n.StorageError.invalidSourceKind(raw)
         case .duplicateSourceCanonicalKey:
-            return "该本地文件已对应另一个来源，请在左侧使用「合并到其他来源…」整合高亮"
+            return L10n.StorageError.duplicateSourceCanonicalKey()
         case .invalidLocalFilePath:
-            return "所选本地文件不存在或无法访问"
+            return L10n.StorageError.invalidLocalFilePath()
         case .notImplemented(let feature):
-            return "功能尚未实现：\(feature)"
+            return L10n.StorageError.notImplemented(feature)
         }
     }
 }

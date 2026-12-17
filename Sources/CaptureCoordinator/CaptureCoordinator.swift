@@ -1,4 +1,5 @@
 import AppKit
+import AppLocalization
 import CaptureEngine
 import CoreModel
 import Foundation
@@ -17,7 +18,7 @@ public final class LiveFrontmostAppProvider: FrontmostAppProviding, Sendable {
         }
 
         let rawName = app.localizedName?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let name = (rawName?.isEmpty == false) ? rawName! : "Unknown App"
+        let name = (rawName?.isEmpty == false) ? rawName! : L10n.Capture.unknownApp()
         let bundleID = app.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
         return FrontmostAppInfo(

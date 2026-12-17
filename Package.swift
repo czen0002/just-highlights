@@ -85,13 +85,14 @@ let package = Package(
         .target(
             name: "Storage",
             dependencies: [
+                "AppLocalization",
                 "CoreModel",
                 .product(name: "GRDB", package: "GRDB.swift")
             ]
         ),
         .testTarget(
             name: "StorageTests",
-            dependencies: ["Storage", "CoreModel"],
+            dependencies: ["Storage", "CoreModel", "AppLocalization"],
             swiftSettings: testSwiftSettings
         ),
         .target(
@@ -113,6 +114,7 @@ let package = Package(
         .target(
             name: "CaptureCoordinator",
             dependencies: [
+                "AppLocalization",
                 "CoreModel",
                 "Storage",
                 "CaptureEngine"
@@ -122,15 +124,18 @@ let package = Package(
             name: "CaptureCoordinatorTests",
             dependencies: [
                 "CaptureCoordinator",
+                "AppLocalization",
                 "CoreModel",
                 "Storage",
-                "CaptureEngine"
+                "CaptureEngine",
+                "KeyboardShortcuts"
             ],
             swiftSettings: testSwiftSettings
         ),
         .target(
             name: "JustHighlightsUI",
             dependencies: [
+                "AppLocalization",
                 "CoreModel",
                 "Storage",
                 "CaptureEngine",
@@ -142,6 +147,7 @@ let package = Package(
             name: "JustHighlightsUITests",
             dependencies: [
                 "JustHighlightsUI",
+                "AppLocalization",
                 "CoreModel",
                 "Storage",
                 "CaptureEngine",
@@ -153,6 +159,7 @@ let package = Package(
             name: "JustHighlightsApp",
             dependencies: [
                 "JustHighlightsUI",
+                "AppLocalization",
                 "CoreModel",
                 "Storage",
                 "CaptureEngine",

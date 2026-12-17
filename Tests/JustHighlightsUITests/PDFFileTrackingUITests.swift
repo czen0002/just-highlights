@@ -1,3 +1,4 @@
+import AppLocalization
 import Foundation
 import Testing
 @testable import CoreModel
@@ -221,7 +222,9 @@ struct PDFFileTrackingUITests {
 
         // Duplicate canonical key conflict with source B.
         vm.dismissBanner()
-        vm.relocateSourceFile(id: detailA.source.id, to: otherURL)
+        AppLocalization.withLanguage(.zhHans) {
+            vm.relocateSourceFile(id: detailA.source.id, to: otherURL)
+        }
         #expect(vm.bannerNotice == Self.duplicateCanonicalKeyNotice)
         #expect(vm.sources.first(where: { $0.id == detailA.source.id })?.source.filePath == expectedRelocatedPath)
         #expect(vm.localFileStatus(for: detailA.source.id) == .available(path: expectedRelocatedPath))
@@ -230,7 +233,9 @@ struct PDFFileTrackingUITests {
         // Invalid nonexistent target file.
         vm.dismissBanner()
         let nonexistentURL = dir.appendingPathComponent("DoesNotExist.pdf", isDirectory: false)
-        vm.relocateSourceFile(id: detailA.source.id, to: nonexistentURL)
+        AppLocalization.withLanguage(.zhHans) {
+            vm.relocateSourceFile(id: detailA.source.id, to: nonexistentURL)
+        }
         #expect(vm.bannerNotice == Self.invalidLocalFileNotice)
         #expect(vm.sources.first(where: { $0.id == detailA.source.id })?.source.filePath == expectedRelocatedPath)
         #expect(mutationCount == 1)
@@ -305,12 +310,14 @@ struct PDFFileTrackingUITests {
 
         // Colliding path -> returns false and sets friendly Chinese notice without extra prefix
         vm.dismissBanner()
-        let conflictSaved = vm.updateSourceMetadata(
-            id: detailA.source.id,
-            title: "Source A",
-            url: nil,
-            filePath: valid2.path(percentEncoded: false)
-        )
+        let conflictSaved = AppLocalization.withLanguage(.zhHans) {
+            vm.updateSourceMetadata(
+                id: detailA.source.id,
+                title: "Source A",
+                url: nil,
+                filePath: valid2.path(percentEncoded: false)
+            )
+        }
         #expect(conflictSaved == false)
         #expect(vm.bannerNotice == Self.duplicateCanonicalKeyNotice)
 

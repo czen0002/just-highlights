@@ -1,3 +1,4 @@
+import AppLocalization
 import Foundation
 import GRDB
 import os
@@ -602,22 +603,30 @@ struct StorageLocalFileTrackingTests {
 
         // 1. Missing/invalid path throws invalidLocalFilePath with exact Chinese description
         let missingPath = tempDir.appendingPathComponent("NonExistent.pdf").path(percentEncoded: false)
-        do {
-            _ = try repo.relocateSourceFile(id: detailA.source.id, newPath: missingPath)
-            Issue.record("Expected invalidLocalFilePath error")
-        } catch let error as StorageError {
-            #expect(error == .invalidLocalFilePath(missingPath))
-            #expect(error.errorDescription == "所选本地文件不存在或无法访问")
+        StorageTestLocalizationLock.withLanguage(.zhHans) {
+            do {
+                _ = try repo.relocateSourceFile(id: detailA.source.id, newPath: missingPath)
+                Issue.record("Expected invalidLocalFilePath error")
+            } catch let error as StorageError {
+                #expect(error == .invalidLocalFilePath(missingPath))
+                #expect(error.errorDescription == "所选本地文件不存在或无法访问")
+            } catch {
+                Issue.record("Unexpected error: \(error)")
+            }
         }
 
         // 2. Collision with Source B throws duplicateSourceCanonicalKey with exact Chinese description, no mutation
         let normalizedB = try #require(tracker.normalizePath(fileB.path(percentEncoded: false)))
-        do {
-            _ = try repo.relocateSourceFile(id: detailA.source.id, newPath: fileB.path(percentEncoded: false))
-            Issue.record("Expected duplicateSourceCanonicalKey error")
-        } catch let error as StorageError {
-            #expect(error == .duplicateSourceCanonicalKey("file:\(normalizedB)"))
-            #expect(error.errorDescription == "该本地文件已对应另一个来源，请在左侧使用「合并到其他来源…」整合高亮")
+        StorageTestLocalizationLock.withLanguage(.zhHans) {
+            do {
+                _ = try repo.relocateSourceFile(id: detailA.source.id, newPath: fileB.path(percentEncoded: false))
+                Issue.record("Expected duplicateSourceCanonicalKey error")
+            } catch let error as StorageError {
+                #expect(error == .duplicateSourceCanonicalKey("file:\(normalizedB)"))
+                #expect(error.errorDescription == "该本地文件已对应另一个来源，请在左侧使用「合并到其他来源…」整合高亮")
+            } catch {
+                Issue.record("Unexpected error: \(error)")
+            }
         }
 
         let afterConflictA = try #require(try repo.fetchSourceSummaries().first(where: { $0.id == detailA.source.id })?.source)

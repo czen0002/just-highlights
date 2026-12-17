@@ -1,3 +1,4 @@
+import AppLocalization
 import Foundation
 import SwiftUI
 import Testing
@@ -497,7 +498,9 @@ struct LibraryViewModelAndBoardTests {
         vm.updateSourceMetadata(id: UUID(), title: "Deleted", url: nil, filePath: nil, ignoreNotFound: true)
         #expect(vm.bannerNotice == nil)
 
-        vm.updateHighlight(id: UUID(), quote: "Deleted", note: "", tagNames: [], ignoreNotFound: false)
+        AppLocalization.withLanguage(.zhHans) {
+            vm.updateHighlight(id: UUID(), quote: "Deleted", note: "", tagNames: [], ignoreNotFound: false)
+        }
         #expect(vm.bannerNotice == "保存高亮失败：找不到指定的高亮记录")
     }
 
