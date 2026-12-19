@@ -5,17 +5,23 @@
 "app.action.save" = "儲存";
 "app.action.delete" = "刪除";
 "app.action.merge" = "合併";
+"app.action.close" = "關閉";
 
 /* 偏好設定 */
+"settings.header.title" = "偏好設定";
+"settings.header.subtitle" = "JustHighlights · 偏好設定";
+"settings.header.back_to_library" = "返回資料庫";
 "settings.section.global_shortcuts" = "全域快速鍵";
-"settings.shortcut.quick_save" = "靜默快存：";
-"settings.shortcut.capture_with_note" = "擷取並批註：";
+"settings.shortcut.quick_save" = "靜默快存";
+"settings.shortcut.capture_with_note" = "擷取並批註";
 "settings.section.general_and_appearance" = "一般與外觀";
 "settings.language.label" = "介面語言";
 "settings.language.restart_hint" = "應用程式內介面已更新。重新啟動後，系統選單列與檔案視窗也會同步生效。";
 "settings.language.restart_button" = "重新啟動";
 "settings.toggle.clean_pdf_line_breaks" = "智慧修復 PDF 換行";
+"settings.toggle.clean_pdf_line_breaks_description" = "自動合併 PDF 中的硬換行與斷詞連字號";
 "settings.toggle.show_dock_icon" = "在 Dock 中顯示圖示";
+"settings.toggle.show_dock_icon_description" = "在 macOS Dock 與 Command+Tab 切換器中顯示圖示";
 "settings.section.accessibility" = "輔助使用權限";
 "settings.accessibility.granted" = "已授權";
 "settings.accessibility.not_granted" = "未授權";
@@ -23,7 +29,9 @@
 "settings.accessibility.not_granted_description" = "請在系統設定中啟用 JustHighlights 的輔助使用權限。";
 "settings.accessibility.open_system_settings" = "開啟系統設定";
 "settings.accessibility.open_setup_guide" = "開啟設定引導";
+"settings.accessibility.setup_guide_prompt" = "需要重新檢視兩步驟權限設定引導嗎？";
 "settings.section.local_storage" = "本機儲存";
+"settings.storage.path_label" = "SQLite 資料庫路徑";
 "settings.storage.reveal_in_finder" = "在 Finder 中顯示";
 
 /* 首次引導 */
@@ -53,36 +61,46 @@
 "onboarding.language.tooltip" = "切換介面語言";
 
 /* 選單列 */
-"menubar.accessibility.granted" = "權限已授權";
+"menubar.accessibility.granted" = "已就緒";
 "menubar.accessibility.not_granted" = "未授權輔助使用";
 "menubar.accessibility.not_granted_help" = "點擊開啟權限引導";
 "menubar.recent.title" = "最近高亮";
 "menubar.recent.click_to_copy" = "點擊複製內文";
 "menubar.recent.empty" = "尚無高亮紀錄，選取文字後按 ⌥⇧H 擷取";
 "menubar.copied" = "已複製";
-"menubar.action.open_main_window" = "開啟主視窗";
+"menubar.action.open_main_window" = "開啟資料庫";
 "menubar.action.settings" = "偏好設定";
 "menubar.action.quit" = "結束 JustHighlights";
 
 /* 主視窗 */
 "main_window.highlight_count_one" = "%d 則高亮";
 "main_window.highlight_count_other" = "%d 則高亮";
-"main_window.view_mode.list" = "列表";
-"main_window.view_mode.board" = "看板";
+"main_window.view_mode.list" = "列表檢視";
+"main_window.view_mode.board" = "看板檢視";
 "main_window.view_mode.toggle_help" = "切換列表 / 聚焦看板模式 (⌘2)";
-"main_window.export.button" = "匯出";
+"main_window.export.button" = "匯出 Markdown";
 "main_window.export.help.single" = "將目前來源匯出為 Markdown";
 "main_window.export.help.multiple" = "將所選來源匯出為 Markdown";
 "main_window.export.help.all" = "將全部來源匯出為 Markdown";
 "main_window.inspector.hide_help" = "隱藏右側詳情欄";
 "main_window.inspector.show_help" = "顯示右側詳情欄";
-"main_window.search.placeholder" = "搜尋高亮、批註或來源…";
+"main_window.search.placeholder" = "搜尋摘錄、#標籤…";
 "main_window.header.source_fallback" = "來源";
 "main_window.header.tag_fallback" = "標籤";
 "main_window.header.selected_sources_one" = "已選 %d 個來源";
 "main_window.header.selected_sources_other" = "已選 %d 個來源";
+"main_window.collapsed.all_sources" = "全部來源";
+"main_window.collapsed.filter_sources_placeholder" = "篩選來源…";
+"main_window.collapsed.all_tags" = "全部標籤";
 
 /* 側邊欄 */
+"sidebar.section.library" = "資料庫";
+"sidebar.filter.placeholder" = "篩選來源與標籤…";
+"sidebar.toggle.hide_help" = "隱藏側邊欄 (⌘⌥S)";
+"sidebar.toggle.show_help" = "顯示側邊欄 (⌘⌥S)";
+"sidebar.shortcut_hint" = "側邊欄：⌘⌥S";
+"sidebar.footer.capture_shortcut" = "擷取 %@";
+"sidebar.source_actions.help" = "來源操作";
 "sidebar.all_highlights" = "全部高亮";
 "sidebar.unannotated" = "無批註";
 "sidebar.section.sources" = "來源";
@@ -97,6 +115,8 @@
 "sidebar.menu.export_selected_markdown" = "將所選來源匯出為 Markdown";
 "sidebar.menu.delete_selected_sources" = "刪除所選來源";
 "sidebar.rename.title" = "重新命名來源";
+"sidebar.rename.subtitle_one" = "將同步更新此來源下全部 %d 則高亮的顯示標題。";
+"sidebar.rename.subtitle_other" = "將同步更新此來源下全部 %d 則高亮的顯示標題。";
 "sidebar.rename.placeholder" = "來源標題";
 "sidebar.merge_single.title" = "合併到其他來源";
 "sidebar.merge_single.subtitle_one" = "將「%1$@」中的 %2$d 則高亮遷移到目標來源，並刪除原來源。";
@@ -131,7 +151,12 @@
 "highlight_list.empty.clear_search" = "清除搜尋";
 
 /* 聚焦看板 */
+"board.title" = "看板檢視";
+"board.card_count_one" = "%d 張卡片";
+"board.card_count_other" = "%d 張卡片";
 "board.hint" = "拖曳同來源卡片即可合併 · 連按兩下卡片快速編輯 · ⌘Z 復原";
+"board.drag_hint_short" = "拖曳同來源卡片合併 · 連按兩下快速編輯";
+"board.undo_badge" = "復原 ⌘Z";
 "board.menu.quick_edit" = "快速編輯";
 "board.drop_badge" = "放開即可合併";
 "board.empty.title" = "目前檢視尚無高亮";
@@ -150,11 +175,13 @@
 "inspector.action.go_to_source_help" = "跳至所屬來源分組";
 "inspector.action.delete_help" = "刪除高亮";
 "inspector.action.delete_accessibility_label" = "刪除";
-"inspector.section.quote" = "高亮內文";
+"inspector.section.quote" = "擷取摘錄";
 "inspector.section.note" = "批註";
+"inspector.note.auto_saved" = "自動儲存";
 "inspector.note.placeholder" = "新增批註…";
 "inspector.section.tags" = "標籤";
 "inspector.tags.placeholder" = "新增標籤…";
+"inspector.tags.add_button" = "新增標籤";
 "inspector.section.source_info" = "來源資訊";
 "inspector.source.title_label" = "標題";
 "inspector.source.title_placeholder" = "來源標題";
@@ -171,12 +198,18 @@
 
 /* 快速編輯彈窗 */
 "quick_edit.title" = "快速編輯高亮";
+"quick_edit.note.optional" = "選填";
 "quick_edit.tags.placeholder" = "新增標籤（按 Return 或逗號確認）…";
+"quick_edit.tags.suggested_label" = "推薦標籤：";
+"quick_edit.action.save_changes" = "儲存變更";
 "quick_edit.footer.hint" = "Esc 取消 · ⌘↩ 儲存";
 
 /* 快速批註浮窗 */
-"quick_note.window_title" = "新增批註";
+"quick_note.window_title" = "快速批註";
+"quick_note.section.source_title" = "來源標題";
 "quick_note.source_title_placeholder" = "來源標題";
+"quick_note.quote.show_full" = "展開全文";
+"quick_note.quote.collapse" = "收起";
 "quick_note.note_placeholder" = "輸入批註…";
 "quick_note.tags_placeholder" = "新增標籤…";
 "quick_note.footer.hint" = "Esc 取消 · ⌘↩ 儲存 · ⇧⌘↩ 檢視";
@@ -184,6 +217,8 @@
 "quick_note.action.save_and_view_help" = "儲存並在主視窗檢視此高亮 (⇧⌘↩)";
 
 /* 懸浮通知 */
+"toast.saved.title" = "高亮已儲存";
+"toast.notice.reveal" = "檢視";
 "toast.saved.open_help" = "點擊在主視窗中檢視此高亮";
 "toast.saved.undo" = "復原";
 "toast.saved.add_note" = "新增批註";

@@ -27,11 +27,27 @@ public enum L10n {
         public static func merge(language: ResolvedLanguage? = nil) -> String {
             AppLocalization.string("app.action.merge", language: language)
         }
+
+        public static func close(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("app.action.close", language: language)
+        }
     }
 
     // MARK: - Settings
 
     public enum Settings {
+        public static func headerTitle(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("settings.header.title", language: language)
+        }
+
+        public static func headerSubtitle(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("settings.header.subtitle", language: language)
+        }
+
+        public static func backToLibrary(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("settings.header.back_to_library", language: language)
+        }
+
         public static func globalShortcutsSection(language: ResolvedLanguage? = nil) -> String {
             AppLocalization.string("settings.section.global_shortcuts", language: language)
         }
@@ -64,8 +80,16 @@ public enum L10n {
             AppLocalization.string("settings.toggle.clean_pdf_line_breaks", language: language)
         }
 
+        public static func cleanPDFLineBreaksDescription(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("settings.toggle.clean_pdf_line_breaks_description", language: language)
+        }
+
         public static func showDockIconToggle(language: ResolvedLanguage? = nil) -> String {
             AppLocalization.string("settings.toggle.show_dock_icon", language: language)
+        }
+
+        public static func showDockIconDescription(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("settings.toggle.show_dock_icon_description", language: language)
         }
 
         public static func accessibilitySection(language: ResolvedLanguage? = nil) -> String {
@@ -96,8 +120,16 @@ public enum L10n {
             AppLocalization.string("settings.accessibility.open_setup_guide", language: language)
         }
 
+        public static func setupGuidePrompt(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("settings.accessibility.setup_guide_prompt", language: language)
+        }
+
         public static func localStorageSection(language: ResolvedLanguage? = nil) -> String {
             AppLocalization.string("settings.section.local_storage", language: language)
+        }
+
+        public static func storagePathLabel(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("settings.storage.path_label", language: language)
         }
 
         public static func revealInFinder(language: ResolvedLanguage? = nil) -> String {
@@ -311,11 +343,51 @@ public enum L10n {
                 : "main_window.header.selected_sources_other"
             return AppLocalization.formatted(key, language: language, count)
         }
+
+        public static func collapsedAllSources(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("main_window.collapsed.all_sources", language: language)
+        }
+
+        public static func collapsedFilterSourcesPlaceholder(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("main_window.collapsed.filter_sources_placeholder", language: language)
+        }
+
+        public static func collapsedAllTags(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("main_window.collapsed.all_tags", language: language)
+        }
     }
 
     // MARK: - Sidebar
 
     public enum Sidebar {
+        public static func librarySection(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("sidebar.section.library", language: language)
+        }
+
+        public static func filterPlaceholder(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("sidebar.filter.placeholder", language: language)
+        }
+
+        public static func toggleHideHelp(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("sidebar.toggle.hide_help", language: language)
+        }
+
+        public static func toggleShowHelp(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("sidebar.toggle.show_help", language: language)
+        }
+
+        public static func shortcutHint(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("sidebar.shortcut_hint", language: language)
+        }
+
+        public static func footerCaptureShortcut(_ shortcut: String, language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.formatted("sidebar.footer.capture_shortcut", language: language, shortcut)
+        }
+
+        public static func sourceActionsHelp(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("sidebar.source_actions.help", language: language)
+        }
+
         public static func allHighlights(language: ResolvedLanguage? = nil) -> String {
             AppLocalization.string("sidebar.all_highlights", language: language)
         }
@@ -370,6 +442,13 @@ public enum L10n {
 
         public static func renameSheetTitle(language: ResolvedLanguage? = nil) -> String {
             AppLocalization.string("sidebar.rename.title", language: language)
+        }
+
+        public static func renameSubtitle(_ count: Int, language: ResolvedLanguage? = nil) -> String {
+            let key = count == 1
+                ? "sidebar.rename.subtitle_one"
+                : "sidebar.rename.subtitle_other"
+            return AppLocalization.formatted(key, language: language, count)
         }
 
         public static func sourceTitlePlaceholder(language: ResolvedLanguage? = nil) -> String {
@@ -510,8 +589,27 @@ public enum L10n {
     // MARK: - Board
 
     public enum Board {
+        public static func title(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("board.title", language: language)
+        }
+
+        public static func cardCount(_ count: Int, language: ResolvedLanguage? = nil) -> String {
+            let key = count == 1
+                ? "board.card_count_one"
+                : "board.card_count_other"
+            return AppLocalization.formatted(key, language: language, count)
+        }
+
         public static func dragHint(language: ResolvedLanguage? = nil) -> String {
             AppLocalization.string("board.hint", language: language)
+        }
+
+        public static func dragHintShort(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("board.drag_hint_short", language: language)
+        }
+
+        public static func undoBadge(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("board.undo_badge", language: language)
         }
 
         public static func quickEdit(language: ResolvedLanguage? = nil) -> String {
@@ -589,6 +687,10 @@ public enum L10n {
             AppLocalization.string("inspector.section.note", language: language)
         }
 
+        public static func noteAutoSaved(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("inspector.note.auto_saved", language: language)
+        }
+
         public static func notePlaceholder(language: ResolvedLanguage? = nil) -> String {
             AppLocalization.string("inspector.note.placeholder", language: language)
         }
@@ -599,6 +701,10 @@ public enum L10n {
 
         public static func addTagPlaceholder(language: ResolvedLanguage? = nil) -> String {
             AppLocalization.string("inspector.tags.placeholder", language: language)
+        }
+
+        public static func addTagButton(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("inspector.tags.add_button", language: language)
         }
 
         public static func sourceInfoTitle(language: ResolvedLanguage? = nil) -> String {
@@ -661,8 +767,20 @@ public enum L10n {
             AppLocalization.string("quick_edit.title", language: language)
         }
 
+        public static func noteOptional(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("quick_edit.note.optional", language: language)
+        }
+
         public static func tagsPlaceholder(language: ResolvedLanguage? = nil) -> String {
             AppLocalization.string("quick_edit.tags.placeholder", language: language)
+        }
+
+        public static func tagsSuggestedLabel(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("quick_edit.tags.suggested_label", language: language)
+        }
+
+        public static func saveChanges(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("quick_edit.action.save_changes", language: language)
         }
 
         public static func footerHint(language: ResolvedLanguage? = nil) -> String {
@@ -677,8 +795,20 @@ public enum L10n {
             AppLocalization.string("quick_note.window_title", language: language)
         }
 
+        public static func sourceTitleLabel(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("quick_note.section.source_title", language: language)
+        }
+
         public static func sourceTitlePlaceholder(language: ResolvedLanguage? = nil) -> String {
             AppLocalization.string("quick_note.source_title_placeholder", language: language)
+        }
+
+        public static func quoteShowFull(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("quick_note.quote.show_full", language: language)
+        }
+
+        public static func quoteCollapse(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("quick_note.quote.collapse", language: language)
         }
 
         public static func notePlaceholder(language: ResolvedLanguage? = nil) -> String {
@@ -705,6 +835,14 @@ public enum L10n {
     // MARK: - Toast Panel
 
     public enum Toast {
+        public static func savedTitle(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("toast.saved.title", language: language)
+        }
+
+        public static func noticeReveal(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("toast.notice.reveal", language: language)
+        }
+
         public static func openHighlightHelp(language: ResolvedLanguage? = nil) -> String {
             AppLocalization.string("toast.saved.open_help", language: language)
         }

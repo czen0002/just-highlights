@@ -5,17 +5,23 @@
 "app.action.save" = "保存";
 "app.action.delete" = "删除";
 "app.action.merge" = "合并";
+"app.action.close" = "关闭";
 
 /* 偏好设置 */
+"settings.header.title" = "偏好设置";
+"settings.header.subtitle" = "JustHighlights · 偏好设置";
+"settings.header.back_to_library" = "返回资料库";
 "settings.section.global_shortcuts" = "全局快捷键";
-"settings.shortcut.quick_save" = "静默快存：";
-"settings.shortcut.capture_with_note" = "捕获并批注：";
+"settings.shortcut.quick_save" = "静默快存";
+"settings.shortcut.capture_with_note" = "捕获并批注";
 "settings.section.general_and_appearance" = "通用与外观";
 "settings.language.label" = "界面语言";
 "settings.language.restart_hint" = "应用内界面已更新。重启后系统菜单栏与文件弹窗也将同步生效。";
 "settings.language.restart_button" = "重新启动";
 "settings.toggle.clean_pdf_line_breaks" = "智能修复 PDF 换行";
+"settings.toggle.clean_pdf_line_breaks_description" = "自动合并 PDF 中的硬换行与断词连字符";
 "settings.toggle.show_dock_icon" = "在 Dock 中显示图标";
+"settings.toggle.show_dock_icon_description" = "在 macOS 程序坞与 Command+Tab 切换器中显示图标";
 "settings.section.accessibility" = "辅助功能权限";
 "settings.accessibility.granted" = "已授权";
 "settings.accessibility.not_granted" = "未授权";
@@ -23,7 +29,9 @@
 "settings.accessibility.not_granted_description" = "请在系统设置中启用 JustHighlights 辅助功能权限。";
 "settings.accessibility.open_system_settings" = "前往系统设置";
 "settings.accessibility.open_setup_guide" = "打开配置引导";
+"settings.accessibility.setup_guide_prompt" = "需要重新查看两步权限配置引导吗？";
 "settings.section.local_storage" = "本地存储";
+"settings.storage.path_label" = "SQLite 资料库路径";
 "settings.storage.reveal_in_finder" = "在 Finder 中显示";
 
 /* 首次引导 */
@@ -53,36 +61,46 @@
 "onboarding.language.tooltip" = "切换界面语言";
 
 /* 菜单栏 */
-"menubar.accessibility.granted" = "权限已授权";
+"menubar.accessibility.granted" = "已就绪";
 "menubar.accessibility.not_granted" = "未授权辅助功能";
 "menubar.accessibility.not_granted_help" = "点击打开权限引导";
 "menubar.recent.title" = "最近高亮";
 "menubar.recent.click_to_copy" = "点击复制正文";
 "menubar.recent.empty" = "暂无高亮记录，选中文本后按 ⌥⇧H 捕获";
 "menubar.copied" = "已复制";
-"menubar.action.open_main_window" = "打开主窗口";
+"menubar.action.open_main_window" = "打开资料库";
 "menubar.action.settings" = "偏好设置";
 "menubar.action.quit" = "退出 JustHighlights";
 
 /* 主窗口 */
 "main_window.highlight_count_one" = "%d 条高亮";
 "main_window.highlight_count_other" = "%d 条高亮";
-"main_window.view_mode.list" = "列表";
-"main_window.view_mode.board" = "看板";
+"main_window.view_mode.list" = "列表视图";
+"main_window.view_mode.board" = "看板视图";
 "main_window.view_mode.toggle_help" = "切换列表 / 聚焦看板模式 (⌘2)";
-"main_window.export.button" = "导出";
+"main_window.export.button" = "导出 Markdown";
 "main_window.export.help.single" = "导出当前来源为 Markdown";
 "main_window.export.help.multiple" = "导出所选来源为 Markdown";
 "main_window.export.help.all" = "导出全部来源为 Markdown";
 "main_window.inspector.hide_help" = "隐藏右侧详情栏";
 "main_window.inspector.show_help" = "显示右侧详情栏";
-"main_window.search.placeholder" = "搜索高亮、批注或来源…";
+"main_window.search.placeholder" = "搜索摘录、#标签…";
 "main_window.header.source_fallback" = "来源";
 "main_window.header.tag_fallback" = "标签";
 "main_window.header.selected_sources_one" = "已选 %d 个来源";
 "main_window.header.selected_sources_other" = "已选 %d 个来源";
+"main_window.collapsed.all_sources" = "全部来源";
+"main_window.collapsed.filter_sources_placeholder" = "筛选来源…";
+"main_window.collapsed.all_tags" = "全部标签";
 
 /* 侧边栏 */
+"sidebar.section.library" = "资料库";
+"sidebar.filter.placeholder" = "筛选来源与标签…";
+"sidebar.toggle.hide_help" = "隐藏侧边栏 (⌘⌥S)";
+"sidebar.toggle.show_help" = "显示侧边栏 (⌘⌥S)";
+"sidebar.shortcut_hint" = "侧边栏：⌘⌥S";
+"sidebar.footer.capture_shortcut" = "捕获 %@";
+"sidebar.source_actions.help" = "来源操作";
 "sidebar.all_highlights" = "全部高亮";
 "sidebar.unannotated" = "无批注";
 "sidebar.section.sources" = "来源";
@@ -97,6 +115,8 @@
 "sidebar.menu.export_selected_markdown" = "导出所选来源为 Markdown";
 "sidebar.menu.delete_selected_sources" = "删除所选来源";
 "sidebar.rename.title" = "重命名来源";
+"sidebar.rename.subtitle_one" = "将同步更新该来源下全部 %d 条高亮的显示标题。";
+"sidebar.rename.subtitle_other" = "将同步更新该来源下全部 %d 条高亮的显示标题。";
 "sidebar.rename.placeholder" = "来源标题";
 "sidebar.merge_single.title" = "合并到其他来源";
 "sidebar.merge_single.subtitle_one" = "将「%1$@」中的 %2$d 条高亮迁移到目标来源，并删除原来源。";
@@ -131,7 +151,12 @@
 "highlight_list.empty.clear_search" = "清除搜索";
 
 /* 聚焦看板 */
+"board.title" = "看板视图";
+"board.card_count_one" = "%d 张卡片";
+"board.card_count_other" = "%d 张卡片";
 "board.hint" = "拖拽同来源卡片即可合并 · 双击卡片快速编辑 · ⌘Z 撤销";
+"board.drag_hint_short" = "拖拽同来源卡片合并 · 双击快速编辑";
+"board.undo_badge" = "撤销 ⌘Z";
 "board.menu.quick_edit" = "快速编辑";
 "board.drop_badge" = "松手合并";
 "board.empty.title" = "当前视图暂无高亮";
@@ -150,11 +175,13 @@
 "inspector.action.go_to_source_help" = "跳转到所属来源分组";
 "inspector.action.delete_help" = "删除高亮";
 "inspector.action.delete_accessibility_label" = "删除";
-"inspector.section.quote" = "高亮正文";
+"inspector.section.quote" = "捕获摘录";
 "inspector.section.note" = "批注";
+"inspector.note.auto_saved" = "自动保存";
 "inspector.note.placeholder" = "添加批注…";
 "inspector.section.tags" = "标签";
 "inspector.tags.placeholder" = "添加标签…";
+"inspector.tags.add_button" = "添加标签";
 "inspector.section.source_info" = "来源信息";
 "inspector.source.title_label" = "标题";
 "inspector.source.title_placeholder" = "来源标题";
@@ -171,12 +198,18 @@
 
 /* 快速编辑弹窗 */
 "quick_edit.title" = "快速编辑高亮";
+"quick_edit.note.optional" = "可选";
 "quick_edit.tags.placeholder" = "添加标签（回车或逗号确认）…";
+"quick_edit.tags.suggested_label" = "推荐标签：";
+"quick_edit.action.save_changes" = "保存更改";
 "quick_edit.footer.hint" = "Esc 取消 · ⌘↩ 保存";
 
 /* 快捷批注浮窗 */
-"quick_note.window_title" = "添加批注";
+"quick_note.window_title" = "快捷批注";
+"quick_note.section.source_title" = "来源标题";
 "quick_note.source_title_placeholder" = "来源标题";
+"quick_note.quote.show_full" = "展开全文";
+"quick_note.quote.collapse" = "收起";
 "quick_note.note_placeholder" = "输入批注…";
 "quick_note.tags_placeholder" = "添加标签…";
 "quick_note.footer.hint" = "Esc 取消 · ⌘↩ 保存 · ⇧⌘↩ 查看";
@@ -184,6 +217,8 @@
 "quick_note.action.save_and_view_help" = "保存并在主窗口查看该高亮 (⇧⌘↩)";
 
 /* 悬浮 Toast */
+"toast.saved.title" = "高亮已保存";
+"toast.notice.reveal" = "查看";
 "toast.saved.open_help" = "点击在主窗口中查看该高亮";
 "toast.saved.undo" = "撤销";
 "toast.saved.add_note" = "添加批注";

@@ -152,11 +152,29 @@ for lproj in "${LPROJ_DIRS[@]}"; do
     cp -R "${lproj}" "${RESOURCES_DIR}/"
 done
 
-# Verify required localization assets were bundled before signing.
+# Verify required localization and UI font assets were bundled before signing.
 if [[ ! -d "${RESOURCES_DIR}/JustHighlights_AppLocalization.bundle" ]]; then
     echo "Error: required SwiftPM resource bundle missing at ${RESOURCES_DIR}/JustHighlights_AppLocalization.bundle" >&2
     exit 1
 fi
+UI_RESOURCE_BUNDLE="${RESOURCES_DIR}/JustHighlights_JustHighlightsUI.bundle"
+if [[ ! -d "${UI_RESOURCE_BUNDLE}" ]]; then
+    echo "Error: required SwiftPM UI resource bundle missing at ${UI_RESOURCE_BUNDLE}" >&2
+    exit 1
+fi
+for font_file in \
+    Newsreader-Variable.ttf \
+    Newsreader-Italic-Variable.ttf \
+    ProzaLibre-Regular.ttf \
+    ProzaLibre-Medium.ttf \
+    ProzaLibre-SemiBold.ttf \
+    ProzaLibre-Italic.ttf \
+    RedHatMono-Variable.ttf; do
+    if [[ ! -f "${UI_RESOURCE_BUNDLE}/Contents/Resources/${font_file}" && ! -f "${UI_RESOURCE_BUNDLE}/Contents/Resources/Fonts/${font_file}" ]]; then
+        echo "Error: required bundled font missing from ${UI_RESOURCE_BUNDLE}: ${font_file}" >&2
+        exit 1
+    fi
+done
 for locale in en zh-Hans zh-Hant; do
     if [[ ! -f "${RESOURCES_DIR}/${locale}.lproj/InfoPlist.strings" ]]; then
         echo "Error: required InfoPlist.strings missing at ${RESOURCES_DIR}/${locale}.lproj/InfoPlist.strings" >&2

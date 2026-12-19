@@ -5,17 +5,23 @@
 "app.action.save" = "Save";
 "app.action.delete" = "Delete";
 "app.action.merge" = "Merge";
+"app.action.close" = "Close";
 
 /* Settings */
+"settings.header.title" = "Settings";
+"settings.header.subtitle" = "JustHighlights · Preferences";
+"settings.header.back_to_library" = "Back to Library";
 "settings.section.global_shortcuts" = "Global Shortcuts";
-"settings.shortcut.quick_save" = "Quick Save:";
-"settings.shortcut.capture_with_note" = "Capture with Note:";
+"settings.shortcut.quick_save" = "Quick Save";
+"settings.shortcut.capture_with_note" = "Capture with Note";
 "settings.section.general_and_appearance" = "General & Appearance";
 "settings.language.label" = "Language";
 "settings.language.restart_hint" = "In-app UI updated. Restart to also apply to system menus and file dialogs.";
 "settings.language.restart_button" = "Restart";
 "settings.toggle.clean_pdf_line_breaks" = "Smart PDF Line-Break Cleanup";
+"settings.toggle.clean_pdf_line_breaks_description" = "Automatically unwrap hard line breaks and hyphenation from PDFs";
 "settings.toggle.show_dock_icon" = "Show Dock Icon";
+"settings.toggle.show_dock_icon_description" = "Keep JustHighlights visible in the macOS Dock and Cmd+Tab switcher";
 "settings.section.accessibility" = "Accessibility Permission";
 "settings.accessibility.granted" = "Granted";
 "settings.accessibility.not_granted" = "Not Granted";
@@ -23,7 +29,9 @@
 "settings.accessibility.not_granted_description" = "Please enable Accessibility permission for JustHighlights in System Settings.";
 "settings.accessibility.open_system_settings" = "Open System Settings";
 "settings.accessibility.open_setup_guide" = "Open Setup Guide";
+"settings.accessibility.setup_guide_prompt" = "Need to review the two-step permission walkthrough?";
 "settings.section.local_storage" = "Local Storage";
+"settings.storage.path_label" = "SQLite Library Path";
 "settings.storage.reveal_in_finder" = "Reveal in Finder";
 
 /* Onboarding */
@@ -53,36 +61,46 @@
 "onboarding.language.tooltip" = "Switch interface language";
 
 /* Menu Bar */
-"menubar.accessibility.granted" = "Permission Granted";
+"menubar.accessibility.granted" = "Ready";
 "menubar.accessibility.not_granted" = "Accessibility Needed";
 "menubar.accessibility.not_granted_help" = "Click to open setup guide";
 "menubar.recent.title" = "Recent Highlights";
 "menubar.recent.click_to_copy" = "Click to copy text";
 "menubar.recent.empty" = "No highlights yet. Select text and press ⌥⇧H to capture.";
 "menubar.copied" = "Copied";
-"menubar.action.open_main_window" = "Open Main Window";
+"menubar.action.open_main_window" = "Open Library";
 "menubar.action.settings" = "Settings";
 "menubar.action.quit" = "Quit JustHighlights";
 
 /* Main Window */
 "main_window.highlight_count_one" = "%d highlight";
 "main_window.highlight_count_other" = "%d highlights";
-"main_window.view_mode.list" = "List";
-"main_window.view_mode.board" = "Board";
+"main_window.view_mode.list" = "List View";
+"main_window.view_mode.board" = "Board View";
 "main_window.view_mode.toggle_help" = "Switch between List and Focus Board mode (⌘2)";
-"main_window.export.button" = "Export";
+"main_window.export.button" = "Export Markdown";
 "main_window.export.help.single" = "Export current source as Markdown";
 "main_window.export.help.multiple" = "Export selected sources as Markdown";
 "main_window.export.help.all" = "Export all sources as Markdown";
 "main_window.inspector.hide_help" = "Hide Inspector";
 "main_window.inspector.show_help" = "Show Inspector";
-"main_window.search.placeholder" = "Search highlights, notes, or sources…";
+"main_window.search.placeholder" = "Search quotes, #tags…";
 "main_window.header.source_fallback" = "Source";
 "main_window.header.tag_fallback" = "Tag";
 "main_window.header.selected_sources_one" = "%d Selected Source";
 "main_window.header.selected_sources_other" = "%d Selected Sources";
+"main_window.collapsed.all_sources" = "All Sources";
+"main_window.collapsed.filter_sources_placeholder" = "Filter sources…";
+"main_window.collapsed.all_tags" = "All Tags";
 
 /* Sidebar */
+"sidebar.section.library" = "Library";
+"sidebar.filter.placeholder" = "Filter sources & tags…";
+"sidebar.toggle.hide_help" = "Hide Sidebar (⌘⌥S)";
+"sidebar.toggle.show_help" = "Show Sidebar (⌘⌥S)";
+"sidebar.shortcut_hint" = "Sidebar: ⌘⌥S";
+"sidebar.footer.capture_shortcut" = "Capture %@";
+"sidebar.source_actions.help" = "Source Actions";
 "sidebar.all_highlights" = "All Highlights";
 "sidebar.unannotated" = "Unannotated";
 "sidebar.section.sources" = "SOURCES";
@@ -97,6 +115,8 @@
 "sidebar.menu.export_selected_markdown" = "Export Selected Sources as Markdown";
 "sidebar.menu.delete_selected_sources" = "Delete Selected Sources";
 "sidebar.rename.title" = "Rename Source";
+"sidebar.rename.subtitle_one" = "Updates the display title across all %d highlight from this source.";
+"sidebar.rename.subtitle_other" = "Updates the display title across all %d highlights from this source.";
 "sidebar.rename.placeholder" = "Source title";
 "sidebar.merge_single.title" = "Merge into Another Source";
 "sidebar.merge_single.subtitle_one" = "Move %2$d highlight from \"%1$@\" into the target source and delete the original source.";
@@ -131,7 +151,12 @@
 "highlight_list.empty.clear_search" = "Clear Search";
 
 /* Board */
+"board.title" = "Board View";
+"board.card_count_one" = "%d card";
+"board.card_count_other" = "%d cards";
 "board.hint" = "Drag cards from the same source to merge · Double-click to quick edit · ⌘Z to undo";
+"board.drag_hint_short" = "Drag same-source cards to merge · Double-click to quick edit";
+"board.undo_badge" = "Undo ⌘Z";
 "board.menu.quick_edit" = "Quick Edit";
 "board.drop_badge" = "Drop to Merge";
 "board.empty.title" = "No Highlights in This View";
@@ -150,11 +175,13 @@
 "inspector.action.go_to_source_help" = "Jump to this highlight's source";
 "inspector.action.delete_help" = "Delete Highlight";
 "inspector.action.delete_accessibility_label" = "Delete";
-"inspector.section.quote" = "Highlight Text";
-"inspector.section.note" = "Note";
+"inspector.section.quote" = "Captured Passage";
+"inspector.section.note" = "Annotation";
+"inspector.note.auto_saved" = "Auto-saved";
 "inspector.note.placeholder" = "Add a note…";
 "inspector.section.tags" = "Tags";
 "inspector.tags.placeholder" = "Add tag…";
+"inspector.tags.add_button" = "Add Tag";
 "inspector.section.source_info" = "Source Info";
 "inspector.source.title_label" = "Title";
 "inspector.source.title_placeholder" = "Source title";
@@ -171,12 +198,18 @@
 
 /* Quick Edit Sheet */
 "quick_edit.title" = "Quick Edit Highlight";
+"quick_edit.note.optional" = "Optional";
 "quick_edit.tags.placeholder" = "Add tag (Return or comma to confirm)…";
+"quick_edit.tags.suggested_label" = "Suggested:";
+"quick_edit.action.save_changes" = "Save Changes";
 "quick_edit.footer.hint" = "Esc Cancel · ⌘↩ Save";
 
 /* Quick Note Panel */
-"quick_note.window_title" = "Add Note";
+"quick_note.window_title" = "Quick Note";
+"quick_note.section.source_title" = "Source Title";
 "quick_note.source_title_placeholder" = "Source title";
+"quick_note.quote.show_full" = "Show full";
+"quick_note.quote.collapse" = "Collapse";
 "quick_note.note_placeholder" = "Add a note…";
 "quick_note.tags_placeholder" = "Add tag…";
 "quick_note.footer.hint" = "Esc Cancel · ⌘↩ Save · ⇧⌘↩ View";
@@ -184,6 +217,8 @@
 "quick_note.action.save_and_view_help" = "Save and view this highlight in the main window (⇧⌘↩)";
 
 /* Toast Panel */
+"toast.saved.title" = "Highlight Saved";
+"toast.notice.reveal" = "Reveal";
 "toast.saved.open_help" = "Click to view this highlight in the main window";
 "toast.saved.undo" = "Undo";
 "toast.saved.add_note" = "Add Note";

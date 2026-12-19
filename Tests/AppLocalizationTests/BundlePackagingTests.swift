@@ -85,6 +85,7 @@ struct BundlePackagingTests {
 
         #expect(contents.contains("AppSupport/Localizations"))
         #expect(contents.contains("JustHighlights_AppLocalization.bundle"))
+        #expect(contents.contains("JustHighlights_JustHighlightsUI.bundle"))
         #expect(contents.contains("InfoPlist.strings"))
         #expect(contents.contains("zh-Hans"))
         #expect(contents.contains("zh-Hant"))

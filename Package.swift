@@ -141,6 +141,9 @@ let package = Package(
                 "CaptureEngine",
                 "CaptureCoordinator",
                 "KeyboardShortcuts"
+            ],
+            resources: [
+                .process("Resources")
             ]
         ),
         .testTarget(

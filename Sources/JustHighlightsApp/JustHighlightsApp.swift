@@ -8,6 +8,7 @@ final class JustHighlightsAppDelegate: NSObject, NSApplicationDelegate {
     let appState: AppState = AppState.makeLiveOrFallback()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        SageFontRegistrar.registerFontsIfNeeded()
         appState.start()
     }
 
@@ -20,6 +21,10 @@ final class JustHighlightsAppDelegate: NSObject, NSApplicationDelegate {
 struct JustHighlightsApp: App {
     @NSApplicationDelegateAdaptor(JustHighlightsAppDelegate.self) private var appDelegate
     @Environment(\.openWindow) private var openWindow
+
+    init() {
+        SageFontRegistrar.registerFontsIfNeeded()
+    }
 
     var body: some Scene {
         Window("JustHighlights", id: "main") {
