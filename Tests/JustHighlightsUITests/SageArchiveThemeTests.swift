@@ -32,6 +32,11 @@ struct SageArchiveThemeTests {
         #expect(headline.fontName == "NewsreaderRoman-Medium")
         #expect(headline.pointSize == 28)
 
+        let headlineItalic = SageTypography.nsFont(for: .headlineLg, italic: true)
+        #expect(headlineItalic.familyName == "Newsreader")
+        #expect(headlineItalic.fontName == "NewsreaderItalic-Medium")
+        #expect(headlineItalic.pointSize == 28)
+
         let headlineMobile = SageTypography.nsFont(for: .headlineLgMobile)
         #expect(headlineMobile.familyName == "Newsreader")
         #expect(headlineMobile.fontName == "NewsreaderRoman-Medium")
@@ -185,14 +190,79 @@ struct SageArchiveThemeTests {
         #expect(SageTextStyle.monoSm.lineHeight == 16)
     }
 
-    @Test("SageFlowLayout wraps items across rows and SageArchiveComponents render cleanly")
-    func flowLayoutWrapsAndComponentsRenderCleanly() {
+    @Test("SageFlowLayout measures single-row, multi-row wrap, empty, and oversized items accurately")
+    func flowLayoutMeasuresWrappingAndEdgeCases() {
+        _ = NSApplication.shared
+
+        func measureFlow<Content: View>(
+            width: CGFloat,
+            horizontalSpacing: CGFloat = 6,
+            verticalSpacing: CGFloat = 8,
+            @ViewBuilder content: () -> Content
+        ) -> CGSize {
+            let view = SageFlowLayout(
+                horizontalSpacing: horizontalSpacing,
+                verticalSpacing: verticalSpacing
+            ) {
+                content()
+            }
+            .frame(width: width, alignment: .topLeading)
+            let hosting = NSHostingView(rootView: view)
+            hosting.layoutSubtreeIfNeeded()
+            return hosting.fittingSize
+        }
+
+        // 1. Wide container: 3 items of 50x20 fit on a single row (50+6+50+6+50 = 162 <= 200)
+        let wide = measureFlow(width: 200) {
+            Color.clear.frame(width: 50, height: 20)
+            Color.clear.frame(width: 50, height: 20)
+            Color.clear.frame(width: 50, height: 20)
+        }
+        #expect(abs(wide.height - 20) < 0.5)
+
+        // 2. Narrow container: 2 items on row 1 (106 <= 110), 1 item wraps to row 2 -> 20 + 8 + 20 = 48
+        let twoRows = measureFlow(width: 110) {
+            Color.clear.frame(width: 50, height: 20)
+            Color.clear.frame(width: 50, height: 20)
+            Color.clear.frame(width: 50, height: 20)
+        }
+        #expect(abs(twoRows.height - 48) < 0.5)
+
+        // 3. Very narrow container: each item on its own row -> 20 + 8 + 20 + 8 + 20 = 76
+        let threeRows = measureFlow(width: 60) {
+            Color.clear.frame(width: 50, height: 20)
+            Color.clear.frame(width: 50, height: 20)
+            Color.clear.frame(width: 50, height: 20)
+        }
+        #expect(abs(threeRows.height - 76) < 0.5)
+
+        // 4. Empty subviews resolve to zero height
+        let empty = NSHostingView(
+            rootView: SageFlowLayout(horizontalSpacing: 6, verticalSpacing: 8) {
+                EmptyView()
+            }
+        )
+        empty.layoutSubtreeIfNeeded()
+        #expect(empty.fittingSize == .zero)
+
+        // 5. Single item wider than container width clamps cleanly without overflowing or crashing
+        let oversized = measureFlow(width: 100) {
+            Color.clear.frame(width: 240, height: 24)
+        }
+        #expect(oversized.width <= 100.5)
+        #expect(abs(oversized.height - 24) < 0.5)
+    }
+
+    @Test("SageArchiveComponents render cleanly across ON/OFF and interactive states")
+    func componentsRenderCleanly() {
         _ = NSApplication.shared
 
         var text = "query"
         var isOn = true
+        var isOff = false
         let bindingText = Binding(get: { text }, set: { text = $0 })
         let bindingOn = Binding(get: { isOn }, set: { isOn = $0 })
+        let bindingOff = Binding(get: { isOff }, set: { isOff = $0 })
 
         let showcase = VStack(alignment: .leading, spacing: SageSpacing.gutterSM) {
             SageSectionHeader("Captured Passage", systemImage: "quote.opening")
@@ -218,6 +288,8 @@ struct SageArchiveThemeTests {
             .frame(width: 180)
             SageSearchField(placeholder: "Search…", text: bindingText, shortcutHint: "⌘F")
             Toggle("Smart PDF", isOn: bindingOn)
+                .toggleStyle(SageToggleStyle())
+            Toggle("Dock Icon", isOn: bindingOff)
                 .toggleStyle(SageToggleStyle())
         }
         .padding(SageSpacing.gutterMD)

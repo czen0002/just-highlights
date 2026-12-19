@@ -322,18 +322,15 @@ public struct SageTagChip: View {
     }
 
     public var body: some View {
-        let chip = HStack(spacing: 4) {
-            Text(displayName)
-                .sageText(.labelMd, color: foregroundColor)
-                .lineLimit(1)
-
-            if let count {
-                Text("\(count)")
-                    .sageText(
-                        .monoSm,
-                        color: isSelected ? SageColors.onPrimary.opacity(0.85) : SageColors.onSecondaryContainer.opacity(0.8),
-                        tabularNums: true
-                    )
+        HStack(spacing: 4) {
+            if let onTap {
+                Button(action: onTap) {
+                    tagLabel
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } else {
+                tagLabel
             }
 
             if let onRemove {
@@ -359,14 +356,22 @@ public struct SageTagChip: View {
                 isHovered = hovering
             }
         }
+    }
 
-        if let onTap {
-            Button(action: onTap) {
-                chip
+    private var tagLabel: some View {
+        HStack(spacing: 4) {
+            Text(displayName)
+                .sageText(.labelMd, color: foregroundColor)
+                .lineLimit(1)
+
+            if let count {
+                Text("\(count)")
+                    .sageText(
+                        .monoSm,
+                        color: isSelected ? SageColors.onPrimary.opacity(0.85) : SageColors.onSecondaryContainer.opacity(0.8),
+                        tabularNums: true
+                    )
             }
-            .buttonStyle(.plain)
-        } else {
-            chip
         }
     }
 
@@ -516,11 +521,11 @@ public struct SageSearchField: View {
                 .foregroundStyle(isFocused ? SageColors.primary : SageColors.onSurfaceVariant)
 
             TextField(
-                "",
+                placeholder,
                 text: $text,
                 prompt: Text(placeholder)
                     .font(SageTypography.font(for: .bodySm))
-                    .foregroundColor(SageColors.onSurfaceVariant.opacity(0.75))
+                    .foregroundStyle(SageColors.onSurfaceVariant.opacity(0.75))
             )
             .textFieldStyle(.plain)
             .sageText(.bodySm, color: SageColors.onSurface)
@@ -580,7 +585,7 @@ public struct SageToggleStyle: ToggleStyle {
                             .fill(
                                 configuration.isOn
                                     ? SageColors.primary
-                                    : SageColors.surfaceContainerHighest
+                                    : SageColors.surfaceVariant
                             )
                             .overlay(
                                 Capsule()
@@ -597,7 +602,7 @@ public struct SageToggleStyle: ToggleStyle {
                             .fill(
                                 configuration.isOn
                                     ? SageColors.onPrimary
-                                    : SageColors.surfaceContainerLowest
+                                    : SageColors.onSurfaceVariant
                             )
                             .frame(width: 16, height: 16)
                             .padding(2)
@@ -605,7 +610,6 @@ public struct SageToggleStyle: ToggleStyle {
                 }
                 .buttonStyle(.plain)
                 .opacity(isEnabled ? 1.0 : 0.45)
-                .accessibilityValue(configuration.isOn ? "On" : "Off")
             }
         }
     }
@@ -645,6 +649,8 @@ public struct SageFlowLayout: Layout {
         return CGSize(width: resolvedWidth, height: totalHeight)
     }
 
+    private static let wrapEpsilon: CGFloat = 0.001
+
     public func placeSubviews(
         in bounds: CGRect,
         proposal: ProposedViewSize,
@@ -658,11 +664,14 @@ public struct SageFlowLayout: Layout {
             var currentX = bounds.minX
             for item in row.items {
                 let centeredY = currentY + (row.height - item.size.height) / 2
+                let placedWidth = bounds.width.isFinite
+                    ? min(item.size.width, bounds.width)
+                    : item.size.width
                 item.subview.place(
                     at: CGPoint(x: currentX, y: centeredY),
-                    proposal: ProposedViewSize(item.size)
+                    proposal: ProposedViewSize(width: placedWidth, height: item.size.height)
                 )
-                currentX += item.size.width + horizontalSpacing
+                currentX += placedWidth + horizontalSpacing
             }
             currentY += row.height + verticalSpacing
         }
@@ -692,7 +701,7 @@ public struct SageFlowLayout: Layout {
                 ? size.width
                 : currentRow.width + horizontalSpacing + size.width
 
-            if !currentRow.items.isEmpty && maxWidth.isFinite && neededWidth > maxWidth {
+            if !currentRow.items.isEmpty && maxWidth.isFinite && neededWidth > maxWidth + Self.wrapEpsilon {
                 rows.append(currentRow)
                 currentRow = Row(
                     items: [RowItem(subview: subview, size: size)],
