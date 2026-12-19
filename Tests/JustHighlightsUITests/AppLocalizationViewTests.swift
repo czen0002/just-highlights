@@ -485,6 +485,11 @@ struct AppLocalizationViewTests {
             return
         }
 
+        if let header = value as? SageSectionHeader {
+            walkSwiftUIValue(header.body, depth: depth + 1, into: &result)
+            return
+        }
+
         if value is AppState || value is AppSettings || value is LibraryViewModel || value is Image {
             return
         }

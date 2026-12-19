@@ -320,6 +320,54 @@ struct MainWindowLayoutAlignmentTests {
         #expect(emptyLibraryStrings.contains(where: { $0.contains(L10n.Settings.captureWithNoteLabel(language: .en)) }))
     }
 
+    @Test("HighlightInspectorView tag mutation helpers reject stale highlight IDs and normalize valid commits")
+    func inspectorTagMutationGuardsRejectStaleHighlightIDs() {
+        let highlightA = UUID()
+        let highlightB = UUID()
+
+        #expect(HighlightInspectorView.canMutateTags(editingHighlightID: nil, targetHighlightID: highlightA) == false)
+        #expect(HighlightInspectorView.canMutateTags(editingHighlightID: highlightA, targetHighlightID: highlightB) == false)
+        #expect(HighlightInspectorView.canMutateTags(editingHighlightID: highlightA, targetHighlightID: highlightA) == true)
+
+        // Stale or nil editingHighlightID must never produce a tag commit
+        #expect(
+            HighlightInspectorView.resolveTagCommit(
+                editingHighlightID: nil,
+                targetHighlightID: highlightA,
+                rawInput: "workflow",
+                existingTags: []
+            ) == nil
+        )
+        #expect(
+            HighlightInspectorView.resolveTagCommit(
+                editingHighlightID: highlightA,
+                targetHighlightID: highlightB,
+                rawInput: "workflow, calm-ui",
+                existingTags: []
+            ) == nil
+        )
+
+        // Matching editingHighlightID normalizes and deduplicates comma/Chinese-comma/newline inputs
+        #expect(
+            HighlightInspectorView.resolveTagCommit(
+                editingHighlightID: highlightA,
+                targetHighlightID: highlightA,
+                rawInput: "#Workflow, calm-ui，WORKFLOW\narchival",
+                existingTags: ["existing"]
+            ) == ["existing", "Workflow", "calm-ui", "archival"]
+        )
+
+        // Duplicate-only or empty input yields nil (no-op)
+        #expect(
+            HighlightInspectorView.resolveTagCommit(
+                editingHighlightID: highlightA,
+                targetHighlightID: highlightA,
+                rawInput: "   , existing ",
+                existingTags: ["existing"]
+            ) == nil
+        )
+    }
+
     @Test("Notification names for sidebar toggle and search focus are defined")
     func windowCommandNotificationNamesExist() {
         #expect(Notification.Name.justHighlightsToggleSidebar != Notification.Name.justHighlightsFocusSearch)
@@ -643,6 +691,11 @@ struct MainWindowLayoutAlignmentTests {
 
         if value is Text {
             extractStringsInsideText(value, depth: 0, into: &result)
+            return
+        }
+
+        if let header = value as? SageSectionHeader {
+            walkSwiftUIValue(header.body, depth: depth + 1, into: &result)
             return
         }
 

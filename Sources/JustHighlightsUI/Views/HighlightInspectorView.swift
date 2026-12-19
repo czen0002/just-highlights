@@ -34,6 +34,7 @@ public struct HighlightInspectorView: View {
 
     @State private var highlightSaveTask: Task<Void, Never>?
     @State private var sourceSaveTask: Task<Void, Never>?
+    @State private var copiedFeedbackTask: Task<Void, Never>?
     @State private var copiedFeedback: Bool = false
     @State private var isConfirmingDelete: Bool = false
     @State private var pendingBatchDeleteIDs: Set<UUID>?
@@ -71,6 +72,7 @@ public struct HighlightInspectorView: View {
         .onChange(of: focusedField) { oldFocus, newFocus in
             if oldFocus == .newTag && newFocus != .newTag {
                 if let detail = vm.primarySelectedHighlight,
+                   Self.canMutateTags(editingHighlightID: editingHighlightID, targetHighlightID: detail.id),
                    !newTagInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     commitTagInput(for: detail)
                 } else {
@@ -81,6 +83,9 @@ public struct HighlightInspectorView: View {
         }
         .onDisappear {
             flushPendingEdits()
+            copiedFeedbackTask?.cancel()
+            copiedFeedbackTask = nil
+            copiedFeedback = false
         }
         .onReceive(NotificationCenter.default.publisher(for: .justHighlightsFlushPendingEdits)) { _ in
             _ = flushPendingEdits()
@@ -254,10 +259,17 @@ public struct HighlightInspectorView: View {
             Button {
                 flushPendingEdits()
                 _ = vm.copyHighlightText(id: detail.id)
+                copiedFeedbackTask?.cancel()
                 copiedFeedback = true
-                Task { @MainActor in
-                    try? await Task.sleep(for: .seconds(1.5))
+                copiedFeedbackTask = Task { @MainActor in
+                    do {
+                        try await Task.sleep(for: .seconds(1.5))
+                    } catch {
+                        return
+                    }
+                    guard !Task.isCancelled else { return }
                     copiedFeedback = false
+                    copiedFeedbackTask = nil
                 }
             } label: {
                 Label(
@@ -310,19 +322,13 @@ public struct HighlightInspectorView: View {
         .background(SageColors.surface)
     }
 
-    private func sectionHeader(_ title: String) -> some View {
-        Text(title)
-            .sageText(.labelSm, color: SageColors.onSurfaceVariant)
-            .textCase(.uppercase)
-    }
-
     private func quoteSection(for detail: HighlightDetail) -> some View {
         let shape = RoundedRectangle(cornerRadius: SageRadius.md, style: .continuous)
         let isFocused = focusedField == .quote
 
         return VStack(alignment: .leading, spacing: SageSpacing.gutterSM) {
             HStack(spacing: SageSpacing.gutterSM) {
-                sectionHeader(L10n.Inspector.quoteTitle(language: language))
+                SageSectionHeader(L10n.Inspector.quoteTitle(language: language))
 
                 Spacer(minLength: SageSpacing.gutterSM)
 
@@ -361,7 +367,7 @@ public struct HighlightInspectorView: View {
 
         return VStack(alignment: .leading, spacing: SageSpacing.gutterSM) {
             HStack(spacing: SageSpacing.gutterSM) {
-                sectionHeader(L10n.Inspector.noteTitle(language: language))
+                SageSectionHeader(L10n.Inspector.noteTitle(language: language))
 
                 Spacer(minLength: SageSpacing.gutterSM)
 
@@ -409,7 +415,7 @@ public struct HighlightInspectorView: View {
         let suggestions = vm.tags.filter { !selectedNormalized.contains($0.tag.normalizedName) }
 
         return VStack(alignment: .leading, spacing: SageSpacing.gutterSM) {
-            sectionHeader(L10n.Inspector.tagsTitle(language: language))
+            SageSectionHeader(L10n.Inspector.tagsTitle(language: language))
 
             SageFlowLayout(
                 horizontalSpacing: SageSpacing.gutterSM,
@@ -460,8 +466,10 @@ public struct HighlightInspectorView: View {
                     .overlay(Capsule().strokeBorder(SageColors.primary, lineWidth: SageBorder.hairline))
                 } else {
                     Button {
+                        let targetID = detail.id
                         isAddingTag = true
                         DispatchQueue.main.async {
+                            guard isAddingTag, editingHighlightID == targetID else { return }
                             focusedField = .newTag
                         }
                     } label: {
@@ -748,17 +756,52 @@ public struct HighlightInspectorView: View {
 
     // MARK: - Tag Helpers
 
-    private func commitTagInput(for detail: HighlightDetail) {
+    internal static func canMutateTags(
+        editingHighlightID: UUID?,
+        targetHighlightID: UUID
+    ) -> Bool {
+        editingHighlightID == targetHighlightID
+    }
+
+    internal static func resolveTagCommit(
+        editingHighlightID: UUID?,
+        targetHighlightID: UUID,
+        rawInput: String,
+        existingTags: [String]
+    ) -> [String]? {
+        guard canMutateTags(editingHighlightID: editingHighlightID, targetHighlightID: targetHighlightID) else {
+            return nil
+        }
         let separators = CharacterSet(charactersIn: ",，\n")
-        let parts = newTagInput.components(separatedBy: separators)
+        let parts = rawInput.components(separatedBy: separators)
+        var updated = existingTags
         var changed = false
         for part in parts {
-            if appendNormalizedTag(part) {
-                changed = true
+            guard let normalized = Tag.normalize(part) else { continue }
+            let exists = updated.contains {
+                Tag.normalize($0)?.normalized == normalized.normalized
             }
+            guard !exists else { continue }
+            updated.append(normalized.name)
+            changed = true
         }
+        return changed ? updated : nil
+    }
+
+    private func commitTagInput(for detail: HighlightDetail) {
+        guard Self.canMutateTags(editingHighlightID: editingHighlightID, targetHighlightID: detail.id) else {
+            newTagInput = ""
+            return
+        }
+        let updatedTags = Self.resolveTagCommit(
+            editingHighlightID: editingHighlightID,
+            targetHighlightID: detail.id,
+            rawInput: newTagInput,
+            existingTags: tagNamesDraft
+        )
         newTagInput = ""
-        if changed {
+        if let updatedTags {
+            tagNamesDraft = updatedTags
             highlightSaveTask?.cancel()
             highlightSaveTask = nil
             let effectiveQuote = quoteDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -774,6 +817,9 @@ public struct HighlightInspectorView: View {
     }
 
     private func addTag(_ raw: String, for detail: HighlightDetail) {
+        guard Self.canMutateTags(editingHighlightID: editingHighlightID, targetHighlightID: detail.id) else {
+            return
+        }
         guard appendNormalizedTag(raw) else { return }
         highlightSaveTask?.cancel()
         highlightSaveTask = nil
@@ -789,6 +835,9 @@ public struct HighlightInspectorView: View {
     }
 
     private func removeTag(_ name: String, for detail: HighlightDetail) {
+        guard Self.canMutateTags(editingHighlightID: editingHighlightID, targetHighlightID: detail.id) else {
+            return
+        }
         guard let target = Tag.normalize(name)?.normalized else { return }
         tagNamesDraft.removeAll { Tag.normalize($0)?.normalized == target }
         highlightSaveTask?.cancel()
@@ -819,8 +868,10 @@ public struct HighlightInspectorView: View {
     private func handleSelectionChange(from oldValue: HighlightDetail?, to newValue: HighlightDetail?) {
         if oldValue?.id != newValue?.id {
             flushPendingEdits()
-            loadDrafts(from: vm.primarySelectedHighlight ?? newValue)
+            copiedFeedbackTask?.cancel()
+            copiedFeedbackTask = nil
             copiedFeedback = false
+            loadDrafts(from: vm.primarySelectedHighlight ?? newValue)
             return
         }
 
@@ -862,6 +913,9 @@ public struct HighlightInspectorView: View {
         tagNamesDraft = detail?.tags.map(\.name) ?? []
         newTagInput = ""
         isAddingTag = false
+        if focusedField == .newTag {
+            focusedField = nil
+        }
 
         editingSourceID = detail?.source.id
         sourceTitleDraft = detail?.source.title ?? ""
@@ -1026,6 +1080,8 @@ public struct HighlightInspectorView: View {
         highlightSaveTask = nil
         sourceSaveTask?.cancel()
         sourceSaveTask = nil
+        copiedFeedbackTask?.cancel()
+        copiedFeedbackTask = nil
     }
 
     // MARK: - Local File & URL Helpers
