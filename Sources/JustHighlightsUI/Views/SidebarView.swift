@@ -1,11 +1,130 @@
+import AppKit
 import AppLocalization
+import CaptureEngine
 import CoreModel
+import KeyboardShortcuts
 import Storage
 import SwiftUI
 
+// MARK: - Source Click & Context Menu Resolution
+
+internal struct SidebarSourceClickResult: Equatable, Sendable {
+    let filter: HighlightFilter
+    let anchorSourceID: UUID?
+}
+
+internal enum SidebarContextMenuTarget: Equatable {
+    case single(SourceSummary)
+    case multiple([SourceSummary])
+}
+
+internal enum SidebarSourceClickResolver {
+    static func nextFilter(
+        current: HighlightFilter,
+        clickedSourceID: UUID,
+        orderedSourceIDs: [UUID],
+        modifiers: NSEvent.ModifierFlags,
+        anchorSourceID: UUID?
+    ) -> SidebarSourceClickResult {
+        let isShift = modifiers.contains(.shift)
+        let isCommand = modifiers.contains(.command)
+
+        if isShift {
+            if let anchorID = anchorSourceID,
+               let anchorIndex = orderedSourceIDs.firstIndex(of: anchorID),
+               let clickedIndex = orderedSourceIDs.firstIndex(of: clickedSourceID) {
+                let lower = min(anchorIndex, clickedIndex)
+                let upper = max(anchorIndex, clickedIndex)
+                let rangeIDs = Set(orderedSourceIDs[lower...upper])
+                let targetIDs = isCommand
+                    ? current.selectedSourceIDs.union(rangeIDs)
+                    : rangeIDs
+                return SidebarSourceClickResult(
+                    filter: HighlightFilter.forSources(targetIDs),
+                    anchorSourceID: anchorID
+                )
+            }
+            return SidebarSourceClickResult(
+                filter: .source(clickedSourceID),
+                anchorSourceID: clickedSourceID
+            )
+        }
+
+        if isCommand {
+            let previous = SidebarSelectionResolver.items(for: current)
+            let clickedItem = SidebarSelectionItem.source(clickedSourceID)
+            var next = previous
+            let wasPresent = next.contains(clickedItem)
+            if wasPresent {
+                next.remove(clickedItem)
+            } else {
+                next.insert(clickedItem)
+            }
+            let resolved = SidebarSelectionResolver.resolve(previous: previous, next: next)
+            let remainingIDs = resolved.selectedSourceIDs
+
+            let nextAnchor: UUID?
+            if !wasPresent && remainingIDs.contains(clickedSourceID) {
+                nextAnchor = clickedSourceID
+            } else if remainingIDs.isEmpty {
+                nextAnchor = nil
+            } else if let anchorID = anchorSourceID, remainingIDs.contains(anchorID) {
+                nextAnchor = anchorID
+            } else {
+                nextAnchor = orderedSourceIDs.first(where: { remainingIDs.contains($0) })
+                    ?? remainingIDs.first
+            }
+
+            return SidebarSourceClickResult(
+                filter: resolved,
+                anchorSourceID: nextAnchor
+            )
+        }
+
+        let previous = SidebarSelectionResolver.items(for: current)
+        let resolved = SidebarSelectionResolver.resolve(
+            previous: previous,
+            next: [.source(clickedSourceID)]
+        )
+        return SidebarSourceClickResult(
+            filter: resolved,
+            anchorSourceID: clickedSourceID
+        )
+    }
+
+    static func contextMenuTarget(
+        forClickedSource summary: SourceSummary,
+        activeFilter: HighlightFilter,
+        allSources: [SourceSummary]
+    ) -> SidebarContextMenuTarget {
+        let selectedIDs = activeFilter.selectedSourceIDs
+        if selectedIDs.count > 1 && selectedIDs.contains(summary.id) {
+            let selectedSummaries = allSources.filter { selectedIDs.contains($0.id) }
+            if selectedSummaries.count > 1 {
+                return .multiple(selectedSummaries)
+            }
+        }
+        return .single(summary)
+    }
+}
+
+// MARK: - SidebarView
+
 public struct SidebarView: View {
+    private static let fallbackCaptureShortcut = "⌥⇧H"
+    private static let shortcutDidChangeNotification = Notification.Name(
+        "KeyboardShortcuts_shortcutByNameDidChange"
+    )
+
     @ObservedObject private var vm: LibraryViewModel
     @Environment(\.appLanguage) private var language
+    @Environment(\.openSettings) private var openSettings
+
+    @State private var isSourcesExpanded: Bool = true
+    @State private var isTagsExpanded: Bool = true
+    @State private var anchorSourceID: UUID?
+    @State private var captureShortcutText: String = SidebarView.resolvedCaptureShortcutDisplay()
+    @State private var isSettingsHovered: Bool = false
 
     @State private var renamingSource: SourceSummary?
     @State private var renameDraft: String = ""
@@ -20,92 +139,52 @@ public struct SidebarView: View {
         self.vm = vm
     }
 
-    private var selectionBinding: Binding<Set<SidebarSelectionItem>> {
-        Binding(
-            get: { SidebarSelectionResolver.items(for: vm.filter) },
-            set: { newValue in
-                let previous = SidebarSelectionResolver.items(for: vm.filter)
-                vm.filter = SidebarSelectionResolver.resolve(previous: previous, next: newValue)
-            }
-        )
+    @MainActor
+    internal static func resolvedCaptureShortcutDisplay(
+        shortcut: KeyboardShortcuts.Shortcut? = KeyboardShortcuts.getShortcut(for: .captureSilent)
+    ) -> String {
+        guard let shortcut else {
+            return fallbackCaptureShortcut
+        }
+        let text = shortcut.description.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? fallbackCaptureShortcut : text
     }
 
     public var body: some View {
-        ScrollViewReader { scrollProxy in
-            List(selection: selectionBinding) {
-                Section {
-                    sidebarRow(
-                        title: L10n.Sidebar.allHighlights(language: language),
-                        systemImage: "tray.full",
-                        count: vm.counts.all
-                    )
-                    .tag(SidebarSelectionItem.all)
+        VStack(spacing: 0) {
+            topWindowChromeRow
+            brandIdentityRow
 
-                    sidebarRow(
-                        title: L10n.Sidebar.unannotated(language: language),
-                        systemImage: "note.text",
-                        count: vm.counts.unannotated
-                    )
-                    .tag(SidebarSelectionItem.unannotated)
+            ScrollViewReader { scrollProxy in
+                ScrollView {
+                    scrollBodyContent
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .onAppear {
+                    captureShortcutText = Self.resolvedCaptureShortcutDisplay()
+                    syncAnchorWithFilter(vm.filter)
+                    handlePendingSidebarScrollIfNeeded(using: scrollProxy)
+                }
+                .onChange(of: vm.sidebarScrollRequest) { _, _ in
+                    handlePendingSidebarScrollIfNeeded(using: scrollProxy)
+                }
+                .onChange(of: vm.filter) { _, newFilter in
+                    syncAnchorWithFilter(newFilter)
+                }
+                .onReceive(
+                    NotificationCenter.default.publisher(for: Self.shortcutDidChangeNotification)
+                ) { _ in
+                    captureShortcutText = Self.resolvedCaptureShortcutDisplay()
+                }
+            }
 
-                Section(L10n.Sidebar.sourcesSection(language: language)) {
-                    if vm.sources.isEmpty {
-                        Text(L10n.Sidebar.emptySources(language: language))
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
-                    } else {
-                        ForEach(vm.sources) { summary in
-                            sidebarRow(
-                                title: summary.source.title,
-                                systemImage: summary.source.kind.sidebarSymbolName,
-                                count: summary.highlightCount
-                            )
-                            .id(SidebarSelectionItem.source(summary.id))
-                            .tag(SidebarSelectionItem.source(summary.id))
-                        }
-                    }
-                }
-
-                Section(L10n.Sidebar.tagsSection(language: language)) {
-                    if vm.tags.isEmpty {
-                        Text(L10n.Sidebar.emptyTags(language: language))
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
-                    } else {
-                        ForEach(vm.tags) { summary in
-                            HStack(spacing: 6) {
-                                Text("#\(summary.tag.name)")
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                                Spacer(minLength: 4)
-                                countBadge(summary.highlightCount)
-                            }
-                            .tag(SidebarSelectionItem.tag(summary.id))
-                        }
-                    }
-                }
-            }
-            .listStyle(.sidebar)
-            .onAppear {
-                handlePendingSidebarScrollIfNeeded(using: scrollProxy)
-            }
-            .onChange(of: vm.sidebarScrollRequest) { _, _ in
-                handlePendingSidebarScrollIfNeeded(using: scrollProxy)
-            }
-            .contextMenu(forSelectionType: SidebarSelectionItem.self) { items in
-                let sourceIDs = SidebarSelectionResolver.contextMenuSourceIDs(for: items)
-                let summaries = vm.sources.filter { sourceIDs.contains($0.id) }
-                if summaries.count == 1, let summary = summaries.first {
-                    sourceContextMenu(for: summary)
-                } else if summaries.count > 1 {
-                    multiSourceContextMenu(for: summaries)
-                }
-            }
+            footerBar
         }
+        .background(SageColors.surfaceContainerLow)
         .sheet(item: $renamingSource) { summary in
             RenameSourceSheet(
                 originalTitle: summary.source.title,
+                highlightCount: summary.highlightCount,
                 titleDraft: $renameDraft,
                 onCancel: {
                     renamingSource = nil
@@ -183,44 +262,292 @@ public struct SidebarView: View {
         }
     }
 
-    // MARK: - Scroll Sync
+    // MARK: - Top Chrome & Brand Identity
+
+    private var topWindowChromeRow: some View {
+        HStack(spacing: SageSpacing.gutterSM) {
+            Color.clear
+                .frame(width: MainWindowLayout.trafficLightClearance, height: 1)
+
+            Spacer(minLength: SageSpacing.gutterSM)
+
+            Button {
+                withAnimation(SageMotion.surfaceExit) {
+                    vm.toggleSidebar()
+                }
+            } label: {
+                Image(systemName: "sidebar.left")
+                    .font(.system(size: 14, weight: .medium))
+            }
+            .buttonStyle(SageIconButtonStyle(size: 32, isCircular: true))
+            .background(Circle().fill(SageColors.surfaceContainerLowest))
+            .overlay(
+                Circle().strokeBorder(SageColors.outlineVariant, lineWidth: SageBorder.hairline)
+            )
+            .help(Text(verbatim: L10n.Sidebar.toggleHideHelp(language: language)))
+            .accessibilityLabel(Text(verbatim: L10n.Sidebar.toggleHideHelp(language: language)))
+        }
+        .padding(.horizontal, SageSpacing.gutterLG)
+        .padding(.top, SageSpacing.gutterMD)
+        .padding(.bottom, SageSpacing.gutterXS)
+    }
+
+    private var brandIdentityRow: some View {
+        HStack(spacing: SageSpacing.gutterSM) {
+            RoundedRectangle(cornerRadius: SageRadius.defaultRadius, style: .continuous)
+                .fill(SageColors.primary)
+                .frame(width: 24, height: 24)
+                .overlay {
+                    Image(systemName: "highlighter")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(SageColors.onPrimary)
+                }
+
+            Text("JustHighlights")
+                .sageText(.titleLg, color: SageColors.onSurface)
+                .lineLimit(1)
+
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, SageSpacing.gutterLG)
+        .padding(.top, SageSpacing.gutterXS)
+        .padding(.bottom, SageSpacing.gutterMD)
+    }
+
+    // MARK: - Sections
+
+    internal var scrollBodyContent: some View {
+        VStack(alignment: .leading, spacing: SageSpacing.gutterLG) {
+            SageSearchField(
+                placeholder: L10n.Sidebar.filterPlaceholder(language: language),
+                text: $vm.sidebarSearchQuery,
+                icon: "line.3.horizontal.decrease"
+            )
+
+            librarySection
+            sourcesSection
+            tagsSection
+        }
+        .padding(.horizontal, SageSpacing.gutterMD)
+        .padding(.bottom, SageSpacing.gutterMD)
+    }
+
+    private var librarySection: some View {
+        VStack(alignment: .leading, spacing: SageSpacing.gutterXS) {
+            Text(L10n.Sidebar.librarySection(language: language))
+                .sageText(.labelSm, color: SageColors.onSurfaceVariant)
+                .textCase(.uppercase)
+                .padding(.horizontal, SageSpacing.gutterSM)
+
+            SidebarNavRow(
+                title: L10n.Sidebar.allHighlights(language: language),
+                systemImage: "tray",
+                count: vm.counts.all,
+                isSelected: vm.filter == .all
+            ) {
+                vm.filter = .all
+                anchorSourceID = nil
+            }
+
+            SidebarNavRow(
+                title: L10n.Sidebar.unannotated(language: language),
+                systemImage: "note.text",
+                count: vm.counts.unannotated,
+                isSelected: vm.filter == .unannotated
+            ) {
+                vm.filter = .unannotated
+                anchorSourceID = nil
+            }
+        }
+    }
+
+    private var sourcesSection: some View {
+        let displayedSources = vm.filteredSourcesForSidebar
+
+        return VStack(alignment: .leading, spacing: SageSpacing.gutterXS) {
+            SidebarSectionDisclosureButton(
+                title: L10n.Sidebar.sourcesSection(language: language),
+                count: displayedSources.count,
+                isExpanded: $isSourcesExpanded
+            )
+
+            if isSourcesExpanded {
+                if vm.sources.isEmpty || displayedSources.isEmpty {
+                    Text(L10n.Sidebar.emptySources(language: language))
+                        .sageText(.bodySm, color: SageColors.onSurfaceVariant)
+                        .padding(.horizontal, SageSpacing.gutterSM)
+                        .padding(.vertical, SageSpacing.gutterXS)
+                } else {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(displayedSources) { summary in
+                            let isSelected = vm.filter.selectedSourceIDs.contains(summary.id)
+                            SidebarSourceRow(
+                                summary: summary,
+                                isSelected: isSelected,
+                                actionsHelp: L10n.Sidebar.sourceActionsHelp(language: language),
+                                onSelect: {
+                                    handleSourceClick(
+                                        summary.id,
+                                        orderedSourceIDs: displayedSources.map(\.id)
+                                    )
+                                },
+                                menuContent: {
+                                    sourceContextMenu(for: summary)
+                                }
+                            )
+                            .id(SidebarSelectionItem.source(summary.id))
+                            .contextMenu {
+                                switch SidebarSourceClickResolver.contextMenuTarget(
+                                    forClickedSource: summary,
+                                    activeFilter: vm.filter,
+                                    allSources: vm.sources
+                                ) {
+                                case .single(let singleSummary):
+                                    sourceContextMenu(for: singleSummary)
+                                case .multiple(let selectedSummaries):
+                                    multiSourceContextMenu(for: selectedSummaries)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var tagsSection: some View {
+        let displayedTags = vm.filteredTagsForSidebar
+
+        return VStack(alignment: .leading, spacing: SageSpacing.gutterXS) {
+            SidebarSectionDisclosureButton(
+                title: L10n.Sidebar.tagsSection(language: language),
+                count: displayedTags.count,
+                isExpanded: $isTagsExpanded
+            )
+
+            if isTagsExpanded {
+                if vm.tags.isEmpty || displayedTags.isEmpty {
+                    Text(L10n.Sidebar.emptyTags(language: language))
+                        .sageText(.bodySm, color: SageColors.onSurfaceVariant)
+                        .padding(.horizontal, SageSpacing.gutterSM)
+                        .padding(.vertical, SageSpacing.gutterXS)
+                } else {
+                    SageFlowLayout(
+                        horizontalSpacing: SageSpacing.gutterXS,
+                        verticalSpacing: SageSpacing.gutterXS
+                    ) {
+                        ForEach(displayedTags) { summary in
+                            let isSelected = vm.filter == .tag(summary.id)
+                            SageTagChip(
+                                name: summary.tag.name,
+                                count: summary.highlightCount,
+                                isSelected: isSelected,
+                                onTap: {
+                                    vm.filter = isSelected ? .all : .tag(summary.id)
+                                    anchorSourceID = nil
+                                }
+                            )
+                        }
+                    }
+                    .padding(.horizontal, SageSpacing.gutterXS)
+                }
+            }
+        }
+    }
+
+    private var footerBar: some View {
+        VStack(spacing: 0) {
+            Rectangle()
+                .fill(SageColors.outlineVariant)
+                .frame(height: SageBorder.hairline)
+
+            HStack(spacing: SageSpacing.gutterSM) {
+                Text(
+                    L10n.Sidebar.footerCaptureShortcut(
+                        captureShortcutText,
+                        language: language
+                    )
+                )
+                .sageText(.monoSm, color: SageColors.onSurfaceVariant, tabularNums: true)
+                .lineLimit(1)
+
+                Spacer(minLength: SageSpacing.gutterSM)
+
+                Button {
+                    NSApp?.activate(ignoringOtherApps: true)
+                    openSettings()
+                } label: {
+                    HStack(spacing: SageSpacing.gutterXS) {
+                        Image(systemName: "gearshape")
+                            .font(.system(size: 13, weight: .medium))
+                        Text("⌘,")
+                            .sageText(.monoSm, tabularNums: true)
+                    }
+                    .foregroundStyle(
+                        isSettingsHovered ? SageColors.onSurface : SageColors.onSurfaceVariant
+                    )
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 2)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { hovering in
+                    withAnimation(SageMotion.stateChange) {
+                        isSettingsHovered = hovering
+                    }
+                }
+                .help(Text(verbatim: "\(L10n.MenuBar.settings(language: language)) (⌘,)"))
+                .accessibilityLabel(Text(verbatim: L10n.MenuBar.settings(language: language)))
+            }
+            .padding(.horizontal, SageSpacing.gutterMD)
+            .padding(.vertical, SageSpacing.gutterSM)
+            .background(SageColors.surfaceContainerLow)
+        }
+    }
+
+    // MARK: - Interaction & Scroll Sync
+
+    private func handleSourceClick(_ sourceID: UUID, orderedSourceIDs: [UUID]) {
+        let result = SidebarSourceClickResolver.nextFilter(
+            current: vm.filter,
+            clickedSourceID: sourceID,
+            orderedSourceIDs: orderedSourceIDs,
+            modifiers: NSEvent.modifierFlags,
+            anchorSourceID: anchorSourceID
+        )
+        vm.filter = result.filter
+        anchorSourceID = result.anchorSourceID
+    }
+
+    private func syncAnchorWithFilter(_ filter: HighlightFilter) {
+        let selectedIDs = filter.selectedSourceIDs
+        if selectedIDs.isEmpty {
+            anchorSourceID = nil
+        } else if selectedIDs.count == 1, let onlyID = selectedIDs.first {
+            anchorSourceID = onlyID
+        } else if let anchor = anchorSourceID, !selectedIDs.contains(anchor) {
+            anchorSourceID = vm.sources.first(where: { selectedIDs.contains($0.id) })?.id
+        }
+    }
 
     private func handlePendingSidebarScrollIfNeeded(using scrollProxy: ScrollViewProxy) {
         guard let request = vm.sidebarScrollRequest else { return }
         vm.consumeSidebarScrollRequest(id: request.id)
         guard vm.sources.contains(where: { $0.id == request.sourceID }) else { return }
+
+        if !isSourcesExpanded {
+            isSourcesExpanded = true
+        }
+        if !vm.filteredSourcesForSidebar.contains(where: { $0.id == request.sourceID }) {
+            vm.sidebarSearchQuery = ""
+        }
+
         DispatchQueue.main.async {
             scrollProxy.scrollTo(SidebarSelectionItem.source(request.sourceID), anchor: .center)
         }
     }
 
-    // MARK: - Rows & Menus
-
-    private func sidebarRow(title: String, systemImage: String, count: Int) -> some View {
-        HStack(spacing: 6) {
-            Label {
-                Text(title)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            } icon: {
-                Image(systemName: systemImage)
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer(minLength: 4)
-
-            countBadge(count)
-        }
-    }
-
-    private func countBadge(_ count: Int) -> some View {
-        Text("\(count)")
-            .font(.system(size: 11, weight: .medium, design: .rounded))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 1)
-            .background(Color.primary.opacity(0.07), in: Capsule())
-    }
+    // MARK: - Context Menus
 
     @ViewBuilder
     private func sourceContextMenu(for summary: SourceSummary) -> some View {
@@ -267,6 +594,222 @@ public struct SidebarView: View {
     }
 }
 
+// MARK: - Sidebar Subcomponents
+
+private struct SidebarNavRow: View {
+    let title: String
+    let systemImage: String
+    let count: Int
+    let isSelected: Bool
+    let action: () -> Void
+
+    @State private var isHovered: Bool = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: SageRadius.defaultRadius, style: .continuous)
+
+        Button(action: action) {
+            HStack(spacing: SageSpacing.gutterSM) {
+                HStack(spacing: SageSpacing.gutterSM) {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(
+                            isSelected ? SageColors.onPrimary : SageColors.onSurfaceVariant
+                        )
+                        .frame(width: 16)
+
+                    Text(title)
+                        .sageText(
+                            .labelMd,
+                            color: isSelected ? SageColors.onPrimary : SageColors.onSurface
+                        )
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+
+                Spacer(minLength: SageSpacing.gutterXS)
+
+                if isSelected {
+                    Text("\(count)")
+                        .sageText(
+                            .monoSm,
+                            color: SageColors.onPrimary.opacity(0.85),
+                            tabularNums: true
+                        )
+                        .fixedSize()
+                } else {
+                    Text("\(count)")
+                        .sageText(.monoSm, color: SageColors.onSurfaceVariant, tabularNums: true)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(SageColors.surfaceContainer))
+                        .fixedSize()
+                }
+            }
+            .padding(.horizontal, SageSpacing.gutterSM)
+            .padding(.vertical, SageSpacing.gutterXS)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(shape.fill(backgroundColor))
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(SageMotion.stateChange) {
+                isHovered = hovering
+            }
+        }
+    }
+
+    private var backgroundColor: Color {
+        if isSelected {
+            return SageColors.primary
+        }
+        return isHovered ? SageColors.surfaceContainer : .clear
+    }
+}
+
+private struct SidebarSectionDisclosureButton: View {
+    let title: String
+    let count: Int
+    @Binding var isExpanded: Bool
+
+    @State private var isHovered: Bool = false
+
+    var body: some View {
+        Button {
+            withAnimation(SageMotion.stateChange) {
+                isExpanded.toggle()
+            }
+        } label: {
+            HStack(spacing: SageSpacing.gutterXS) {
+                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .frame(width: 12)
+
+                Text(title)
+                    .sageText(.labelSm)
+                    .textCase(.uppercase)
+
+                Text("\(count)")
+                    .sageText(.monoSm, tabularNums: true)
+
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(isHovered ? SageColors.onSurface : SageColors.onSurfaceVariant)
+            .padding(.horizontal, SageSpacing.gutterSM)
+            .padding(.vertical, 2)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(SageMotion.stateChange) {
+                isHovered = hovering
+            }
+        }
+    }
+}
+
+private struct SidebarSourceRow<MenuContent: View>: View {
+    let summary: SourceSummary
+    let isSelected: Bool
+    let actionsHelp: String
+    let onSelect: () -> Void
+    private let menuContent: () -> MenuContent
+
+    @State private var isHovered: Bool = false
+
+    init(
+        summary: SourceSummary,
+        isSelected: Bool,
+        actionsHelp: String,
+        onSelect: @escaping () -> Void,
+        @ViewBuilder menuContent: @escaping () -> MenuContent
+    ) {
+        self.summary = summary
+        self.isSelected = isSelected
+        self.actionsHelp = actionsHelp
+        self.onSelect = onSelect
+        self.menuContent = menuContent
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: SageRadius.defaultRadius, style: .continuous)
+
+        HStack(spacing: SageSpacing.gutterXS) {
+            Button(action: onSelect) {
+                HStack(spacing: SageSpacing.gutterSM) {
+                    Image(systemName: summary.source.kind.sidebarSymbolName)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(
+                            isSelected ? SageColors.onPrimary : SageColors.onSurfaceVariant
+                        )
+                        .frame(width: 16)
+
+                    Text(summary.source.title)
+                        .sageText(
+                            .bodySm,
+                            color: isSelected ? SageColors.onPrimary : SageColors.onSurface
+                        )
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    Spacer(minLength: SageSpacing.gutterXS)
+
+                    Text("\(summary.highlightCount)")
+                        .sageText(
+                            .monoSm,
+                            color: isSelected
+                                ? SageColors.onPrimary.opacity(0.85)
+                                : SageColors.onSurfaceVariant,
+                            tabularNums: true
+                        )
+                        .fixedSize()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Menu {
+                menuContent()
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(
+                        isSelected
+                            ? SageColors.onPrimary.opacity(0.9)
+                            : SageColors.onSurfaceVariant
+                    )
+                    .frame(width: 20, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .opacity(isHovered ? 1 : 0)
+            .allowsHitTesting(isHovered)
+            .help(Text(verbatim: actionsHelp))
+            .accessibilityLabel(Text(verbatim: actionsHelp))
+        }
+        .padding(.horizontal, SageSpacing.gutterSM)
+        .padding(.vertical, SageSpacing.gutterXS)
+        .background(shape.fill(backgroundColor))
+        .contentShape(shape)
+        .onHover { hovering in
+            withAnimation(SageMotion.stateChange) {
+                isHovered = hovering
+            }
+        }
+    }
+
+    private var backgroundColor: Color {
+        if isSelected {
+            return SageColors.primary
+        }
+        return isHovered ? SageColors.surfaceContainer : .clear
+    }
+}
+
 private struct BatchMergeContext: Identifiable {
     let id = UUID()
     let sources: [SourceSummary]
@@ -274,58 +817,108 @@ private struct BatchMergeContext: Identifiable {
 
 // MARK: - Source Management Sheets
 
-private struct RenameSourceSheet: View {
+internal struct RenameSourceSheet: View {
     let originalTitle: String
+    let highlightCount: Int
     @Binding var titleDraft: String
     let onCancel: () -> Void
     let onConfirm: () -> Void
+
     @Environment(\.appLanguage) private var language
+    @FocusState private var isTitleFieldFocused: Bool
 
     private var canSave: Bool {
         !titleDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(L10n.Sidebar.renameSheetTitle(language: language))
-                .font(.headline)
+        let fieldShape = RoundedRectangle(cornerRadius: SageRadius.md, style: .continuous)
 
-            TextField(L10n.Sidebar.sourceTitlePlaceholder(language: language), text: $titleDraft)
-                .textFieldStyle(.roundedBorder)
+        VStack(alignment: .leading, spacing: SageSpacing.gutterLG) {
+            VStack(alignment: .leading, spacing: SageSpacing.gutterXS) {
+                Text(L10n.Sidebar.renameSheetTitle(language: language))
+                    .sageText(.titleMd, color: SageColors.onSurface)
+
+                Text(L10n.Sidebar.renameSubtitle(highlightCount, language: language))
+                    .sageText(.bodySm, color: SageColors.onSurfaceVariant)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            VStack(alignment: .leading, spacing: SageSpacing.gutterXS) {
+                Text(L10n.Sidebar.sourceTitlePlaceholder(language: language))
+                    .sageText(.labelSm, color: SageColors.onSurfaceVariant)
+                    .textCase(.uppercase)
+
+                TextField(
+                    L10n.Sidebar.sourceTitlePlaceholder(language: language),
+                    text: $titleDraft
+                )
+                .textFieldStyle(.plain)
+                .sageText(.bodyMd, color: SageColors.onSurface)
+                .focused($isTitleFieldFocused)
                 .onSubmit {
                     if canSave {
                         onConfirm()
                     }
                 }
+                .padding(.horizontal, SageSpacing.gutterMD)
+                .padding(.vertical, SageSpacing.gutterSM)
+                .background(
+                    fieldShape.fill(
+                        isTitleFieldFocused
+                            ? SageColors.surfaceContainerLowest
+                            : SageColors.surfaceContainerLow
+                    )
+                )
+                .overlay(
+                    fieldShape.strokeBorder(
+                        isTitleFieldFocused ? SageColors.primary : SageColors.outlineVariant,
+                        lineWidth: SageBorder.hairline
+                    )
+                )
+                .animation(SageMotion.stateChange, value: isTitleFieldFocused)
+            }
 
-            HStack {
-                Spacer()
-                Button(L10n.App.cancel(language: language), action: onCancel)
-                    .keyboardShortcut(.cancelAction)
-                Button(L10n.App.save(language: language), action: onConfirm)
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!canSave)
+            VStack(spacing: SageSpacing.gutterMD) {
+                Rectangle()
+                    .fill(SageColors.outlineVariant)
+                    .frame(height: SageBorder.hairline)
+
+                HStack(spacing: SageSpacing.gutterSM) {
+                    Spacer()
+
+                    Button(L10n.App.cancel(language: language), action: onCancel)
+                        .buttonStyle(SageSecondaryButtonStyle())
+                        .keyboardShortcut(.cancelAction)
+
+                    Button(L10n.App.save(language: language), action: onConfirm)
+                        .buttonStyle(SagePrimaryButtonStyle())
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(!canSave)
+                }
             }
         }
         .padding(20)
-        .frame(width: 380)
+        .frame(width: 400)
+        .background(SageColors.surface)
     }
 }
 
-private struct MergeSourceSheet: View {
+internal struct MergeSourceSheet: View {
     let source: SourceSummary
     let candidates: [SourceSummary]
     @Binding var selectedTargetID: UUID?
     let onCancel: () -> Void
     let onConfirm: (UUID) -> Void
+
     @Environment(\.appLanguage) private var language
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: SageSpacing.gutterLG) {
+            VStack(alignment: .leading, spacing: SageSpacing.gutterXS) {
                 Text(L10n.Sidebar.mergeSingleSheetTitle(language: language))
-                    .font(.headline)
+                    .sageText(.titleMd, color: SageColors.onSurface)
+
                 Text(
                     L10n.Sidebar.mergeSingleSubtitle(
                         sourceTitle: source.source.title,
@@ -333,51 +926,50 @@ private struct MergeSourceSheet: View {
                         language: language
                     )
                 )
-                .font(.callout)
-                .foregroundStyle(.secondary)
+                .sageText(.bodySm, color: SageColors.onSurfaceVariant)
+                .fixedSize(horizontal: false, vertical: true)
             }
 
-            List(candidates, selection: $selectedTargetID) { candidate in
-                HStack(spacing: 8) {
-                    Image(systemName: candidate.source.kind.sidebarSymbolName)
-                        .foregroundStyle(.secondary)
-                    Text(candidate.source.title)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+            MergeCandidateListView(
+                candidates: candidates,
+                selectedTargetID: $selectedTargetID
+            )
+
+            VStack(spacing: SageSpacing.gutterMD) {
+                Rectangle()
+                    .fill(SageColors.outlineVariant)
+                    .frame(height: SageBorder.hairline)
+
+                HStack(spacing: SageSpacing.gutterSM) {
                     Spacer()
-                    Text(L10n.Sidebar.candidateHighlightCount(candidate.highlightCount, language: language))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .tag(candidate.id)
-            }
-            .listStyle(.bordered(alternatesRowBackgrounds: true))
-            .frame(height: 200)
 
-            HStack {
-                Spacer()
-                Button(L10n.App.cancel(language: language), action: onCancel)
-                    .keyboardShortcut(.cancelAction)
-                Button(L10n.App.merge(language: language)) {
-                    if let targetID = selectedTargetID {
-                        onConfirm(targetID)
+                    Button(L10n.App.cancel(language: language), action: onCancel)
+                        .buttonStyle(SageSecondaryButtonStyle())
+                        .keyboardShortcut(.cancelAction)
+
+                    Button(L10n.App.merge(language: language)) {
+                        if let targetID = selectedTargetID {
+                            onConfirm(targetID)
+                        }
                     }
+                    .buttonStyle(SagePrimaryButtonStyle())
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(selectedTargetID == nil)
                 }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-                .disabled(selectedTargetID == nil)
             }
         }
         .padding(20)
-        .frame(width: 440)
+        .frame(width: 460)
+        .background(SageColors.surface)
     }
 }
 
-private struct MergeMultipleSourcesSheet: View {
+internal struct MergeMultipleSourcesSheet: View {
     let sources: [SourceSummary]
     @Binding var selectedTargetID: UUID?
     let onCancel: () -> Void
     let onConfirm: (UUID) -> Void
+
     @Environment(\.appLanguage) private var language
 
     private var validSelectedTargetID: UUID? {
@@ -401,47 +993,143 @@ private struct MergeMultipleSourcesSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: SageSpacing.gutterLG) {
+            VStack(alignment: .leading, spacing: SageSpacing.gutterXS) {
                 Text(L10n.Sidebar.mergeMultipleSheetTitle(language: language))
-                    .font(.headline)
+                    .sageText(.titleMd, color: SageColors.onSurface)
+
                 Text(subtitleText)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .sageText(.bodySm, color: SageColors.onSurfaceVariant)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
-            List(sources, selection: $selectedTargetID) { candidate in
-                HStack(spacing: 8) {
-                    Image(systemName: candidate.source.kind.sidebarSymbolName)
-                        .foregroundStyle(.secondary)
-                    Text(candidate.source.title)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+            MergeCandidateListView(
+                candidates: sources,
+                selectedTargetID: $selectedTargetID
+            )
+
+            VStack(spacing: SageSpacing.gutterMD) {
+                Rectangle()
+                    .fill(SageColors.outlineVariant)
+                    .frame(height: SageBorder.hairline)
+
+                HStack(spacing: SageSpacing.gutterSM) {
                     Spacer()
-                    Text(L10n.Sidebar.candidateHighlightCount(candidate.highlightCount, language: language))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .tag(candidate.id)
-            }
-            .listStyle(.bordered(alternatesRowBackgrounds: true))
-            .frame(height: 200)
 
-            HStack {
-                Spacer()
-                Button(L10n.App.cancel(language: language), action: onCancel)
-                    .keyboardShortcut(.cancelAction)
-                Button(L10n.App.merge(language: language)) {
-                    if let targetID = validSelectedTargetID {
-                        onConfirm(targetID)
+                    Button(L10n.App.cancel(language: language), action: onCancel)
+                        .buttonStyle(SageSecondaryButtonStyle())
+                        .keyboardShortcut(.cancelAction)
+
+                    Button(L10n.App.merge(language: language)) {
+                        if let targetID = validSelectedTargetID {
+                            onConfirm(targetID)
+                        }
                     }
+                    .buttonStyle(SagePrimaryButtonStyle())
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(validSelectedTargetID == nil)
                 }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-                .disabled(validSelectedTargetID == nil)
             }
         }
         .padding(20)
-        .frame(width: 440)
+        .frame(width: 460)
+        .background(SageColors.surface)
+    }
+}
+
+private struct MergeCandidateListView: View {
+    let candidates: [SourceSummary]
+    @Binding var selectedTargetID: UUID?
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: SageRadius.md, style: .continuous)
+
+        ScrollView {
+            VStack(spacing: 0) {
+                ForEach(Array(candidates.enumerated()), id: \.element.id) { index, candidate in
+                    if index > 0 {
+                        Rectangle()
+                            .fill(SageColors.outlineVariant)
+                            .frame(height: SageBorder.hairline)
+                    }
+
+                    MergeCandidateRow(
+                        candidate: candidate,
+                        isSelected: selectedTargetID == candidate.id
+                    ) {
+                        selectedTargetID = candidate.id
+                    }
+                }
+            }
+        }
+        .frame(maxHeight: 220)
+        .fixedSize(horizontal: false, vertical: candidates.count <= 5)
+        .background(shape.fill(SageColors.surfaceContainerLowest))
+        .clipShape(shape)
+        .overlay(
+            shape.strokeBorder(SageColors.outlineVariant, lineWidth: SageBorder.hairline)
+        )
+    }
+}
+
+private struct MergeCandidateRow: View {
+    let candidate: SourceSummary
+    let isSelected: Bool
+    let action: () -> Void
+
+    @Environment(\.appLanguage) private var language
+    @State private var isHovered: Bool = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: SageSpacing.gutterMD) {
+                HStack(spacing: SageSpacing.gutterSM) {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(
+                            isSelected ? SageColors.primary : SageColors.onSurfaceVariant
+                        )
+
+                    Image(systemName: candidate.source.kind.sidebarSymbolName)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(SageColors.onSurfaceVariant)
+                        .frame(width: 16)
+
+                    Text(candidate.source.title)
+                        .sageText(.bodyMd, color: SageColors.onSurface)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+
+                Spacer(minLength: SageSpacing.gutterSM)
+
+                Text(
+                    L10n.Sidebar.candidateHighlightCount(
+                        candidate.highlightCount,
+                        language: language
+                    )
+                )
+                .sageText(.monoSm, color: SageColors.onSurfaceVariant, tabularNums: true)
+                .fixedSize()
+            }
+            .padding(.horizontal, SageSpacing.gutterMD)
+            .padding(.vertical, SageSpacing.gutterSM)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(backgroundColor)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(SageMotion.stateChange) {
+                isHovered = hovering
+            }
+        }
+    }
+
+    private var backgroundColor: Color {
+        if isSelected {
+            return SageColors.surfaceContainerLow
+        }
+        return isHovered ? SageColors.surfaceContainerLow.opacity(0.6) : SageColors.surfaceContainerLowest
     }
 }

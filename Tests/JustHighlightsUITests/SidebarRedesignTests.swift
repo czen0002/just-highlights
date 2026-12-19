@@ -1,0 +1,557 @@
+import AppKit
+import AppLocalization
+import CoreModel
+import Foundation
+import KeyboardShortcuts
+import Storage
+import SwiftUI
+import Testing
+@testable import JustHighlightsUI
+
+@Suite("Sidebar Sage Archive Redesign & Source Sheets", .serialized)
+@MainActor
+struct SidebarRedesignTests {
+    // MARK: - SidebarSourceClickResolver
+
+    @Test("Plain click selects clicked source and sets anchor across all prior filter states")
+    func plainClickSelectsSingleSourceAndSetsAnchor() {
+        let a = UUID()
+        let b = UUID()
+        let c = UUID()
+        let t = UUID()
+        let ordered = [a, b, c]
+
+        for prior in [HighlightFilter.all, .unannotated, .tag(t), .source(a), .sources([a, c])] {
+            let result = SidebarSourceClickResolver.nextFilter(
+                current: prior,
+                clickedSourceID: b,
+                orderedSourceIDs: ordered,
+                modifiers: [],
+                anchorSourceID: a
+            )
+            #expect(result.filter == .source(b))
+            #expect(result.anchorSourceID == b)
+        }
+    }
+
+    @Test("Command-click toggles sources in and out of multi-source selection and updates anchor")
+    func commandClickTogglesSourcesAndNormalizesSingleOrEmpty() {
+        let a = UUID()
+        let b = UUID()
+        let c = UUID()
+        let t = UUID()
+        let ordered = [a, b, c]
+
+        // From non-source filters (.all, .unannotated, .tag) -> selects clicked single source
+        for prior in [HighlightFilter.all, .unannotated, .tag(t)] {
+            let result = SidebarSourceClickResolver.nextFilter(
+                current: prior,
+                clickedSourceID: a,
+                orderedSourceIDs: ordered,
+                modifiers: [.command],
+                anchorSourceID: nil
+            )
+            #expect(result.filter == .source(a))
+            #expect(result.anchorSourceID == a)
+        }
+
+        // From .source(a) + Cmd-click b -> .sources([a, b])
+        let addB = SidebarSourceClickResolver.nextFilter(
+            current: .source(a),
+            clickedSourceID: b,
+            orderedSourceIDs: ordered,
+            modifiers: [.command],
+            anchorSourceID: a
+        )
+        #expect(addB.filter == .sources([a, b]))
+        #expect(addB.anchorSourceID == b)
+
+        // From .sources([a, b]) + Cmd-click c -> .sources([a, b, c])
+        let addC = SidebarSourceClickResolver.nextFilter(
+            current: addB.filter,
+            clickedSourceID: c,
+            orderedSourceIDs: ordered,
+            modifiers: [.command],
+            anchorSourceID: addB.anchorSourceID
+        )
+        #expect(addC.filter == .sources([a, b, c]))
+        #expect(addC.anchorSourceID == c)
+
+        // Toggle off non-anchor (b) -> keeps anchor c
+        let removeB = SidebarSourceClickResolver.nextFilter(
+            current: addC.filter,
+            clickedSourceID: b,
+            orderedSourceIDs: ordered,
+            modifiers: [.command],
+            anchorSourceID: addC.anchorSourceID
+        )
+        #expect(removeB.filter == .sources([a, c]))
+        #expect(removeB.anchorSourceID == c)
+
+        // Toggle off anchor (c) when one source remains -> collapses to .source(a) and updates anchor to a
+        let removeC = SidebarSourceClickResolver.nextFilter(
+            current: removeB.filter,
+            clickedSourceID: c,
+            orderedSourceIDs: ordered,
+            modifiers: [.command],
+            anchorSourceID: removeB.anchorSourceID
+        )
+        #expect(removeC.filter == .source(a))
+        #expect(removeC.anchorSourceID == a)
+
+        // Toggle off sole remaining source (a) -> falls back to .all and clears anchor
+        let removeLast = SidebarSourceClickResolver.nextFilter(
+            current: removeC.filter,
+            clickedSourceID: a,
+            orderedSourceIDs: ordered,
+            modifiers: [.command],
+            anchorSourceID: removeC.anchorSourceID
+        )
+        #expect(removeLast.filter == .all)
+        #expect(removeLast.anchorSourceID == nil)
+    }
+
+    @Test("Shift-click selects contiguous forward or reverse range and falls back cleanly when anchor is missing")
+    func shiftClickSelectsContiguousRangeAndHandlesEdgeCases() {
+        let a = UUID()
+        let b = UUID()
+        let c = UUID()
+        let d = UUID()
+        let missing = UUID()
+        let ordered = [a, b, c, d]
+
+        // Forward range: a -> c
+        let forward = SidebarSourceClickResolver.nextFilter(
+            current: .source(a),
+            clickedSourceID: c,
+            orderedSourceIDs: ordered,
+            modifiers: [.shift],
+            anchorSourceID: a
+        )
+        #expect(forward.filter == .sources([a, b, c]))
+        #expect(forward.anchorSourceID == a)
+
+        // Reverse range: d -> b
+        let reverse = SidebarSourceClickResolver.nextFilter(
+            current: .source(d),
+            clickedSourceID: b,
+            orderedSourceIDs: ordered,
+            modifiers: [.shift],
+            anchorSourceID: d
+        )
+        #expect(reverse.filter == .sources([b, c, d]))
+        #expect(reverse.anchorSourceID == d)
+
+        // Same anchor and clicked -> single .source(b)
+        let same = SidebarSourceClickResolver.nextFilter(
+            current: .sources([a, b, c]),
+            clickedSourceID: b,
+            orderedSourceIDs: ordered,
+            modifiers: [.shift],
+            anchorSourceID: b
+        )
+        #expect(same.filter == .source(b))
+        #expect(same.anchorSourceID == b)
+
+        // Nil anchor -> fallback to single selection
+        let nilAnchor = SidebarSourceClickResolver.nextFilter(
+            current: .all,
+            clickedSourceID: c,
+            orderedSourceIDs: ordered,
+            modifiers: [.shift],
+            anchorSourceID: nil
+        )
+        #expect(nilAnchor.filter == .source(c))
+        #expect(nilAnchor.anchorSourceID == c)
+
+        // Stale anchor not in orderedSourceIDs -> fallback to single selection
+        let staleAnchor = SidebarSourceClickResolver.nextFilter(
+            current: .source(missing),
+            clickedSourceID: b,
+            orderedSourceIDs: ordered,
+            modifiers: [.shift],
+            anchorSourceID: missing
+        )
+        #expect(staleAnchor.filter == .source(b))
+        #expect(staleAnchor.anchorSourceID == b)
+    }
+
+    @Test("Context menu target preserves multi-source selection when right-clicking a selected source")
+    func contextMenuTargetPreservesMultiSelectAndRoutesSingleOtherwise() {
+        let sA = makeSummary(title: "Alpha", count: 2)
+        let sB = makeSummary(title: "Beta", count: 4)
+        let sC = makeSummary(title: "Gamma", count: 1)
+        let all = [sA, sB, sC]
+
+        // Right-clicking A while {A, B} selected -> multi-source menu for [A, B]
+        let multiTarget = SidebarSourceClickResolver.contextMenuTarget(
+            forClickedSource: sA,
+            activeFilter: .sources([sA.id, sB.id]),
+            allSources: all
+        )
+        #expect(multiTarget == .multiple([sA, sB]))
+
+        // Right-clicking unselected C while {A, B} selected -> single menu for C
+        let unselectedTarget = SidebarSourceClickResolver.contextMenuTarget(
+            forClickedSource: sC,
+            activeFilter: .sources([sA.id, sB.id]),
+            allSources: all
+        )
+        #expect(unselectedTarget == .single(sC))
+
+        // Right-clicking single selected A -> single menu for A
+        let singleTarget = SidebarSourceClickResolver.contextMenuTarget(
+            forClickedSource: sA,
+            activeFilter: .source(sA.id),
+            allSources: all
+        )
+        #expect(singleTarget == .single(sA))
+
+        // Right-clicking when .all active -> single menu for B
+        let allFilterTarget = SidebarSourceClickResolver.contextMenuTarget(
+            forClickedSource: sB,
+            activeFilter: .all,
+            allSources: all
+        )
+        #expect(allFilterTarget == .single(sB))
+    }
+
+    // MARK: - Dynamic Capture Shortcut Display
+
+    @Test("Sidebar footer capture shortcut formats custom KeyboardShortcuts.Shortcut and falls back to ⌥⇧H when nil")
+    func footerCaptureShortcutDisplayResolvesAndFallsBack() {
+        #expect(SidebarView.resolvedCaptureShortcutDisplay(shortcut: nil) == "⌥⇧H")
+
+        let custom = KeyboardShortcuts.Shortcut(.k, modifiers: [.command, .shift])
+        #expect(SidebarView.resolvedCaptureShortcutDisplay(shortcut: custom) == custom.description)
+        #expect(!SidebarView.resolvedCaptureShortcutDisplay(shortcut: custom).isEmpty)
+    }
+
+    // MARK: - Hosted SidebarView Rendering & Localization
+
+    @Test("SidebarView renders brand identity, localized sections, footer shortcut, and empty-filter feedback across en, zh-Hans, and zh-Hant")
+    func sidebarViewRendersLocalizedSectionsBrandAndEmptyFilterState() throws {
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let sourceA = CapturedSource(
+            kind: .web,
+            title: "Tools for Thought & Quiet Margins",
+            url: "https://example.com/tools",
+            filePath: nil,
+            appName: "Safari",
+            appBundleID: "com.apple.Safari",
+            canonicalKey: "web:https://example.com/tools"
+        )
+        let sourceB = CapturedSource(
+            kind: .pdf,
+            title: "Elements of Typographic Style",
+            url: nil,
+            filePath: "/books/elements.pdf",
+            appName: "Preview",
+            appBundleID: "com.apple.Preview",
+            canonicalKey: "file:/books/elements.pdf"
+        )
+        _ = try repo.saveCaptured(
+            CapturedPayload(quote: "Quote A", source: sourceA, capturedAt: Date(timeIntervalSince1970: 100)),
+            note: "",
+            tagNames: ["workflow"]
+        )
+        _ = try repo.saveCaptured(
+            CapturedPayload(quote: "Quote B", source: sourceB, capturedAt: Date(timeIntervalSince1970: 200)),
+            note: "Annotated note",
+            tagNames: ["typography"]
+        )
+
+        let vm = LibraryViewModel(repository: repo)
+        vm.reload()
+
+        let expectedShortcut = SidebarView.resolvedCaptureShortcutDisplay()
+
+        for lang in [ResolvedLanguage.en, .zhHans, .zhHant] {
+            vm.sidebarSearchQuery = ""
+
+            let sidebar = SidebarView(vm: vm)
+            let window = makeHostedWindow(
+                rootView: sidebar
+                    .frame(width: MainWindowLayout.sidebarWidth, height: 720)
+                    .environment(\.appLanguage, lang),
+                size: NSSize(width: MainWindowLayout.sidebarWidth, height: 720)
+            )
+            defer { window.close() }
+
+            let renderedStrings = collectSwiftUITextStrings(for: sidebar, language: lang)
+                .union(collectSwiftUITextStrings(for: sidebar.scrollBodyContent, language: lang))
+
+            #expect(renderedStrings.contains("JustHighlights"))
+            #expect(!renderedStrings.contains("just-highlights"))
+            #expect(renderedStrings.contains(L10n.Sidebar.librarySection(language: lang)))
+            #expect(renderedStrings.contains(L10n.Sidebar.sourcesSection(language: lang)))
+            #expect(renderedStrings.contains(L10n.Sidebar.tagsSection(language: lang)))
+            #expect(renderedStrings.contains(L10n.Sidebar.allHighlights(language: lang)))
+            #expect(renderedStrings.contains(L10n.Sidebar.unannotated(language: lang)))
+            #expect(renderedStrings.contains(L10n.Sidebar.footerCaptureShortcut(expectedShortcut, language: lang)))
+            #expect(renderedStrings.contains("⌘,"))
+            #expect(renderedStrings.contains("Tools for Thought & Quiet Margins"))
+            #expect(renderedStrings.contains("#workflow"))
+
+            // Non-matching filter query shows muted empty-filter feedback instead of a blank void
+            vm.sidebarSearchQuery = "zzz-no-matching-item"
+            renderWindow(window)
+            let filteredStrings = collectSwiftUITextStrings(for: sidebar.scrollBodyContent, language: lang)
+            #expect(filteredStrings.contains(L10n.Sidebar.emptySources(language: lang)))
+            #expect(filteredStrings.contains(L10n.Sidebar.emptyTags(language: lang)))
+        }
+    }
+
+    // MARK: - Source Management Sheets
+
+    @Test("RenameSourceSheet renders localized heading, singular/plural highlight subtitle, and buttons across all languages")
+    func renameSourceSheetRendersLocalizedSubtitleAcrossLanguages() {
+        for lang in [ResolvedLanguage.en, .zhHans, .zhHant] {
+            for count in [1, 3] {
+                let sheet = RenameSourceSheet(
+                    originalTitle: "Tools for Thought",
+                    highlightCount: count,
+                    titleDraft: .constant("Tools for Thought"),
+                    onCancel: {},
+                    onConfirm: {}
+                )
+
+                let window = makeHostedWindow(
+                    rootView: sheet.environment(\.appLanguage, lang),
+                    size: NSSize(width: 420, height: 260)
+                )
+                defer { window.close() }
+
+                let strings = collectSwiftUITextStrings(for: sheet, language: lang)
+                #expect(strings.contains(L10n.Sidebar.renameSheetTitle(language: lang)))
+                #expect(strings.contains(L10n.Sidebar.renameSubtitle(count, language: lang)))
+                #expect(strings.contains(L10n.App.cancel(language: lang)))
+                #expect(strings.contains(L10n.App.save(language: lang)))
+            }
+        }
+    }
+
+    @Test("MergeSourceSheet and MergeMultipleSourcesSheet render localized headers, subtitles, and candidate rows across all languages")
+    func mergeSourceSheetsRenderLocalizedContentAcrossLanguages() {
+        let sourceA = makeSummary(title: "Tools for Thought & Quiet Margins", count: 8)
+        let sourceB = makeSummary(title: "The Elements of Typographic Style", count: 4)
+        let sourceC = makeSummary(title: "How to Take Smart Notes", count: 1)
+
+        for lang in [ResolvedLanguage.en, .zhHans, .zhHant] {
+            // Single source merge sheet
+            let singleSheet = MergeSourceSheet(
+                source: sourceA,
+                candidates: [sourceB, sourceC],
+                selectedTargetID: .constant(sourceB.id),
+                onCancel: {},
+                onConfirm: { _ in }
+            )
+            let singleWindow = makeHostedWindow(
+                rootView: singleSheet.environment(\.appLanguage, lang),
+                size: NSSize(width: 480, height: 380)
+            )
+            defer { singleWindow.close() }
+
+            let singleStrings = collectSwiftUITextStrings(for: singleSheet, language: lang)
+            #expect(singleStrings.contains(L10n.Sidebar.mergeSingleSheetTitle(language: lang)))
+            #expect(
+                singleStrings.contains(
+                    L10n.Sidebar.mergeSingleSubtitle(
+                        sourceTitle: sourceA.source.title,
+                        highlightCount: sourceA.highlightCount,
+                        language: lang
+                    )
+                )
+            )
+            #expect(singleStrings.contains(sourceB.source.title))
+            #expect(singleStrings.contains(L10n.Sidebar.candidateHighlightCount(sourceB.highlightCount, language: lang)))
+            #expect(singleStrings.contains(L10n.App.cancel(language: lang)))
+            #expect(singleStrings.contains(L10n.App.merge(language: lang)))
+
+            // Multiple sources merge sheet (selected target)
+            let multiSelectedSheet = MergeMultipleSourcesSheet(
+                sources: [sourceA, sourceB, sourceC],
+                selectedTargetID: .constant(sourceA.id),
+                onCancel: {},
+                onConfirm: { _ in }
+            )
+            let multiWindow = makeHostedWindow(
+                rootView: multiSelectedSheet.environment(\.appLanguage, lang),
+                size: NSSize(width: 480, height: 380)
+            )
+            defer { multiWindow.close() }
+
+            let multiSelectedStrings = collectSwiftUITextStrings(for: multiSelectedSheet, language: lang)
+            #expect(multiSelectedStrings.contains(L10n.Sidebar.mergeMultipleSheetTitle(language: lang)))
+            #expect(
+                multiSelectedStrings.contains(
+                    L10n.Sidebar.mergeMultipleSubtitleSelected(
+                        movingSourceCount: 2,
+                        movingHighlightCount: 5,
+                        language: lang
+                    )
+                )
+            )
+            #expect(multiSelectedStrings.contains(sourceA.source.title))
+            #expect(multiSelectedStrings.contains(sourceC.source.title))
+
+            // Multiple sources merge sheet (no target selected)
+            let multiUnselectedSheet = MergeMultipleSourcesSheet(
+                sources: [sourceA, sourceB],
+                selectedTargetID: .constant(nil),
+                onCancel: {},
+                onConfirm: { _ in }
+            )
+            let multiUnselectedWindow = makeHostedWindow(
+                rootView: multiUnselectedSheet.environment(\.appLanguage, lang),
+                size: NSSize(width: 480, height: 380)
+            )
+            defer { multiUnselectedWindow.close() }
+
+            let multiUnselectedStrings = collectSwiftUITextStrings(for: multiUnselectedSheet, language: lang)
+            #expect(
+                multiUnselectedStrings.contains(
+                    L10n.Sidebar.mergeMultipleSubtitleUnselected(language: lang)
+                )
+            )
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func makeSummary(title: String, count: Int) -> SourceSummary {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let source = Source(
+            id: UUID(),
+            kind: .web,
+            canonicalKey: "web:https://example.com/\(UUID().uuidString)",
+            title: title,
+            url: "https://example.com",
+            filePath: nil,
+            appName: "Safari",
+            appBundleID: "com.apple.Safari",
+            createdAt: now,
+            updatedAt: now
+        )
+        return SourceSummary(source: source, highlightCount: count)
+    }
+
+    private func makeHostedWindow<Content: View>(
+        rootView: Content,
+        size: NSSize
+    ) -> NSWindow {
+        _ = NSApplication.shared
+        let hostingController = NSHostingController(rootView: rootView)
+        hostingController.sceneBridgingOptions = .all
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentViewController = hostingController
+        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        window.setContentSize(size)
+        window.orderBack(nil)
+        renderWindow(window)
+        return window
+    }
+
+    private func renderWindow(_ window: NSWindow) {
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.06))
+        if let contentView = window.contentView,
+           let rep = contentView.bitmapImageRepForCachingDisplay(in: contentView.bounds) {
+            contentView.cacheDisplay(in: contentView.bounds, to: rep)
+        }
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.06))
+    }
+
+    private func collectSwiftUITextStrings<V: View>(
+        for view: @autoclosure () -> V,
+        language: ResolvedLanguage
+    ) -> Set<String> {
+        AppLocalization.withLanguage(language) {
+            var result = Set<String>()
+            walkSwiftUIValue(view(), depth: 0, into: &result)
+            return result
+        }
+    }
+
+    private func walkSwiftUIValue(_ value: Any, depth: Int, into result: inout Set<String>) {
+        guard depth < 120 else { return }
+
+        if value is Text {
+            extractStringsInsideText(value, depth: 0, into: &result)
+            return
+        }
+
+        if value is LibraryViewModel || value is Image || value is Color {
+            return
+        }
+
+        if let forEach = value as? any ForEachInspectable {
+            forEach.inspectElements { elementView in
+                walkSwiftUIValue(elementView, depth: depth + 1, into: &result)
+            }
+            return
+        }
+
+        if let view = value as? any View {
+            if expandCompositeViewIfNeeded(view, depth: depth, into: &result) {
+                return
+            }
+        }
+
+        let mirror = Mirror(reflecting: value)
+        for child in mirror.children {
+            if child.label == "action"
+                || child.label == "onSelect"
+                || child.label == "onTap"
+                || child.label == "onRemove"
+                || child.label == "onDismiss"
+                || child.label == "onCancel"
+                || child.label == "onConfirm" {
+                continue
+            }
+            walkSwiftUIValue(child.value, depth: depth + 1, into: &result)
+        }
+    }
+
+    private func expandCompositeViewIfNeeded<V: View>(
+        _ view: V,
+        depth: Int,
+        into result: inout Set<String>
+    ) -> Bool {
+        guard V.Body.self != Never.self else { return false }
+        let typeName = String(reflecting: V.self)
+        guard typeName.hasPrefix("JustHighlightsUI.") else { return false }
+        walkSwiftUIValue(view.body, depth: depth + 1, into: &result)
+        return true
+    }
+
+    private func extractStringsInsideText(_ value: Any, depth: Int, into result: inout Set<String>) {
+        guard depth < 24 else { return }
+        if let text = value as? String, !text.isEmpty {
+            result.insert(text)
+            return
+        }
+        for child in Mirror(reflecting: value).children {
+            extractStringsInsideText(child.value, depth: depth + 1, into: &result)
+        }
+    }
+}
+
+private protocol ForEachInspectable {
+    @MainActor func inspectElements(into visitor: (Any) -> Void)
+}
+
+extension ForEach: ForEachInspectable {
+    @MainActor func inspectElements(into visitor: (Any) -> Void) {
+        for element in data {
+            visitor(content(element))
+        }
+    }
+}
