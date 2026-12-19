@@ -106,6 +106,24 @@ internal enum SidebarSourceClickResolver {
         }
         return .single(summary)
     }
+
+    static func syncedAnchorSourceID(
+        currentAnchor: UUID?,
+        for filter: HighlightFilter,
+        orderedSourceIDs: [UUID]
+    ) -> UUID? {
+        let selectedIDs = filter.selectedSourceIDs
+        if selectedIDs.isEmpty {
+            return nil
+        }
+        if selectedIDs.count == 1, let onlyID = selectedIDs.first {
+            return onlyID
+        }
+        if let currentAnchor, selectedIDs.contains(currentAnchor) {
+            return currentAnchor
+        }
+        return orderedSourceIDs.first(where: { selectedIDs.contains($0) }) ?? selectedIDs.first
+    }
 }
 
 // MARK: - SidebarView
@@ -520,14 +538,11 @@ public struct SidebarView: View {
     }
 
     private func syncAnchorWithFilter(_ filter: HighlightFilter) {
-        let selectedIDs = filter.selectedSourceIDs
-        if selectedIDs.isEmpty {
-            anchorSourceID = nil
-        } else if selectedIDs.count == 1, let onlyID = selectedIDs.first {
-            anchorSourceID = onlyID
-        } else if let anchor = anchorSourceID, !selectedIDs.contains(anchor) {
-            anchorSourceID = vm.sources.first(where: { selectedIDs.contains($0.id) })?.id
-        }
+        anchorSourceID = SidebarSourceClickResolver.syncedAnchorSourceID(
+            currentAnchor: anchorSourceID,
+            for: filter,
+            orderedSourceIDs: vm.sources.map(\.id)
+        )
     }
 
     private func handlePendingSidebarScrollIfNeeded(using scrollProxy: ScrollViewProxy) {
@@ -765,6 +780,8 @@ private struct SidebarSourceRow<MenuContent: View>: View {
                         )
                         .fixedSize()
                 }
+                .padding(.leading, SageSpacing.gutterSM)
+                .padding(.vertical, SageSpacing.gutterXS)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
@@ -786,13 +803,13 @@ private struct SidebarSourceRow<MenuContent: View>: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
+            .padding(.trailing, SageSpacing.gutterSM)
+            .padding(.vertical, SageSpacing.gutterXS)
             .opacity(isHovered ? 1 : 0)
             .allowsHitTesting(isHovered)
             .help(Text(verbatim: actionsHelp))
             .accessibilityLabel(Text(verbatim: actionsHelp))
         }
-        .padding(.horizontal, SageSpacing.gutterSM)
-        .padding(.vertical, SageSpacing.gutterXS)
         .background(shape.fill(backgroundColor))
         .contentShape(shape)
         .onHover { hovering in
@@ -901,6 +918,9 @@ internal struct RenameSourceSheet: View {
         .padding(20)
         .frame(width: 400)
         .background(SageColors.surface)
+        .onAppear {
+            isTitleFieldFocused = true
+        }
     }
 }
 
@@ -912,6 +932,13 @@ internal struct MergeSourceSheet: View {
     let onConfirm: (UUID) -> Void
 
     @Environment(\.appLanguage) private var language
+
+    internal var validSelectedTargetID: UUID? {
+        guard let selectedTargetID, candidates.contains(where: { $0.id == selectedTargetID }) else {
+            return nil
+        }
+        return selectedTargetID
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: SageSpacing.gutterLG) {
@@ -948,13 +975,13 @@ internal struct MergeSourceSheet: View {
                         .keyboardShortcut(.cancelAction)
 
                     Button(L10n.App.merge(language: language)) {
-                        if let targetID = selectedTargetID {
+                        if let targetID = validSelectedTargetID {
                             onConfirm(targetID)
                         }
                     }
                     .buttonStyle(SagePrimaryButtonStyle())
                     .keyboardShortcut(.defaultAction)
-                    .disabled(selectedTargetID == nil)
+                    .disabled(validSelectedTargetID == nil)
                 }
             }
         }

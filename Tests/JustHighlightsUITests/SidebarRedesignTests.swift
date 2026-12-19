@@ -174,6 +174,69 @@ struct SidebarRedesignTests {
         )
         #expect(staleAnchor.filter == .source(b))
         #expect(staleAnchor.anchorSourceID == b)
+
+        // Shift+Command additive range: existing selection {a} union range [c...d] -> {a, c, d}
+        let additiveRange = SidebarSourceClickResolver.nextFilter(
+            current: .sources([a, c]),
+            clickedSourceID: d,
+            orderedSourceIDs: ordered,
+            modifiers: [.shift, .command],
+            anchorSourceID: c
+        )
+        #expect(additiveRange.filter == .sources([a, c, d]))
+        #expect(additiveRange.anchorSourceID == c)
+    }
+
+    @Test("syncedAnchorSourceID initializes anchor on fresh multi-source reopen and updates on stale or empty filters")
+    func syncedAnchorSourceIDHandlesFreshMultiSourceReopenAndStaleAnchors() {
+        let a = UUID()
+        let b = UUID()
+        let c = UUID()
+        let stale = UUID()
+        let ordered = [a, b, c]
+
+        // Fresh mount with nil anchor and multi-source filter (e.g. reopened after collapsed topbar selection)
+        #expect(
+            SidebarSourceClickResolver.syncedAnchorSourceID(
+                currentAnchor: nil,
+                for: .sources([b, c]),
+                orderedSourceIDs: ordered
+            ) == b
+        )
+
+        // Preserves valid existing anchor inside multi-source selection
+        #expect(
+            SidebarSourceClickResolver.syncedAnchorSourceID(
+                currentAnchor: c,
+                for: .sources([b, c]),
+                orderedSourceIDs: ordered
+            ) == c
+        )
+
+        // Replaces stale anchor no longer in multi-source selection
+        #expect(
+            SidebarSourceClickResolver.syncedAnchorSourceID(
+                currentAnchor: stale,
+                for: .sources([b, c]),
+                orderedSourceIDs: ordered
+            ) == b
+        )
+
+        // Single source -> that source; non-source filter -> nil
+        #expect(
+            SidebarSourceClickResolver.syncedAnchorSourceID(
+                currentAnchor: nil,
+                for: .source(c),
+                orderedSourceIDs: ordered
+            ) == c
+        )
+        #expect(
+            SidebarSourceClickResolver.syncedAnchorSourceID(
+                currentAnchor: a,
+                for: .all,
+                orderedSourceIDs: ordered
+            ) == nil
+        )
     }
 
     @Test("Context menu target preserves multi-source selection when right-clicking a selected source")
@@ -415,6 +478,40 @@ struct SidebarRedesignTests {
                 )
             )
         }
+    }
+
+    @Test("MergeSourceSheet guards against stale or nil target IDs outside candidates")
+    func mergeSourceSheetGuardsStaleTargetIDs() {
+        let sourceA = makeSummary(title: "Alpha", count: 3)
+        let sourceB = makeSummary(title: "Beta", count: 2)
+        let staleID = UUID()
+
+        let validSheet = MergeSourceSheet(
+            source: sourceA,
+            candidates: [sourceB],
+            selectedTargetID: .constant(sourceB.id),
+            onCancel: {},
+            onConfirm: { _ in }
+        )
+        #expect(validSheet.validSelectedTargetID == sourceB.id)
+
+        let staleSheet = MergeSourceSheet(
+            source: sourceA,
+            candidates: [sourceB],
+            selectedTargetID: .constant(staleID),
+            onCancel: {},
+            onConfirm: { _ in }
+        )
+        #expect(staleSheet.validSelectedTargetID == nil)
+
+        let nilSheet = MergeSourceSheet(
+            source: sourceA,
+            candidates: [sourceB],
+            selectedTargetID: .constant(nil),
+            onCancel: {},
+            onConfirm: { _ in }
+        )
+        #expect(nilSheet.validSelectedTargetID == nil)
     }
 
     // MARK: - Helpers
