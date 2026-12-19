@@ -196,6 +196,173 @@ struct MainWindowLayoutAlignmentTests {
         #expect(Notification.Name.justHighlightsToggleSidebar != Notification.Name.justHighlightsFlushPendingEdits)
     }
 
+    @Test("Collapsed topbar filter chips stay tightly sized, cap long source/tag titles, and never crush at 960pt")
+    func collapsedTopbarChipsStayTightCapLongTitlesAndNeverCrushAt960() throws {
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let longTitle = "An Exceptionally Long Archival Monograph Title That Must Ellipsize Cleanly Without Expanding"
+        let longTag = "extraordinarily-long-archival-taxonomy-tag-name"
+        let longSource = CapturedSource(
+            kind: .pdf,
+            title: longTitle,
+            url: nil,
+            filePath: "/books/long-monograph.pdf",
+            appName: "Preview",
+            appBundleID: "com.apple.Preview",
+            canonicalKey: "file:/books/long-monograph.pdf"
+        )
+        let saved = try repo.saveCaptured(
+            CapturedPayload(
+                quote: "Typography exists to honor content.",
+                source: longSource,
+                capturedAt: Date(timeIntervalSince1970: 1_700_000_000)
+            ),
+            note: "",
+            tagNames: [longTag]
+        )
+
+        let suiteName = "justhighlights.tests.topbar.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = AppSettings(defaults: defaults)
+        let stubAX = LayoutStubAccessibilityClient()
+        let coordinator = CaptureCoordinator(
+            repository: repo,
+            accessibility: stubAX,
+            frontmostAppProvider: LayoutStubFrontmostAppProvider(),
+            textExtractor: LayoutStubTextExtractor(),
+            sourceResolver: LayoutStubSourceResolver(),
+            settings: settings
+        )
+        let appState = AppState(
+            repository: repo,
+            coordinator: coordinator,
+            settings: settings,
+            databaseURL: URL(fileURLWithPath: "/tmp/topbar-layout-test.sqlite"),
+            accessibility: stubAX,
+            hotkeyService: LayoutStubHotkeyService()
+        )
+
+        let session = MainWindowSession(appState: appState)
+        session.vm.reload()
+        session.vm.isSidebarCollapsed = true
+
+        let frameBox = ChipFrameBox()
+        let window = makeHostedWindow(
+            rootView: MainWindowContentView(
+                appState: appState,
+                vm: session.vm,
+                revisionBridge: session.revisionBridge
+            )
+            .environment(\.appLanguage, .en)
+            .onPreferenceChange(CollapsedTopbarChipFramesKey.self) { frames in
+                frameBox.frames = frames
+            },
+            size: NSSize(width: 1240, height: 780)
+        )
+        defer { window.close() }
+
+        // 1. Default state at 1240pt: Sources chip must hug its intrinsic width (NOT greedily stretch to 184pt)
+        relayout(window)
+        let allChip = try #require(frameBox.frames[.all])
+        let unannotatedChip = try #require(frameBox.frames[.unannotated])
+        let sourcesChip = try #require(frameBox.frames[.sources])
+        let tagsChip = try #require(frameBox.frames[.tags])
+
+        #expect(
+            sourcesChip.width < 150,
+            "Default 'Sources' chip (\(sourcesChip.width)pt) must stay tight to its intrinsic width instead of greedily stretching to 184pt"
+        )
+        let sourcesToTagsGap = tagsChip.minX - sourcesChip.maxX
+        #expect(
+            sourcesToTagsGap >= 0 && sourcesToTagsGap <= 12,
+            "Gap between Sources and Tags chips (\(sourcesToTagsGap)pt) must be tight without dead space"
+        )
+
+        // 2. Selecting long source title caps Sources chip non-greedily
+        session.vm.filter = .source(saved.source.id)
+        relayout(window)
+        let longSourcesChip = try #require(frameBox.frames[.sources])
+        let defaultTagsChip = try #require(frameBox.frames[.tags])
+        #expect(
+            longSourcesChip.width <= 186,
+            "Long source chip (\(longSourcesChip.width)pt) must cap at <= 184pt"
+        )
+        #expect(
+            defaultTagsChip.width < 130,
+            "Default Tags chip (\(defaultTagsChip.width)pt) must stay tight"
+        )
+
+        // 3. Selecting long tag caps Tags chip non-greedily while Sources returns to tight width
+        let longTagID = try #require(session.vm.tags.first?.id)
+        session.vm.filter = .tag(longTagID)
+        relayout(window)
+        let unselectedSourcesChip = try #require(frameBox.frames[.sources])
+        let longTagsChip = try #require(frameBox.frames[.tags])
+        #expect(
+            unselectedSourcesChip.width < 150,
+            "Sources chip (\(unselectedSourcesChip.width)pt) must shrink back to intrinsic width when unselected"
+        )
+        #expect(
+            longTagsChip.width <= 170,
+            "Long tag chip (\(longTagsChip.width)pt) must cap at <= 168pt"
+        )
+
+        // 4. At minWidth (960pt), all 4 filter chips must remain uncrushed (retain readable widths)
+        session.vm.filter = .all
+        window.setContentSize(NSSize(width: 960, height: 600))
+        relayout(window)
+
+        let compactAll = try #require(frameBox.frames[.all])
+        let compactUnannotated = try #require(frameBox.frames[.unannotated])
+        let compactSources = try #require(frameBox.frames[.sources])
+        let compactTags = try #require(frameBox.frames[.tags])
+        #expect(
+            compactAll.width >= allChip.width - 2,
+            "All Highlights chip at 960pt (\(compactAll.width)pt) must not crush below its intrinsic width (\(allChip.width)pt)"
+        )
+        #expect(
+            compactUnannotated.width >= unannotatedChip.width - 2,
+            "Unannotated chip at 960pt (\(compactUnannotated.width)pt) must not crush below its intrinsic width (\(unannotatedChip.width)pt)"
+        )
+        #expect(
+            compactSources.width >= sourcesChip.width - 2,
+            "Sources chip at 960pt (\(compactSources.width)pt) must not crush below its intrinsic width (\(sourcesChip.width)pt)"
+        )
+        #expect(
+            compactTags.width >= tagsChip.width - 2,
+            "Tags chip at 960pt (\(compactTags.width)pt) must not crush below its intrinsic width (\(tagsChip.width)pt)"
+        )
+    }
+
+    @Test("Posting .justHighlightsToggleSidebar toggles MainWindowContentView sidebar state end-to-end")
+    func toggleSidebarNotificationTogglesCollapsedStateEndToEnd() throws {
+        let (appState, _, cleanup) = try makeAppStateAndDetail()
+        defer { cleanup() }
+
+        let session = MainWindowSession(appState: appState)
+        session.vm.reload()
+        #expect(session.vm.isSidebarCollapsed == false)
+
+        let window = makeHostedWindow(
+            rootView: MainWindowContentView(
+                appState: appState,
+                vm: session.vm,
+                revisionBridge: session.revisionBridge
+            ),
+            size: NSSize(width: 1240, height: 780)
+        )
+        defer { window.close() }
+
+        NotificationCenter.default.post(name: .justHighlightsToggleSidebar, object: nil)
+        relayout(window)
+        #expect(session.vm.isSidebarCollapsed == true)
+
+        NotificationCenter.default.post(name: .justHighlightsToggleSidebar, object: nil)
+        relayout(window)
+        #expect(session.vm.isSidebarCollapsed == false)
+    }
+
     @Test("bundle-app.sh resolves deployment target from Info.plist and active SDK version from SDKROOT")
     func bundleAppResolvesActiveMacOSSDKVersion() throws {
         let repoRoot = URL(fileURLWithPath: #filePath)
@@ -280,6 +447,7 @@ struct MainWindowLayoutAlignmentTests {
         window.isReleasedWhenClosed = false
         window.contentViewController = hostingController
         window.setContentSize(size)
+        window.orderBack(nil)
         window.layoutIfNeeded()
         pumpMainRunLoop()
         window.layoutIfNeeded()
@@ -295,6 +463,22 @@ struct MainWindowLayoutAlignmentTests {
         guard let rootView = window.contentView else { return nil }
         let splitViews = descendants(of: rootView, matching: NSSplitView.self)
         return splitViews.first(where: { $0.arrangedSubviews.count == 2 })
+    }
+
+    private func relayout(_ window: NSWindow) {
+        window.layoutIfNeeded()
+        pumpMainRunLoop()
+        if let contentView = window.contentView,
+           let rep = contentView.bitmapImageRepForCachingDisplay(in: contentView.bounds) {
+            contentView.cacheDisplay(in: contentView.bounds, to: rep)
+        }
+        window.layoutIfNeeded()
+        pumpMainRunLoop()
+    }
+
+    @MainActor
+    private final class ChipFrameBox {
+        var frames: [CollapsedTopbarChipID: CGRect] = [:]
     }
 
     private func descendants<T: NSView>(of view: NSView, matching type: T.Type) -> [T] {

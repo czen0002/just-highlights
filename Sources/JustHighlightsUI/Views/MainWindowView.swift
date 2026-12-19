@@ -4,10 +4,29 @@ import CoreModel
 import Storage
 import SwiftUI
 
+enum CollapsedTopbarChipID: Hashable, Sendable {
+    case all
+    case unannotated
+    case sources
+    case tags
+}
+
+struct CollapsedTopbarChipFramesKey: PreferenceKey {
+    static let defaultValue: [CollapsedTopbarChipID: CGRect] = [:]
+
+    static func reduce(
+        value: inout [CollapsedTopbarChipID: CGRect],
+        nextValue: () -> [CollapsedTopbarChipID: CGRect]
+    ) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
 enum MainWindowLayout {
     static let sidebarWidth: CGFloat = 256
     static let paneHeaderHeight: CGFloat = 56
     static let trafficLightClearance: CGFloat = 76
+    static let topbarCoordinateSpace = "JustHighlights.MainWindowTopbar"
 }
 
 public struct MainWindowView: View {
@@ -42,15 +61,17 @@ struct MainWindowContentView: View {
     var body: some View {
         HStack(spacing: 0) {
             if !vm.isSidebarCollapsed {
-                SidebarView(vm: vm)
-                    .frame(width: MainWindowLayout.sidebarWidth)
-                    .frame(maxHeight: .infinity)
-                    .transition(.move(edge: .leading).combined(with: .opacity))
+                HStack(spacing: 0) {
+                    SidebarView(vm: vm)
+                        .frame(width: MainWindowLayout.sidebarWidth)
+                        .frame(maxHeight: .infinity)
 
-                Rectangle()
-                    .fill(SageColors.outlineVariant)
-                    .frame(width: SageBorder.hairline)
-                    .frame(maxHeight: .infinity)
+                    Rectangle()
+                        .fill(SageColors.outlineVariant)
+                        .frame(width: SageBorder.hairline)
+                        .frame(maxHeight: .infinity)
+                }
+                .transition(.move(edge: .leading).combined(with: .opacity))
             }
 
             workspaceColumn
@@ -92,6 +113,7 @@ struct MainWindowContentView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .justHighlightsToggleSidebar)) { _ in
+            guard NSApp?.keyWindow?.attachedSheet == nil else { return }
             toggleSidebarAnimated()
         }
         .onReceive(NotificationCenter.default.publisher(for: .justHighlightsFocusSearch)) { _ in
@@ -287,16 +309,16 @@ struct MainWindowContentView: View {
     }
 
     private var unifiedTopCommandBar: some View {
-        HStack(spacing: SageSpacing.gutterMD) {
+        HStack(spacing: SageSpacing.gutterSM) {
             if Self.usesCollapsedTopbarFilters(for: vm) {
                 collapsedLeadingControls
             } else {
                 activeFilterStatusPill
+                Spacer(minLength: SageSpacing.gutterSM)
             }
 
-            Spacer(minLength: SageSpacing.gutterSM)
-
             trailingCommandControls
+                .layoutPriority(1)
         }
         .padding(
             .leading,
@@ -306,6 +328,7 @@ struct MainWindowContentView: View {
         .padding(.vertical, SageSpacing.gutterMD)
         .frame(minHeight: MainWindowLayout.paneHeaderHeight)
         .background(SageColors.surfaceContainerLow)
+        .coordinateSpace(name: MainWindowLayout.topbarCoordinateSpace)
     }
 
     private var activeFilterStatusPill: some View {
@@ -313,6 +336,7 @@ struct MainWindowContentView: View {
             Image(systemName: "line.3.horizontal.decrease")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(SageColors.primary)
+                .fixedSize()
 
             Text(vm.headerTitle(language: language))
                 .sageText(.labelMd, color: SageColors.onSurface)
@@ -321,6 +345,8 @@ struct MainWindowContentView: View {
 
             Text("\(vm.highlights.count)")
                 .sageText(.monoSm, color: SageColors.onSurfaceVariant, tabularNums: true)
+                .lineLimit(1)
+                .fixedSize()
         }
         .padding(.horizontal, SageSpacing.gutterMD)
         .padding(.vertical, 5)
@@ -348,70 +374,84 @@ struct MainWindowContentView: View {
 
             collapsedFilterBar
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var collapsedFilterBar: some View {
-        HStack(spacing: SageSpacing.gutterXS) {
-            SageFilterChip(
-                title: L10n.Sidebar.allHighlights(language: language),
-                count: vm.counts.all,
-                isSelected: vm.filter == .all
-            ) {
-                isSourcesPopoverPresented = false
-                isTagsPopoverPresented = false
-                vm.filter = .all
-            }
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: SageSpacing.gutterXS) {
+                SageFilterChip(
+                    title: L10n.Sidebar.allHighlights(language: language),
+                    count: vm.counts.all,
+                    isSelected: vm.filter == .all
+                ) {
+                    isSourcesPopoverPresented = false
+                    isTagsPopoverPresented = false
+                    vm.filter = .all
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                .reportCollapsedChipFrame(.all)
 
-            SageFilterChip(
-                title: L10n.Sidebar.unannotated(language: language),
-                count: vm.counts.unannotated,
-                isSelected: vm.filter == .unannotated
-            ) {
-                isSourcesPopoverPresented = false
-                isTagsPopoverPresented = false
-                vm.filter = (vm.filter == .unannotated) ? .all : .unannotated
-            }
+                SageFilterChip(
+                    title: L10n.Sidebar.unannotated(language: language),
+                    count: vm.counts.unannotated,
+                    isSelected: vm.filter == .unannotated
+                ) {
+                    isSourcesPopoverPresented = false
+                    isTagsPopoverPresented = false
+                    vm.filter = (vm.filter == .unannotated) ? .all : .unannotated
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                .reportCollapsedChipFrame(.unannotated)
 
-            SageFilterChip(
-                title: Self.collapsedSourcesChipTitle(for: vm, language: language),
-                count: vm.sources.count,
-                systemImage: "folder",
-                showChevron: true,
-                isSelected: !vm.filter.selectedSourceIDs.isEmpty
-            ) {
-                isTagsPopoverPresented = false
-                isSourcesPopoverPresented.toggle()
-            }
-            .frame(maxWidth: 184, alignment: .leading)
-            .popover(isPresented: $isSourcesPopoverPresented, arrowEdge: .bottom) {
-                CollapsedSourcesPopoverView(
-                    vm: vm,
-                    query: $sourcePopoverQuery,
-                    onDismiss: {
-                        isSourcesPopoverPresented = false
-                    }
-                )
-            }
-
-            SageFilterChip(
-                title: Self.collapsedTagsChipTitle(for: vm, language: language),
-                count: vm.tags.count,
-                systemImage: "tag",
-                showChevron: true,
-                isSelected: Self.isTagFilterActive(vm.filter)
-            ) {
-                isSourcesPopoverPresented = false
-                isTagsPopoverPresented.toggle()
-            }
-            .popover(isPresented: $isTagsPopoverPresented, arrowEdge: .bottom) {
-                CollapsedTagsPopoverView(
-                    vm: vm,
-                    onDismiss: {
+                MaxWidthCapLayout(maxWidth: 184) {
+                    SageFilterChip(
+                        title: Self.collapsedSourcesChipTitle(for: vm, language: language),
+                        count: vm.sources.count,
+                        systemImage: "folder",
+                        showChevron: true,
+                        isSelected: !vm.filter.selectedSourceIDs.isEmpty
+                    ) {
                         isTagsPopoverPresented = false
+                        isSourcesPopoverPresented.toggle()
                     }
-                )
+                }
+                .reportCollapsedChipFrame(.sources)
+                .popover(isPresented: $isSourcesPopoverPresented, arrowEdge: .bottom) {
+                    CollapsedSourcesPopoverView(
+                        vm: vm,
+                        query: $sourcePopoverQuery,
+                        onDismiss: {
+                            isSourcesPopoverPresented = false
+                        }
+                    )
+                }
+
+                MaxWidthCapLayout(maxWidth: 168) {
+                    SageFilterChip(
+                        title: Self.collapsedTagsChipTitle(for: vm, language: language),
+                        count: vm.tags.count,
+                        systemImage: "tag",
+                        showChevron: true,
+                        isSelected: Self.isTagFilterActive(vm.filter)
+                    ) {
+                        isSourcesPopoverPresented = false
+                        isTagsPopoverPresented.toggle()
+                    }
+                }
+                .reportCollapsedChipFrame(.tags)
+                .popover(isPresented: $isTagsPopoverPresented, arrowEdge: .bottom) {
+                    CollapsedTagsPopoverView(
+                        vm: vm,
+                        onDismiss: {
+                            isTagsPopoverPresented = false
+                        }
+                    )
+                }
             }
+            .padding(.vertical, 1)
         }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var trailingCommandControls: some View {
@@ -715,6 +755,51 @@ private struct PopoverOptionRow<Content: View>: View {
             return SageColors.surfaceContainerLow
         }
         return isHovered ? SageColors.surfaceContainer : .clear
+    }
+}
+
+/// Non-greedy maximum width wrapper: hugs its child tightly when shorter than `maxWidth`,
+/// and constrains the child cleanly to `maxWidth` when longer.
+private struct MaxWidthCapLayout: Layout {
+    let maxWidth: CGFloat
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let cappedWidth = proposal.width.map { min($0, maxWidth) } ?? maxWidth
+        let childSize = child.sizeThatFits(
+            ProposedViewSize(width: cappedWidth, height: proposal.height)
+        )
+        return CGSize(width: min(childSize.width, maxWidth), height: childSize.height)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        guard let child = subviews.first else { return }
+        child.place(
+            at: bounds.origin,
+            proposal: ProposedViewSize(width: bounds.width, height: bounds.height)
+        )
+    }
+}
+
+private extension View {
+    func reportCollapsedChipFrame(_ id: CollapsedTopbarChipID) -> some View {
+        background(
+            GeometryReader { proxy in
+                Color.clear.preference(
+                    key: CollapsedTopbarChipFramesKey.self,
+                    value: [id: proxy.frame(in: .named(MainWindowLayout.topbarCoordinateSpace))]
+                )
+            }
+        )
     }
 }
 

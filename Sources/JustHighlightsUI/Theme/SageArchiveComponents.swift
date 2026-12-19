@@ -244,10 +244,12 @@ public struct SageFilterChip: View {
                 if let systemImage {
                     Image(systemName: systemImage)
                         .font(.system(size: 11, weight: .medium))
+                        .fixedSize()
                 }
                 Text(title)
                     .sageText(.labelMd, color: foregroundColor)
                     .lineLimit(1)
+                    .truncationMode(.tail)
                 if let count {
                     Text("\(count)")
                         .sageText(
@@ -255,11 +257,14 @@ public struct SageFilterChip: View {
                             color: isSelected ? SageColors.onPrimary.opacity(0.85) : SageColors.onSurfaceVariant,
                             tabularNums: true
                         )
+                        .lineLimit(1)
+                        .fixedSize()
                 }
                 if showChevron {
                     Image(systemName: "chevron.down")
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(isSelected ? SageColors.onPrimary : SageColors.onSurfaceVariant)
+                        .fixedSize()
                 }
             }
             .foregroundStyle(foregroundColor)
@@ -515,54 +520,72 @@ public struct SageSearchField: View {
         self.externalFocus = isFocused
     }
 
-    private var isFieldFocused: Bool {
-        externalFocus?.wrappedValue ?? internalFocus
+    public var body: some View {
+        FieldBody(
+            placeholder: placeholder,
+            text: $text,
+            shortcutHint: shortcutHint,
+            icon: icon,
+            focusBinding: externalFocus ?? $internalFocus
+        )
     }
 
-    public var body: some View {
-        let shape = RoundedRectangle(cornerRadius: SageRadius.defaultRadius, style: .continuous)
+    private struct FieldBody: View {
+        let placeholder: String
+        @Binding var text: String
+        let shortcutHint: String?
+        let icon: String
+        var focusBinding: FocusState<Bool>.Binding
 
-        HStack(spacing: 6) {
-            Image(systemName: icon)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(isFieldFocused ? SageColors.primary : SageColors.onSurfaceVariant)
-
-            TextField(
-                placeholder,
-                text: $text,
-                prompt: Text(placeholder)
-                    .font(SageTypography.font(for: .bodySm))
-                    .foregroundStyle(SageColors.onSurfaceVariant.opacity(0.75))
-            )
-            .textFieldStyle(.plain)
-            .sageText(.bodySm, color: SageColors.onSurface)
-            .focused(externalFocus ?? $internalFocus)
-
-            if !text.isEmpty {
-                Button {
-                    text = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(SageColors.onSurfaceVariant)
-                }
-                .buttonStyle(.plain)
-            } else if let shortcutHint, !isFieldFocused {
-                SageShortcutBadge(shortcutHint)
-            }
+        private var isFocused: Bool {
+            focusBinding.wrappedValue
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(
-            shape.fill(isFieldFocused ? SageColors.surfaceContainerLowest : SageColors.surfaceContainerLow)
-        )
-        .overlay(
-            shape.strokeBorder(
-                isFieldFocused ? SageColors.primary : SageColors.outlineVariant,
-                lineWidth: SageBorder.hairline
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: SageRadius.defaultRadius, style: .continuous)
+
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(isFocused ? SageColors.primary : SageColors.onSurfaceVariant)
+
+                TextField(
+                    placeholder,
+                    text: $text,
+                    prompt: Text(placeholder)
+                        .font(SageTypography.font(for: .bodySm))
+                        .foregroundStyle(SageColors.onSurfaceVariant.opacity(0.75))
+                )
+                .textFieldStyle(.plain)
+                .sageText(.bodySm, color: SageColors.onSurface)
+                .focused(focusBinding)
+
+                if !text.isEmpty {
+                    Button {
+                        text = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(SageColors.onSurfaceVariant)
+                    }
+                    .buttonStyle(.plain)
+                } else if let shortcutHint, !isFocused {
+                    SageShortcutBadge(shortcutHint)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(
+                shape.fill(isFocused ? SageColors.surfaceContainerLowest : SageColors.surfaceContainerLow)
             )
-        )
-        .animation(SageMotion.stateChange, value: isFieldFocused)
+            .overlay(
+                shape.strokeBorder(
+                    isFocused ? SageColors.primary : SageColors.outlineVariant,
+                    lineWidth: SageBorder.hairline
+                )
+            )
+            .animation(SageMotion.stateChange, value: isFocused)
+        }
     }
 }
 
