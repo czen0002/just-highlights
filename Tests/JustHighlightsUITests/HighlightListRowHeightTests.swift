@@ -275,11 +275,11 @@ struct HighlightListRowHeightTests {
     private func locateMiddlePaneTableView(in window: NSWindow) -> NSTableView? {
         guard let rootView = window.contentView else { return nil }
         let splitViews = descendants(of: rootView, matching: NSSplitView.self)
-        guard let navigationSplitView = splitViews.last(where: { $0.arrangedSubviews.count >= 2 }) else {
+        guard let masterDetailSplitView = splitViews.last(where: { $0.arrangedSubviews.count >= 2 }) else {
             return nil
         }
-        let middlePaneView = navigationSplitView.arrangedSubviews[1]
-        return descendants(of: middlePaneView, matching: NSTableView.self).first
+        let highlightListPaneView = masterDetailSplitView.arrangedSubviews[0]
+        return descendants(of: highlightListPaneView, matching: NSTableView.self).first
     }
 
     private func descendants<T: NSView>(of view: NSView, matching type: T.Type) -> [T] {

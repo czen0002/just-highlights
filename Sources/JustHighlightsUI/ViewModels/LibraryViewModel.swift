@@ -74,6 +74,7 @@ public struct LibraryBannerNotice: Equatable, Sendable {
     }
 }
 
+// Temporary until Task 5 completes
 extension Color {
     static let justHighlightsAmber = Color(
         red: 0xD9 / 255.0,
@@ -100,7 +101,8 @@ public final class LibraryViewModel: ObservableObject {
     @Published public var filter: HighlightFilter = .all
     @Published public var searchQuery: String = ""
     @Published public var viewMode: MiddleViewMode = .list
-    @Published public var columnVisibility: NavigationSplitViewVisibility = .all
+    @Published public var isSidebarCollapsed: Bool = false
+    @Published public var sidebarSearchQuery: String = ""
     @Published public var isInspectorVisible: Bool = true
     @Published public private(set) var sources: [SourceSummary] = []
     @Published public private(set) var tags: [TagSummary] = []
@@ -205,6 +207,30 @@ public final class LibraryViewModel: ObservableObject {
         }
     }
 
+    public var filteredSourcesForSidebar: [SourceSummary] {
+        let query = sidebarSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else {
+            return sources
+        }
+        return sources.filter { summary in
+            summary.source.title.localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    public var filteredTagsForSidebar: [TagSummary] {
+        let query = sidebarSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else {
+            return tags
+        }
+        let stripped = query.hasPrefix("#") ? String(query.dropFirst()) : query
+        guard !stripped.isEmpty else {
+            return tags
+        }
+        return tags.filter { summary in
+            summary.tag.name.localizedCaseInsensitiveContains(stripped)
+        }
+    }
+
     public var canMergeSelected: Bool {
         canMerge(ids: selectedHighlightIDs)
     }
@@ -218,7 +244,6 @@ public final class LibraryViewModel: ObservableObject {
     private let onOpenURL: @MainActor (URL) -> Void
     private let onRevealFile: @MainActor (URL) -> Void
 
-    private var priorColumnVisibility: NavigationSplitViewVisibility = .all
     private var priorInspectorVisible: Bool = true
 
     public init(
@@ -372,17 +397,18 @@ public final class LibraryViewModel: ObservableObject {
         return cachedPath == standardized
     }
 
+    public func toggleSidebar() {
+        isSidebarCollapsed.toggle()
+    }
+
     public func toggleBoardMode() {
         switch viewMode {
         case .list:
-            priorColumnVisibility = columnVisibility
             priorInspectorVisible = isInspectorVisible
             viewMode = .board
-            columnVisibility = .detailOnly
             isInspectorVisible = false
         case .board:
             viewMode = .list
-            columnVisibility = priorColumnVisibility
             isInspectorVisible = priorInspectorVisible
         }
     }

@@ -17,4 +17,6 @@ extension EnvironmentValues {
 
 extension Notification.Name {
     public static let justHighlightsFlushPendingEdits = Notification.Name("justhighlights.flushPendingEdits")
+    public static let justHighlightsToggleSidebar = Notification.Name("justhighlights.toggleSidebar")
+    public static let justHighlightsFocusSearch = Notification.Name("justhighlights.focusSearch")
 }

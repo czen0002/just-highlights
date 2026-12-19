@@ -33,7 +33,8 @@ struct JustHighlightsApp: App {
                     .onAppear(perform: registerOpenMainWindowHandler)
             }
         }
-        .defaultSize(width: 1080, height: 700)
+        .defaultSize(width: 1240, height: 780)
+        .windowStyle(.hiddenTitleBar)
         .commands {
             WindowOpenCommands(appState: appDelegate.appState) {
                 openMainWindow()
@@ -103,6 +104,23 @@ private struct WindowOpenCommands: Commands {
                 openMainWindow()
             }
             .keyboardShortcut("0", modifiers: .command)
+        }
+
+        CommandGroup(replacing: .sidebar) {
+            Button(
+                L10n.Sidebar.toggleHideHelp(language: appState.resolvedLanguage)
+                    .replacingOccurrences(of: " (⌘⌥S)", with: "")
+            ) {
+                NotificationCenter.default.post(name: .justHighlightsToggleSidebar, object: nil)
+            }
+            .keyboardShortcut("s", modifiers: [.command, .option])
+        }
+
+        CommandGroup(after: .textEditing) {
+            Button(L10n.MainWindow.searchPlaceholder(language: appState.resolvedLanguage)) {
+                NotificationCenter.default.post(name: .justHighlightsFocusSearch, object: nil)
+            }
+            .keyboardShortcut("f", modifiers: .command)
         }
     }
 }

@@ -1,10 +1,13 @@
+import AppKit
 import AppLocalization
 import CoreModel
 import Storage
 import SwiftUI
 
 enum MainWindowLayout {
-    static let paneHeaderHeight: CGFloat = 52
+    static let sidebarWidth: CGFloat = 256
+    static let paneHeaderHeight: CGFloat = 56
+    static let trafficLightClearance: CGFloat = 76
 }
 
 public struct MainWindowView: View {
@@ -31,19 +34,30 @@ struct MainWindowContentView: View {
     let revisionBridge: LibraryRevisionBridge
     @Environment(\.appLanguage) private var language
 
+    @FocusState private var isSearchFocused: Bool
+    @State private var isSourcesPopoverPresented: Bool = false
+    @State private var isTagsPopoverPresented: Bool = false
+    @State private var sourcePopoverQuery: String = ""
+
     var body: some View {
-        NavigationSplitView(columnVisibility: $vm.columnVisibility) {
-            SidebarView(vm: vm)
-                .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 300)
-        } detail: {
-            middlePane
+        HStack(spacing: 0) {
+            if !vm.isSidebarCollapsed {
+                SidebarView(vm: vm)
+                    .frame(width: MainWindowLayout.sidebarWidth)
+                    .frame(maxHeight: .infinity)
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+
+                Rectangle()
+                    .fill(SageColors.outlineVariant)
+                    .frame(width: SageBorder.hairline)
+                    .frame(maxHeight: .infinity)
+            }
+
+            workspaceColumn
         }
-        .inspector(isPresented: $vm.isInspectorVisible) {
-            HighlightInspectorView(vm: vm)
-                .inspectorColumnWidth(min: 280, ideal: 330, max: 440)
-        }
-        .toolbarBackground(.hidden, for: .windowToolbar)
-        .frame(minWidth: 840, minHeight: 540)
+        .background(SageColors.surface)
+        .ignoresSafeArea(.container, edges: .top)
+        .frame(minWidth: 960, minHeight: 600)
         .onAppear {
             vm.reload()
             applyPendingHighlightFocusIfNeeded()
@@ -66,7 +80,26 @@ struct MainWindowContentView: View {
         .onChange(of: vm.pendingNotice) { _, newNotice in
             forwardPendingNoticeIfNeeded(newNotice)
         }
+        .onChange(of: vm.isSidebarCollapsed) { _, collapsed in
+            if !collapsed {
+                isSourcesPopoverPresented = false
+                isTagsPopoverPresented = false
+            }
+        }
+        .onChange(of: isSourcesPopoverPresented) { _, presented in
+            if !presented {
+                sourcePopoverQuery = ""
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .justHighlightsToggleSidebar)) { _ in
+            toggleSidebarAnimated()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .justHighlightsFocusSearch)) { _ in
+            isSearchFocused = true
+        }
     }
+
+    // MARK: - Internal Testable Helpers
 
     internal enum ToolbarExportMode: Equatable {
         case single(SourceSummary)
@@ -122,6 +155,106 @@ struct MainWindowContentView: View {
         )
     }
 
+    internal static func usesCollapsedTopbarFilters(for vm: LibraryViewModel) -> Bool {
+        vm.isSidebarCollapsed
+    }
+
+    internal static func filteredPopoverSources(
+        _ sources: [SourceSummary],
+        query: String
+    ) -> [SourceSummary] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return sources
+        }
+        return sources.filter { $0.source.title.localizedCaseInsensitiveContains(trimmed) }
+    }
+
+    internal static func collapsedSourcesChipTitle(
+        for vm: LibraryViewModel,
+        language: ResolvedLanguage? = nil
+    ) -> String {
+        if let activeSource = vm.activeSourceSummary {
+            return activeSource.source.title
+        }
+        let selectedIDs = vm.filter.selectedSourceIDs
+        if selectedIDs.count > 1 {
+            let count = vm.selectedSourceSummaries.isEmpty ? selectedIDs.count : vm.selectedSourceSummaries.count
+            return L10n.MainWindow.selectedSourcesHeader(count, language: language)
+        }
+        return L10n.Sidebar.sourcesSection(language: language).localizedCapitalized
+    }
+
+    internal static func collapsedTagsChipTitle(
+        for vm: LibraryViewModel,
+        language: ResolvedLanguage? = nil
+    ) -> String {
+        if case .tag(let tagID) = vm.filter,
+           let summary = vm.tags.first(where: { $0.id == tagID }) {
+            return "#\(summary.tag.name)"
+        }
+        return L10n.Sidebar.tagsSection(language: language).localizedCapitalized
+    }
+
+    internal static func resolveSourcePopoverTap(
+        currentFilter: HighlightFilter,
+        tappedSourceID: UUID,
+        isCommandPressed: Bool
+    ) -> (nextFilter: HighlightFilter, shouldDismissPopover: Bool) {
+        let previous = SidebarSelectionResolver.items(for: currentFilter)
+        if isCommandPressed {
+            var next = previous
+            let item = SidebarSelectionItem.source(tappedSourceID)
+            if next.contains(item) {
+                next.remove(item)
+            } else {
+                next.insert(item)
+            }
+            let resolved = SidebarSelectionResolver.resolve(previous: previous, next: next)
+            return (resolved, false)
+        }
+
+        if currentFilter == .source(tappedSourceID) {
+            return (.all, true)
+        }
+
+        let resolved = SidebarSelectionResolver.resolve(
+            previous: previous,
+            next: [.source(tappedSourceID)]
+        )
+        return (resolved, true)
+    }
+
+    internal static func resolveTagPopoverTap(
+        currentFilter: HighlightFilter,
+        tappedTagID: UUID?
+    ) -> HighlightFilter {
+        guard let tappedTagID else {
+            return .all
+        }
+        if currentFilter == .tag(tappedTagID) {
+            return .all
+        }
+        let previous = SidebarSelectionResolver.items(for: currentFilter)
+        return SidebarSelectionResolver.resolve(previous: previous, next: [.tag(tappedTagID)])
+    }
+
+    private static func isTagFilterActive(_ filter: HighlightFilter) -> Bool {
+        if case .tag = filter {
+            return true
+        }
+        return false
+    }
+
+    // MARK: - Actions & Coordination
+
+    private func toggleSidebarAnimated() {
+        let animation = vm.isSidebarCollapsed ? SageMotion.surfaceEnter : SageMotion.surfaceExit
+        withAnimation(animation) {
+            vm.toggleSidebar()
+        }
+    }
+
     private func applyPendingHighlightFocusIfNeeded() {
         guard let request = appState.pendingHighlightFocus else { return }
         appState.consumePendingHighlightFocus(id: request.id)
@@ -136,55 +269,180 @@ struct MainWindowContentView: View {
         }
     }
 
-    // MARK: - Middle Pane
+    // MARK: - Workspace Column
 
-    private var middlePane: some View {
+    private var workspaceColumn: some View {
         VStack(spacing: 0) {
-            headerBar
-            Divider()
+            unifiedTopCommandBar
 
-            Group {
-                if vm.viewMode == .list {
-                    HighlightListView(vm: vm)
-                } else {
-                    BoardGridView(vm: vm)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Rectangle()
+                .fill(SageColors.outlineVariant)
+                .frame(height: SageBorder.hairline)
+
+            workspaceContent
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(SageColors.surface)
     }
 
-    private var headerBar: some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(vm.headerTitle(language: language))
-                    .font(.system(size: 14, weight: .semibold))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                Text(L10n.MainWindow.highlightCount(vm.highlights.count, language: language))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+    private var unifiedTopCommandBar: some View {
+        HStack(spacing: SageSpacing.gutterMD) {
+            if Self.usesCollapsedTopbarFilters(for: vm) {
+                collapsedLeadingControls
+            } else {
+                activeFilterStatusPill
             }
 
-            Spacer(minLength: 8)
+            Spacer(minLength: SageSpacing.gutterSM)
 
-            searchField
+            trailingCommandControls
+        }
+        .padding(
+            .leading,
+            vm.isSidebarCollapsed ? MainWindowLayout.trafficLightClearance : SageSpacing.pageMargin
+        )
+        .padding(.trailing, SageSpacing.pageMargin)
+        .padding(.vertical, SageSpacing.gutterMD)
+        .frame(minHeight: MainWindowLayout.paneHeaderHeight)
+        .background(SageColors.surfaceContainerLow)
+    }
+
+    private var activeFilterStatusPill: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "line.3.horizontal.decrease")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(SageColors.primary)
+
+            Text(vm.headerTitle(language: language))
+                .sageText(.labelMd, color: SageColors.onSurface)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            Text("\(vm.highlights.count)")
+                .sageText(.monoSm, color: SageColors.onSurfaceVariant, tabularNums: true)
+        }
+        .padding(.horizontal, SageSpacing.gutterMD)
+        .padding(.vertical, 5)
+        .background(Capsule().fill(SageColors.surfaceContainerLowest))
+        .overlay(
+            Capsule().strokeBorder(SageColors.outlineVariant, lineWidth: SageBorder.hairline)
+        )
+    }
+
+    private var collapsedLeadingControls: some View {
+        HStack(spacing: SageSpacing.gutterSM) {
+            Button {
+                toggleSidebarAnimated()
+            } label: {
+                Image(systemName: "sidebar.left")
+                    .font(.system(size: 14, weight: .medium))
+            }
+            .buttonStyle(SageIconButtonStyle(size: 32, isCircular: true))
+            .background(Circle().fill(SageColors.surfaceContainerLowest))
+            .overlay(
+                Circle().strokeBorder(SageColors.outlineVariant, lineWidth: SageBorder.hairline)
+            )
+            .help(L10n.Sidebar.toggleShowHelp(language: language))
+            .accessibilityLabel(L10n.Sidebar.toggleShowHelp(language: language))
+
+            collapsedFilterBar
+        }
+    }
+
+    private var collapsedFilterBar: some View {
+        HStack(spacing: SageSpacing.gutterXS) {
+            SageFilterChip(
+                title: L10n.Sidebar.allHighlights(language: language),
+                count: vm.counts.all,
+                isSelected: vm.filter == .all
+            ) {
+                isSourcesPopoverPresented = false
+                isTagsPopoverPresented = false
+                vm.filter = .all
+            }
+
+            SageFilterChip(
+                title: L10n.Sidebar.unannotated(language: language),
+                count: vm.counts.unannotated,
+                isSelected: vm.filter == .unannotated
+            ) {
+                isSourcesPopoverPresented = false
+                isTagsPopoverPresented = false
+                vm.filter = (vm.filter == .unannotated) ? .all : .unannotated
+            }
+
+            SageFilterChip(
+                title: Self.collapsedSourcesChipTitle(for: vm, language: language),
+                count: vm.sources.count,
+                systemImage: "folder",
+                showChevron: true,
+                isSelected: !vm.filter.selectedSourceIDs.isEmpty
+            ) {
+                isTagsPopoverPresented = false
+                isSourcesPopoverPresented.toggle()
+            }
+            .frame(maxWidth: 184, alignment: .leading)
+            .popover(isPresented: $isSourcesPopoverPresented, arrowEdge: .bottom) {
+                CollapsedSourcesPopoverView(
+                    vm: vm,
+                    query: $sourcePopoverQuery,
+                    onDismiss: {
+                        isSourcesPopoverPresented = false
+                    }
+                )
+            }
+
+            SageFilterChip(
+                title: Self.collapsedTagsChipTitle(for: vm, language: language),
+                count: vm.tags.count,
+                systemImage: "tag",
+                showChevron: true,
+                isSelected: Self.isTagFilterActive(vm.filter)
+            ) {
+                isSourcesPopoverPresented = false
+                isTagsPopoverPresented.toggle()
+            }
+            .popover(isPresented: $isTagsPopoverPresented, arrowEdge: .bottom) {
+                CollapsedTagsPopoverView(
+                    vm: vm,
+                    onDismiss: {
+                        isTagsPopoverPresented = false
+                    }
+                )
+            }
+        }
+    }
+
+    private var trailingCommandControls: some View {
+        HStack(spacing: SageSpacing.gutterSM) {
+            SageSearchField(
+                placeholder: L10n.MainWindow.searchPlaceholder(language: language),
+                text: $vm.searchQuery,
+                shortcutHint: "⌘F",
+                isFocused: $isSearchFocused
+            )
+            .frame(minWidth: 150, idealWidth: 184, maxWidth: 184)
 
             Button {
                 vm.toggleBoardMode()
             } label: {
-                Label(
-                    vm.viewMode == .list
-                        ? L10n.MainWindow.boardMode(language: language)
-                        : L10n.MainWindow.listMode(language: language),
-                    systemImage: vm.viewMode == .list ? "square.grid.2x2" : "list.bullet"
-                )
-                .font(.system(size: 12))
+                HStack(spacing: 6) {
+                    Image(systemName: vm.viewMode == .list ? "square.grid.2x2" : "list.bullet")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(SageColors.primary)
+                    Text(
+                        vm.viewMode == .list
+                            ? L10n.MainWindow.boardMode(language: language)
+                            : L10n.MainWindow.listMode(language: language)
+                    )
+                    .lineLimit(1)
+                    Text("⌘2")
+                        .sageText(.monoSm, color: SageColors.onSurfaceVariant, tabularNums: true)
+                }
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            .buttonStyle(SageSecondaryButtonStyle(isActive: vm.viewMode == .board))
+            .fixedSize(horizontal: true, vertical: false)
             .keyboardShortcut("2", modifiers: .command)
             .help(L10n.MainWindow.toggleViewModeHelp(language: language))
 
@@ -198,67 +456,269 @@ struct MainWindowContentView: View {
                     LibraryExportPanels.exportAllSources(using: vm)
                 }
             } label: {
-                Label(L10n.MainWindow.exportButton(language: language), systemImage: "square.and.arrow.up")
-                    .font(.system(size: 12))
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .help(Self.toolbarExportHelpText(for: Self.toolbarExportMode(for: vm), language: language))
-
-            if vm.viewMode == .list {
-                Button {
-                    vm.isInspectorVisible.toggle()
-                } label: {
-                    Image(systemName: "sidebar.right")
-                        .font(.system(size: 12))
+                HStack(spacing: 6) {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.system(size: 12, weight: .medium))
+                    Text(L10n.MainWindow.exportButton(language: language))
+                        .lineLimit(1)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .help(
-                    vm.isInspectorVisible
-                        ? L10n.MainWindow.hideInspectorHelp(language: language)
-                        : L10n.MainWindow.showInspectorHelp(language: language)
-                )
             }
+            .buttonStyle(SagePrimaryButtonStyle())
+            .fixedSize(horizontal: true, vertical: false)
+            .help(Self.toolbarExportHelpText(for: Self.toolbarExportMode(for: vm), language: language))
         }
-        .padding(.horizontal, 14)
-        .frame(height: MainWindowLayout.paneHeaderHeight)
     }
 
-    private var searchField: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-
-            TextField(L10n.MainWindow.searchPlaceholder(language: language), text: $vm.searchQuery)
-                .textFieldStyle(.plain)
-                .font(.system(size: 12))
-                .frame(width: 180)
-
-            if !vm.searchQuery.isEmpty {
-                Button {
-                    vm.searchQuery = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
-                }
-                .buttonStyle(.plain)
+    @ViewBuilder
+    private var workspaceContent: some View {
+        if vm.viewMode == .list {
+            HSplitView {
+                HighlightListView(vm: vm)
+                    .frame(minWidth: 320, idealWidth: 420, maxWidth: 560, maxHeight: .infinity)
+                HighlightInspectorView(vm: vm)
+                    .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            BoardGridView(vm: vm)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(
-            Color(nsColor: .textBackgroundColor),
-            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
-        )
     }
 }
+
+// MARK: - Collapsed Filter Popovers
+
+private struct CollapsedSourcesPopoverView: View {
+    @ObservedObject var vm: LibraryViewModel
+    @Binding var query: String
+    let onDismiss: () -> Void
+    @Environment(\.appLanguage) private var language
+
+    private var filteredSources: [SourceSummary] {
+        MainWindowContentView.filteredPopoverSources(vm.sources, query: query)
+    }
+
+    private var isAllSourcesSelected: Bool {
+        vm.filter.selectedSourceIDs.isEmpty
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SageSearchField(
+                placeholder: L10n.MainWindow.collapsedFilterSourcesPlaceholder(language: language),
+                text: $query
+            )
+            .padding(SageSpacing.gutterSM)
+            .background(SageColors.surfaceContainerLow)
+
+            Rectangle()
+                .fill(SageColors.outlineVariant)
+                .frame(height: SageBorder.hairline)
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    PopoverOptionRow(isSelected: isAllSourcesSelected) {
+                        vm.filter = .all
+                        onDismiss()
+                    } content: {
+                        HStack(spacing: SageSpacing.gutterSM) {
+                            Image(systemName: isAllSourcesSelected ? "checkmark" : "folder")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(
+                                    isAllSourcesSelected ? SageColors.primary : SageColors.onSurfaceVariant
+                                )
+                                .frame(width: 14)
+
+                            Text(L10n.MainWindow.collapsedAllSources(language: language))
+                                .sageText(.labelMd, color: SageColors.onSurface)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+
+                            Spacer(minLength: SageSpacing.gutterSM)
+
+                            Text("\(vm.counts.all)")
+                                .sageText(.monoSm, color: SageColors.onSurfaceVariant, tabularNums: true)
+                        }
+                    }
+
+                    if filteredSources.isEmpty {
+                        Text(L10n.Sidebar.emptySources(language: language))
+                            .sageText(.bodySm, color: SageColors.onSurfaceVariant)
+                            .padding(.horizontal, SageSpacing.gutterSM)
+                            .padding(.vertical, SageSpacing.gutterMD)
+                    } else {
+                        ForEach(filteredSources) { summary in
+                            let isSelected = vm.filter.selectedSourceIDs.contains(summary.id)
+                            PopoverOptionRow(isSelected: isSelected) {
+                                let isCommandPressed = NSEvent.modifierFlags.contains(.command)
+                                let result = MainWindowContentView.resolveSourcePopoverTap(
+                                    currentFilter: vm.filter,
+                                    tappedSourceID: summary.id,
+                                    isCommandPressed: isCommandPressed
+                                )
+                                vm.filter = result.nextFilter
+                                if result.shouldDismissPopover {
+                                    onDismiss()
+                                }
+                            } content: {
+                                HStack(spacing: SageSpacing.gutterSM) {
+                                    Image(
+                                        systemName: isSelected
+                                            ? "checkmark"
+                                            : summary.source.kind.sidebarSymbolName
+                                    )
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(
+                                        isSelected ? SageColors.primary : SageColors.onSurfaceVariant
+                                    )
+                                    .frame(width: 14)
+
+                                    Text(summary.source.title)
+                                        .sageText(.bodySm, color: SageColors.onSurface)
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+
+                                    Spacer(minLength: SageSpacing.gutterSM)
+
+                                    Text("\(summary.highlightCount)")
+                                        .sageText(.monoSm, color: SageColors.onSurfaceVariant, tabularNums: true)
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(SageSpacing.gutterXS)
+            }
+            .frame(maxHeight: 256)
+        }
+        .frame(width: 320)
+        .background(SageColors.surface)
+    }
+}
+
+private struct CollapsedTagsPopoverView: View {
+    @ObservedObject var vm: LibraryViewModel
+    let onDismiss: () -> Void
+    @Environment(\.appLanguage) private var language
+
+    private var activeTagID: UUID? {
+        if case .tag(let id) = vm.filter {
+            return id
+        }
+        return nil
+    }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 2) {
+                PopoverOptionRow(isSelected: activeTagID == nil) {
+                    vm.filter = MainWindowContentView.resolveTagPopoverTap(
+                        currentFilter: vm.filter,
+                        tappedTagID: nil
+                    )
+                    onDismiss()
+                } content: {
+                    HStack(spacing: SageSpacing.gutterSM) {
+                        Image(systemName: activeTagID == nil ? "checkmark" : "tag")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(
+                                activeTagID == nil ? SageColors.primary : SageColors.onSurfaceVariant
+                            )
+                            .frame(width: 14)
+
+                        Text(L10n.MainWindow.collapsedAllTags(language: language))
+                            .sageText(.labelMd, color: SageColors.onSurface)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+
+                        Spacer(minLength: SageSpacing.gutterSM)
+
+                        Text("\(vm.counts.all)")
+                            .sageText(.monoSm, color: SageColors.onSurfaceVariant, tabularNums: true)
+                    }
+                }
+
+                if vm.tags.isEmpty {
+                    Text(L10n.Sidebar.emptyTags(language: language))
+                        .sageText(.bodySm, color: SageColors.onSurfaceVariant)
+                        .padding(.horizontal, SageSpacing.gutterSM)
+                        .padding(.vertical, SageSpacing.gutterMD)
+                } else {
+                    ForEach(vm.tags) { summary in
+                        let isSelected = activeTagID == summary.id
+                        PopoverOptionRow(isSelected: isSelected) {
+                            vm.filter = MainWindowContentView.resolveTagPopoverTap(
+                                currentFilter: vm.filter,
+                                tappedTagID: summary.id
+                            )
+                            onDismiss()
+                        } content: {
+                            HStack(spacing: SageSpacing.gutterSM) {
+                                SageTagChip(name: summary.tag.name, isSelected: isSelected)
+
+                                Spacer(minLength: SageSpacing.gutterSM)
+
+                                Text("\(summary.highlightCount)")
+                                    .sageText(.monoSm, color: SageColors.onSurfaceVariant, tabularNums: true)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(SageSpacing.gutterXS)
+        }
+        .frame(width: 256)
+        .frame(maxHeight: 280)
+        .background(SageColors.surface)
+    }
+}
+
+private struct PopoverOptionRow<Content: View>: View {
+    let isSelected: Bool
+    let action: () -> Void
+    private let content: () -> Content
+
+    @State private var isHovered: Bool = false
+
+    init(
+        isSelected: Bool,
+        action: @escaping () -> Void,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.isSelected = isSelected
+        self.action = action
+        self.content = content
+    }
+
+    var body: some View {
+        Button(action: action) {
+            content()
+                .padding(.horizontal, SageSpacing.gutterSM)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: SageRadius.defaultRadius, style: .continuous)
+                        .fill(backgroundColor)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: SageRadius.defaultRadius, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(SageMotion.stateChange) {
+                isHovered = hovering
+            }
+        }
+    }
+
+    private var backgroundColor: Color {
+        if isSelected {
+            return SageColors.surfaceContainerLow
+        }
+        return isHovered ? SageColors.surfaceContainer : .clear
+    }
+}
+
+// MARK: - MainWindow Session & Revision Bridge
 
 @MainActor
 final class MainWindowSession: ObservableObject {

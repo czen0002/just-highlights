@@ -11,22 +11,48 @@ import Testing
 @Suite("LibraryViewModel & Focus Board")
 @MainActor
 struct LibraryViewModelAndBoardTests {
-    @Test("toggleBoardMode collapses sidebar and inspector, then restores prior state on exit")
-    func boardModeTogglesAndRestoresColumns() throws {
+    @Test("toggleSidebar flips isSidebarCollapsed deterministically")
+    func toggleSidebarFlipsCollapsedState() throws {
         let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
         let vm = LibraryViewModel(repository: repo)
-        vm.columnVisibility = .all
+
+        #expect(vm.isSidebarCollapsed == false)
+
+        vm.toggleSidebar()
+        #expect(vm.isSidebarCollapsed == true)
+
+        vm.toggleSidebar()
+        #expect(vm.isSidebarCollapsed == false)
+    }
+
+    @Test("toggleBoardMode switches list and board while preserving isSidebarCollapsed")
+    func boardModePreservesSidebarCollapsedState() throws {
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let vm = LibraryViewModel(repository: repo)
+        vm.isSidebarCollapsed = false
         vm.isInspectorVisible = true
 
         vm.toggleBoardMode()
         #expect(vm.viewMode == .board)
-        #expect(vm.columnVisibility == .detailOnly)
+        #expect(vm.isSidebarCollapsed == false)
         #expect(vm.isInspectorVisible == false)
 
         vm.toggleBoardMode()
         #expect(vm.viewMode == .list)
-        #expect(vm.columnVisibility == .all)
+        #expect(vm.isSidebarCollapsed == false)
         #expect(vm.isInspectorVisible == true)
+
+        // Collapse sidebar, then toggle Board <-> List: sidebar remains collapsed
+        vm.toggleSidebar()
+        #expect(vm.isSidebarCollapsed == true)
+
+        vm.toggleBoardMode()
+        #expect(vm.viewMode == .board)
+        #expect(vm.isSidebarCollapsed == true)
+
+        vm.toggleBoardMode()
+        #expect(vm.viewMode == .list)
+        #expect(vm.isSidebarCollapsed == true)
     }
 
     @Test("mergeDrag merges same-source cards with UndoManager undo/redo and rejects cross-source")
@@ -81,22 +107,61 @@ struct LibraryViewModelAndBoardTests {
         #expect(vm.highlights.count == 3)
     }
 
-    @Test("toggleBoardMode preserves custom prior column and inspector visibility")
-    func boardModePreservesCustomVisibility() throws {
+    @Test("sidebarSearchQuery filters sources and tags case-insensitively and returns full arrays when blank")
+    func sidebarSearchFiltersSourcesAndTagsCaseInsensitively() throws {
         let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let pdfSource = CapturedSource(
+            kind: .pdf,
+            title: "The Elements of Typographic Style",
+            url: nil,
+            filePath: "/books/typographic.pdf",
+            appName: "Preview",
+            appBundleID: "preview",
+            canonicalKey: "file:/books/typographic.pdf"
+        )
+        let webSource = CapturedSource(
+            kind: .web,
+            title: "Tools for Thought & Quiet Margins",
+            url: "https://example.com/tools",
+            filePath: nil,
+            appName: "Safari",
+            appBundleID: "safari",
+            canonicalKey: "web:https://example.com/tools"
+        )
+
+        _ = try repo.saveCaptured(
+            CapturedPayload(quote: "Typography quote", source: pdfSource, capturedAt: Date(timeIntervalSince1970: 10)),
+            note: "",
+            tagNames: ["Typography", "Craft"]
+        )
+        _ = try repo.saveCaptured(
+            CapturedPayload(quote: "Workflow quote", source: webSource, capturedAt: Date(timeIntervalSince1970: 20)),
+            note: "",
+            tagNames: ["workflow", "calm-ui"]
+        )
+
         let vm = LibraryViewModel(repository: repo)
-        vm.columnVisibility = .doubleColumn
-        vm.isInspectorVisible = false
+        vm.reload()
 
-        vm.toggleBoardMode()
-        #expect(vm.viewMode == .board)
-        #expect(vm.columnVisibility == .detailOnly)
-        #expect(vm.isInspectorVisible == false)
+        #expect(vm.sidebarSearchQuery == "")
+        #expect(vm.filteredSourcesForSidebar.count == 2)
+        #expect(vm.filteredTagsForSidebar.count == 4)
 
-        vm.toggleBoardMode()
-        #expect(vm.viewMode == .list)
-        #expect(vm.columnVisibility == .doubleColumn)
-        #expect(vm.isInspectorVisible == false)
+        vm.sidebarSearchQuery = "   \n\t  "
+        #expect(vm.filteredSourcesForSidebar.count == 2)
+        #expect(vm.filteredTagsForSidebar.count == 4)
+
+        vm.sidebarSearchQuery = "TYPO"
+        #expect(vm.filteredSourcesForSidebar.map(\.source.title) == ["The Elements of Typographic Style"])
+        #expect(vm.filteredTagsForSidebar.map(\.tag.normalizedName) == ["typography"])
+
+        vm.sidebarSearchQuery = "#CALM"
+        #expect(vm.filteredSourcesForSidebar.isEmpty)
+        #expect(vm.filteredTagsForSidebar.map(\.tag.normalizedName) == ["calm-ui"])
+
+        vm.sidebarSearchQuery = "quiet margins"
+        #expect(vm.filteredSourcesForSidebar.map(\.source.title) == ["Tools for Thought & Quiet Margins"])
+        #expect(vm.filteredTagsForSidebar.isEmpty)
     }
 
     @Test("reload filters across all, unannotated, source, tag, and searchQuery")

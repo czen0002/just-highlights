@@ -1,4 +1,5 @@
 import AppKit
+import AppLocalization
 import Foundation
 import SwiftUI
 import Testing
@@ -8,103 +9,191 @@ import Testing
 @testable import JustHighlightsUI
 @testable import Storage
 
-@Suite("MainWindow SplitView & Toolbar Alignment", .serialized)
+@Suite("MainWindow Sage Archive Shell & Layout", .serialized)
 @MainActor
 struct MainWindowLayoutAlignmentTests {
-    @Test("MainWindowContentView hides window toolbar background while keeping inspector attached to NavigationSplitView")
-    func mainWindowHidesWindowToolbarBackground() throws {
+    @Test("MainWindowLayout constants match Sage Archive collapsible shell metrics")
+    func mainWindowLayoutConstantsMatchSageArchiveShell() {
+        #expect(MainWindowLayout.sidebarWidth == 256)
+        #expect(MainWindowLayout.paneHeaderHeight == 56)
+        #expect(MainWindowLayout.trafficLightClearance == 76)
+    }
+
+    @Test("MainWindowContentView switches between expanded status pill and collapsed filter bar while hosting Master-Detail HSplitView")
+    func mainWindowShellSwitchesTopbarModesAndHostsMasterDetailSideBySide() throws {
         let (appState, _, cleanup) = try makeAppStateAndDetail()
         defer { cleanup() }
 
         let session = MainWindowSession(appState: appState)
-        let contentView = MainWindowContentView(
+        session.vm.reload()
+
+        // Expanded sidebar state: hosts SidebarView + topbar status pill + HSplitView(HighlightListView, HighlightInspectorView)
+        session.vm.isSidebarCollapsed = false
+        let expandedContent = MainWindowContentView(
             appState: appState,
             vm: session.vm,
             revisionBridge: session.revisionBridge
         )
-        let bodyValue: Any = contentView.body
+        let expandedTypeDesc = String(describing: type(of: expandedContent.body))
+        #expect(!expandedTypeDesc.contains("NavigationSplitView"))
+        #expect(expandedTypeDesc.contains("HSplitView"))
+        #expect(expandedTypeDesc.contains("HighlightListView"))
+        #expect(expandedTypeDesc.contains("HighlightInspectorView"))
+        #expect(MainWindowContentView.usesCollapsedTopbarFilters(for: session.vm) == false)
 
-        let toolbarAppearanceModifiers = collectModifiers(
-            in: bodyValue,
-            matchingTypeNameContaining: "ToolbarAppearanceModifier"
+        let window = makeHostedWindow(
+            rootView: MainWindowContentView(
+                appState: appState,
+                vm: session.vm,
+                revisionBridge: session.revisionBridge
+            ),
+            size: NSSize(width: 1240, height: 780)
         )
-        let hasHiddenWindowToolbarBackground = toolbarAppearanceModifiers.contains { modifier in
-            let mirror = Mirror(reflecting: modifier)
-            let visibilityMatches = mirror.children.first(where: { $0.label == "backgroundVisibility" }).map {
-                String(describing: $0.value).contains("hidden")
-            } ?? false
-            let barsMatches = mirror.children.first(where: { $0.label == "bars" }).map {
-                String(describing: $0.value).contains("windowToolbar")
-            } ?? false
-            return visibilityMatches && barsMatches
-        }
+        defer { window.close() }
 
-        #expect(
-            hasHiddenWindowToolbarBackground,
-            "MainWindowContentView must apply .toolbarBackground(.hidden, for: .windowToolbar)"
+        let splitView = try #require(
+            locateMasterDetailSplitView(in: window),
+            "Expected HSplitView hosting HighlightListView and HighlightInspectorView side-by-side"
         )
+        #expect(splitView.arrangedSubviews.count == 2)
+        let expandedSplitWidth = splitView.bounds.width
+        #expect(splitView.arrangedSubviews[0].bounds.width >= 300)
+        #expect(splitView.arrangedSubviews[1].bounds.width >= 380)
+        #expect(!descendants(of: splitView.arrangedSubviews[0], matching: NSTableView.self).isEmpty)
 
-        // Confirm `.inspector(...)` remains attached to `NavigationSplitView` so the window title stays scoped to the middle column.
-        let bodyTypeDescription = String(describing: type(of: bodyValue))
-        #expect(bodyTypeDescription.contains("NavigationSplitView"))
-        #expect(bodyTypeDescription.contains("Inspector"))
+        // Collapse sidebar: switches to collapsed topbar filter bar and widens Master-Detail workspace
+        session.vm.toggleSidebar()
+        #expect(session.vm.isSidebarCollapsed == true)
+        #expect(MainWindowContentView.usesCollapsedTopbarFilters(for: session.vm) == true)
+
+        window.layoutIfNeeded()
+        pumpMainRunLoop()
+        window.layoutIfNeeded()
+        pumpMainRunLoop()
+
+        let collapsedSplitView = try #require(locateMasterDetailSplitView(in: window))
+        #expect(collapsedSplitView.arrangedSubviews.count == 2)
+        #expect(collapsedSplitView.bounds.width > expandedSplitWidth + 150)
+
+        // Switching to Board mode keeps sidebar collapsed
+        session.vm.toggleBoardMode()
+        #expect(session.vm.viewMode == .board)
+        #expect(session.vm.isSidebarCollapsed == true)
+        #expect(MainWindowContentView.usesCollapsedTopbarFilters(for: session.vm) == true)
     }
 
-    @Test("Middle pane headerBar and inspector actionToolbar place their bottom dividers at the same Y offset")
-    func middleHeaderAndInspectorActionToolbarDividersAlign() throws {
-        let (appState, detail, cleanup) = try makeAppStateAndDetail()
-        defer { cleanup() }
-
-        let mainWindow = makeHostedWindow(
-            rootView: MainWindowView(appState: appState),
-            size: NSSize(width: 1080, height: 700)
+    @Test("Collapsed topbar popovers support source filtering, Cmd-click multi-source selection, tag selection, and localized chip labels")
+    func collapsedTopbarPopoverFilteringAndMultiSourceSelection() throws {
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let sourceA = CapturedSource(
+            kind: .web,
+            title: "Tools for Thought",
+            url: "https://example.com/tools",
+            filePath: nil,
+            appName: "Safari",
+            appBundleID: "com.apple.Safari",
+            canonicalKey: "web:https://example.com/tools"
         )
-        defer { mainWindow.close() }
-
-        let middleOffset = try #require(
-            measureMiddlePaneHeaderPlusDividerHeight(in: mainWindow),
-            "Expected to locate middle pane list scroll view inside MainWindowView"
+        let sourceB = CapturedSource(
+            kind: .pdf,
+            title: "Elements of Typographic Style",
+            url: nil,
+            filePath: "/books/elements.pdf",
+            appName: "Preview",
+            appBundleID: "com.apple.Preview",
+            canonicalKey: "file:/books/elements.pdf"
+        )
+        let hA = try repo.saveCaptured(
+            CapturedPayload(quote: "Quote A", source: sourceA, capturedAt: Date(timeIntervalSince1970: 10)),
+            note: "",
+            tagNames: ["workflow"]
+        )
+        let hB = try repo.saveCaptured(
+            CapturedPayload(quote: "Quote B", source: sourceB, capturedAt: Date(timeIntervalSince1970: 20)),
+            note: "Note B",
+            tagNames: ["typography"]
         )
 
-        let vm = LibraryViewModel(repository: appState.repository)
+        let vm = LibraryViewModel(repository: repo)
         vm.reload()
-        vm.selectedHighlightIDs = [detail.id]
 
-        let inspectorWindow = makeHostedWindow(
-            rootView: HighlightInspectorView(vm: vm),
-            size: NSSize(width: 330, height: 640),
-            styleMask: [.borderless]
+        // Popover source filtering
+        #expect(MainWindowContentView.filteredPopoverSources(vm.sources, query: "  ").count == 2)
+        let filtered = MainWindowContentView.filteredPopoverSources(vm.sources, query: "typo")
+        #expect(filtered.map(\.id) == [hB.source.id])
+
+        // Default chip titles
+        #expect(MainWindowContentView.collapsedSourcesChipTitle(for: vm, language: .en) == "Sources")
+        #expect(MainWindowContentView.collapsedSourcesChipTitle(for: vm, language: .zhHans) == "来源")
+        #expect(MainWindowContentView.collapsedTagsChipTitle(for: vm, language: .en) == "Tags")
+        #expect(MainWindowContentView.collapsedTagsChipTitle(for: vm, language: .zhHant) == "標籤")
+
+        // Plain-click selects single source and dismisses popover
+        let singleTap = MainWindowContentView.resolveSourcePopoverTap(
+            currentFilter: vm.filter,
+            tappedSourceID: hA.source.id,
+            isCommandPressed: false
         )
-        defer { inspectorWindow.close() }
+        #expect(singleTap.nextFilter == .source(hA.source.id))
+        #expect(singleTap.shouldDismissPopover == true)
+        vm.filter = singleTap.nextFilter
+        #expect(MainWindowContentView.collapsedSourcesChipTitle(for: vm, language: .en) == "Tools for Thought")
 
-        let inspectorOffset = try #require(
-            measureInspectorHeaderPlusDividerHeight(in: inspectorWindow),
-            "Expected to locate detail ScrollView inside HighlightInspectorView"
+        // Cmd-click adds second source and keeps popover open
+        let multiTap = MainWindowContentView.resolveSourcePopoverTap(
+            currentFilter: vm.filter,
+            tappedSourceID: hB.source.id,
+            isCommandPressed: true
         )
+        #expect(multiTap.nextFilter == .sources([hA.source.id, hB.source.id]))
+        #expect(multiTap.shouldDismissPopover == false)
+        vm.filter = multiTap.nextFilter
+        #expect(MainWindowContentView.collapsedSourcesChipTitle(for: vm, language: .en) == "2 Selected Sources")
 
-        let expectedMin = MainWindowLayout.paneHeaderHeight
-        let expectedMax = MainWindowLayout.paneHeaderHeight + 2
-
-        #expect(
-            abs(middleOffset - inspectorOffset) <= 0.5,
-            "Middle pane header+divider (\(middleOffset)pt) and inspector toolbar+divider (\(inspectorOffset)pt) must align"
+        // Cmd-click toggles source off cleanly
+        let deselectA = MainWindowContentView.resolveSourcePopoverTap(
+            currentFilter: vm.filter,
+            tappedSourceID: hA.source.id,
+            isCommandPressed: true
         )
-        #expect(middleOffset >= expectedMin && middleOffset <= expectedMax)
-        #expect(inspectorOffset >= expectedMin && inspectorOffset <= expectedMax)
+        #expect(deselectA.nextFilter == .source(hB.source.id))
+        #expect(deselectA.shouldDismissPopover == false)
+
+        // Plain-click on sole selected source resets to .all
+        let resetTap = MainWindowContentView.resolveSourcePopoverTap(
+            currentFilter: deselectA.nextFilter,
+            tappedSourceID: hB.source.id,
+            isCommandPressed: false
+        )
+        #expect(resetTap.nextFilter == .all)
+        #expect(resetTap.shouldDismissPopover == true)
+
+        // Tag popover selection & toggle off
+        let workflowTagID = try #require(vm.tags.first(where: { $0.tag.normalizedName == "workflow" })?.id)
+        vm.filter = MainWindowContentView.resolveTagPopoverTap(
+            currentFilter: .all,
+            tappedTagID: workflowTagID
+        )
+        #expect(vm.filter == .tag(workflowTagID))
+        #expect(MainWindowContentView.collapsedTagsChipTitle(for: vm, language: .en) == "#workflow")
+
+        vm.filter = MainWindowContentView.resolveTagPopoverTap(
+            currentFilter: vm.filter,
+            tappedTagID: workflowTagID
+        )
+        #expect(vm.filter == .all)
+
+        vm.filter = MainWindowContentView.resolveTagPopoverTap(
+            currentFilter: .tag(workflowTagID),
+            tappedTagID: nil
+        )
+        #expect(vm.filter == .all)
     }
 
-    @Test("MainWindowLayout.paneHeaderHeight comfortably fits headerBar two-line title and count without vertical clipping")
-    func headerBarFitsInsidePaneHeaderHeightWithoutClipping() throws {
-        let titleFont = NSFont.systemFont(ofSize: 14, weight: .semibold)
-        let countFont = NSFont.systemFont(ofSize: 11, weight: .regular)
-        let titleLineHeight = ceil(titleFont.ascender - titleFont.descender + titleFont.leading)
-        let countLineHeight = ceil(countFont.ascender - countFont.descender + countFont.leading)
-        let twoLineStackHeight = titleLineHeight + 1 + countLineHeight
-
-        #expect(
-            twoLineStackHeight + 8 <= MainWindowLayout.paneHeaderHeight,
-            "Two-line header stack (\(twoLineStackHeight)pt) must fit inside paneHeaderHeight (\(MainWindowLayout.paneHeaderHeight)pt) with vertical breathing room"
-        )
+    @Test("Notification names for sidebar toggle and search focus are defined")
+    func windowCommandNotificationNamesExist() {
+        #expect(Notification.Name.justHighlightsToggleSidebar != Notification.Name.justHighlightsFocusSearch)
+        #expect(Notification.Name.justHighlightsToggleSidebar != Notification.Name.justHighlightsFlushPendingEdits)
     }
 
     @Test("bundle-app.sh resolves deployment target from Info.plist and active SDK version from SDKROOT")
@@ -172,30 +261,6 @@ struct MainWindowLayoutAlignmentTests {
         #expect(stdout == "minos=\(expectedMinOS) sdk=26.5")
     }
 
-    // MARK: - SwiftUI Modifier Inspection Helpers
-
-    private func collectModifiers(in root: Any, matchingTypeNameContaining needle: String, depth: Int = 0) -> [Any] {
-        guard depth < 24 else { return [] }
-        var results: [Any] = []
-        let typeName = String(describing: type(of: root))
-        if typeName.contains(needle) {
-            results.append(root)
-        }
-        let mirror = Mirror(reflecting: root)
-        for child in mirror.children {
-            if child.label == "modifier" || child.label == "content" {
-                results.append(
-                    contentsOf: collectModifiers(
-                        in: child.value,
-                        matchingTypeNameContaining: needle,
-                        depth: depth + 1
-                    )
-                )
-            }
-        }
-        return results
-    }
-
     // MARK: - Hosting & Measurement Helpers
 
     private func makeHostedWindow<Content: View>(
@@ -226,40 +291,10 @@ struct MainWindowLayoutAlignmentTests {
         RunLoop.main.run(until: Date(timeIntervalSinceNow: duration))
     }
 
-    private func measureMiddlePaneHeaderPlusDividerHeight(in window: NSWindow) -> CGFloat? {
+    private func locateMasterDetailSplitView(in window: NSWindow) -> NSSplitView? {
         guard let rootView = window.contentView else { return nil }
         let splitViews = descendants(of: rootView, matching: NSSplitView.self)
-        // Outer NSSplitView wraps `.inspector`; inner NSSplitView is the NavigationSplitView
-        // whose arrangedSubviews[0] is the sidebar and arrangedSubviews[1] is the middle pane.
-        guard let navigationSplitView = splitViews.last(where: { $0.arrangedSubviews.count >= 2 }) else {
-            return nil
-        }
-
-        let middlePaneView = navigationSplitView.arrangedSubviews[1]
-        let scrollViews = descendants(of: middlePaneView, matching: NSScrollView.self)
-        guard let listScrollView = scrollViews.max(by: { $0.bounds.height < $1.bounds.height }) else {
-            return nil
-        }
-
-        // Convert both the middle pane's safe-area top (below titlebar) and the list scroll view's top
-        // into window coordinates (AppKit window coordinates have Y increasing upward).
-        let paneFrameInWindow = middlePaneView.convert(middlePaneView.bounds, to: nil)
-        let scrollFrameInWindow = listScrollView.convert(listScrollView.bounds, to: nil)
-        let topEdgeY = min(paneFrameInWindow.maxY, window.contentLayoutRect.maxY)
-        return topEdgeY - scrollFrameInWindow.maxY
-    }
-
-    private func measureInspectorHeaderPlusDividerHeight(in window: NSWindow) -> CGFloat? {
-        guard let rootView = window.contentView else { return nil }
-        let scrollViews = descendants(of: rootView, matching: NSScrollView.self)
-        // Outer detail ScrollView is the largest scroll view (TextEditors inside it are smaller).
-        guard let detailScrollView = scrollViews.max(by: { $0.bounds.height < $1.bounds.height }) else {
-            return nil
-        }
-
-        let rootFrameInWindow = rootView.convert(rootView.bounds, to: nil)
-        let scrollFrameInWindow = detailScrollView.convert(detailScrollView.bounds, to: nil)
-        return rootFrameInWindow.maxY - scrollFrameInWindow.maxY
+        return splitViews.first(where: { $0.arrangedSubviews.count == 2 })
     }
 
     private func descendants<T: NSView>(of view: NSView, matching type: T.Type) -> [T] {

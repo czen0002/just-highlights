@@ -497,19 +497,26 @@ public struct SageSearchField: View {
     @Binding public var text: String
     public let shortcutHint: String?
     public let icon: String
+    private let externalFocus: FocusState<Bool>.Binding?
 
-    @FocusState private var isFocused: Bool
+    @FocusState private var internalFocus: Bool
 
     public init(
         placeholder: String,
         text: Binding<String>,
         shortcutHint: String? = nil,
-        icon: String = "magnifyingglass"
+        icon: String = "magnifyingglass",
+        isFocused: FocusState<Bool>.Binding? = nil
     ) {
         self.placeholder = placeholder
         self._text = text
         self.shortcutHint = shortcutHint
         self.icon = icon
+        self.externalFocus = isFocused
+    }
+
+    private var isFieldFocused: Bool {
+        externalFocus?.wrappedValue ?? internalFocus
     }
 
     public var body: some View {
@@ -518,7 +525,7 @@ public struct SageSearchField: View {
         HStack(spacing: 6) {
             Image(systemName: icon)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(isFocused ? SageColors.primary : SageColors.onSurfaceVariant)
+                .foregroundStyle(isFieldFocused ? SageColors.primary : SageColors.onSurfaceVariant)
 
             TextField(
                 placeholder,
@@ -529,7 +536,7 @@ public struct SageSearchField: View {
             )
             .textFieldStyle(.plain)
             .sageText(.bodySm, color: SageColors.onSurface)
-            .focused($isFocused)
+            .focused(externalFocus ?? $internalFocus)
 
             if !text.isEmpty {
                 Button {
@@ -540,22 +547,22 @@ public struct SageSearchField: View {
                         .foregroundStyle(SageColors.onSurfaceVariant)
                 }
                 .buttonStyle(.plain)
-            } else if let shortcutHint, !isFocused {
+            } else if let shortcutHint, !isFieldFocused {
                 SageShortcutBadge(shortcutHint)
             }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background(
-            shape.fill(isFocused ? SageColors.surfaceContainerLowest : SageColors.surfaceContainerLow)
+            shape.fill(isFieldFocused ? SageColors.surfaceContainerLowest : SageColors.surfaceContainerLow)
         )
         .overlay(
             shape.strokeBorder(
-                isFocused ? SageColors.primary : SageColors.outlineVariant,
+                isFieldFocused ? SageColors.primary : SageColors.outlineVariant,
                 lineWidth: SageBorder.hairline
             )
         )
-        .animation(SageMotion.stateChange, value: isFocused)
+        .animation(SageMotion.stateChange, value: isFieldFocused)
     }
 }
 
