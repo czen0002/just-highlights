@@ -190,6 +190,136 @@ struct MainWindowLayoutAlignmentTests {
         #expect(vm.filter == .all)
     }
 
+    @Test("Master-Detail stream subheader and inspector action toolbar align at 56pt and render Sage Archive elements")
+    func masterDetailPaneHeadersAlignAt56ptAndRenderSageElements() throws {
+        let (appState, detail, cleanup) = try makeAppStateAndDetail()
+        defer { cleanup() }
+
+        let session = MainWindowSession(appState: appState)
+        session.vm.reload()
+        session.vm.selectedHighlightIDs = [detail.id]
+
+        let paneHeaderBox = PaneHeaderFrameBox()
+        let window = makeHostedWindow(
+            rootView: MainWindowContentView(
+                appState: appState,
+                vm: session.vm,
+                revisionBridge: session.revisionBridge
+            )
+            .environment(\.appLanguage, .en)
+            .onPreferenceChange(WorkspacePaneHeaderFramesKey.self) { frames in
+                paneHeaderBox.frames = frames
+            },
+            size: NSSize(width: 1240, height: 780)
+        )
+        defer { window.close() }
+
+        relayout(window)
+
+        let listSubheaderFrame = try #require(
+            paneHeaderBox.frames[.highlightListSubheader],
+            "Expected HighlightListView subheader frame via WorkspacePaneHeaderFramesKey"
+        )
+        let listDividerFrame = try #require(
+            paneHeaderBox.frames[.highlightListDivider],
+            "Expected HighlightListView bottom divider frame via WorkspacePaneHeaderFramesKey"
+        )
+        let inspectorToolbarFrame = try #require(
+            paneHeaderBox.frames[.inspectorToolbar],
+            "Expected HighlightInspectorView action toolbar frame via WorkspacePaneHeaderFramesKey"
+        )
+        let inspectorDividerFrame = try #require(
+            paneHeaderBox.frames[.inspectorDivider],
+            "Expected HighlightInspectorView bottom divider frame via WorkspacePaneHeaderFramesKey"
+        )
+
+        #expect(abs(listSubheaderFrame.height - MainWindowLayout.paneHeaderHeight) <= 1.5)
+        #expect(abs(inspectorToolbarFrame.height - MainWindowLayout.paneHeaderHeight) <= 1.5)
+        #expect(abs(listSubheaderFrame.minY - inspectorToolbarFrame.minY) <= 1.5)
+        #expect(abs(listDividerFrame.minY - inspectorDividerFrame.minY) <= 1.5)
+        #expect(abs((listDividerFrame.minY - listSubheaderFrame.minY) - MainWindowLayout.paneHeaderHeight) <= 1.5)
+        #expect(abs((inspectorDividerFrame.minY - inspectorToolbarFrame.minY) - MainWindowLayout.paneHeaderHeight) <= 1.5)
+
+        let splitView = try #require(
+            locateMasterDetailSplitView(in: window),
+            "Expected HSplitView hosting HighlightListView and HighlightInspectorView"
+        )
+        #expect(splitView.arrangedSubviews.count == 2)
+
+        let listPane = splitView.arrangedSubviews[0]
+        let inspectorPane = splitView.arrangedSubviews[1]
+
+        let listScrollView = try #require(
+            descendants(of: listPane, matching: NSScrollView.self).first,
+            "Expected HighlightListView List NSScrollView inside left split pane"
+        )
+        let inspectorScrollView = try #require(
+            descendants(of: inspectorPane, matching: NSScrollView.self).max { lhs, rhs in
+                lhs.convert(lhs.bounds, to: nil).maxY < rhs.convert(rhs.bounds, to: nil).maxY
+            },
+            "Expected HighlightInspectorView ScrollView inside right split pane"
+        )
+
+        let windowContentHeight = try #require(window.contentView?.bounds.height)
+        let listContentTopY = listScrollView.convert(listScrollView.bounds, to: nil).maxY
+        let inspectorContentTopY = inspectorScrollView.convert(inspectorScrollView.bounds, to: nil).maxY
+
+        // Convert AppKit bottom-left Y to top-down window coordinates matching SwiftUI .global frames
+        let listScrollTopFromTop = windowContentHeight - listContentTopY
+        let inspectorScrollTopFromTop = windowContentHeight - inspectorContentTopY
+        let expectedHeaderSpan = MainWindowLayout.paneHeaderHeight + SageBorder.hairline
+        let listHeaderSpan = listScrollTopFromTop - listSubheaderFrame.minY
+        let inspectorHeaderSpan = inspectorScrollTopFromTop - inspectorToolbarFrame.minY
+
+        #expect(
+            abs(listHeaderSpan - expectedHeaderSpan) <= 1.5,
+            "HighlightListView stream subheader + divider (\(listHeaderSpan)pt) must equal \(expectedHeaderSpan)pt"
+        )
+        #expect(
+            abs(inspectorHeaderSpan - expectedHeaderSpan) <= 1.5,
+            "HighlightInspectorView action toolbar + divider (\(inspectorHeaderSpan)pt) must equal \(expectedHeaderSpan)pt"
+        )
+        #expect(
+            abs(listScrollTopFromTop - listDividerFrame.maxY) <= 1.5,
+            "HighlightListView List top (\(listScrollTopFromTop)pt) must sit directly below its bottom divider (\(listDividerFrame.maxY)pt)"
+        )
+        #expect(
+            abs(inspectorScrollTopFromTop - inspectorDividerFrame.maxY) <= 1.5,
+            "HighlightInspectorView ScrollView top (\(inspectorScrollTopFromTop)pt) must sit directly below its bottom divider (\(inspectorDividerFrame.maxY)pt)"
+        )
+        #expect(
+            abs(listContentTopY - inspectorContentTopY) <= 1.5,
+            "Stream subheader divider (y=\(listContentTopY)) and inspector toolbar divider (y=\(inspectorContentTopY)) must align horizontally"
+        )
+
+        // Verify expected Sage Archive copy in both panes
+        let listStrings = collectSwiftUITextStrings(for: HighlightListView(vm: session.vm), language: .en)
+        #expect(listStrings.contains(L10n.Sidebar.shortcutHint(language: .en)))
+        #expect(listStrings.contains(L10n.MainWindow.highlightCount(1, language: .en)))
+        #expect(listStrings.contains(session.vm.headerTitle(language: .en)))
+
+        let inspectorStrings = collectSwiftUITextStrings(for: HighlightInspectorView(vm: session.vm), language: .en)
+        #expect(inspectorStrings.contains(L10n.Inspector.quoteTitle(language: .en)))
+        #expect(inspectorStrings.contains(L10n.Inspector.noteTitle(language: .en)))
+        #expect(inspectorStrings.contains(L10n.Inspector.noteAutoSaved(language: .en)))
+
+        // Empty search state in HighlightListView renders Clear Search action
+        session.vm.searchQuery = "no-such-highlight-query"
+        session.vm.reload()
+        let emptySearchStrings = collectSwiftUITextStrings(for: HighlightListView(vm: session.vm), language: .en)
+        #expect(emptySearchStrings.contains(L10n.HighlightList.emptySearchTitle(language: .en)))
+        #expect(emptySearchStrings.contains(L10n.HighlightList.clearSearchButton(language: .en)))
+
+        // Empty library state in HighlightListView renders shortcut pills
+        let emptyRepo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let emptyVM = LibraryViewModel(repository: emptyRepo)
+        emptyVM.reload()
+        let emptyLibraryStrings = collectSwiftUITextStrings(for: HighlightListView(vm: emptyVM), language: .en)
+        #expect(emptyLibraryStrings.contains(L10n.HighlightList.emptyTitle(language: .en)))
+        #expect(emptyLibraryStrings.contains(where: { $0.contains(L10n.Settings.quickSaveLabel(language: .en)) }))
+        #expect(emptyLibraryStrings.contains(where: { $0.contains(L10n.Settings.captureWithNoteLabel(language: .en)) }))
+    }
+
     @Test("Notification names for sidebar toggle and search focus are defined")
     func windowCommandNotificationNamesExist() {
         #expect(Notification.Name.justHighlightsToggleSidebar != Notification.Name.justHighlightsFocusSearch)
@@ -481,6 +611,11 @@ struct MainWindowLayoutAlignmentTests {
         var frames: [CollapsedTopbarChipID: CGRect] = [:]
     }
 
+    @MainActor
+    private final class PaneHeaderFrameBox {
+        var frames: [WorkspacePaneHeaderID: CGRect] = [:]
+    }
+
     private func descendants<T: NSView>(of view: NSView, matching type: T.Type) -> [T] {
         var result: [T] = []
         if let typed = view as? T {
@@ -490,6 +625,49 @@ struct MainWindowLayoutAlignmentTests {
             result.append(contentsOf: descendants(of: subview, matching: type))
         }
         return result
+    }
+
+    private func collectSwiftUITextStrings<V: View>(
+        for view: @autoclosure () -> V,
+        language: ResolvedLanguage
+    ) -> Set<String> {
+        AppLocalization.withLanguage(language) {
+            var result = Set<String>()
+            walkSwiftUIValue(view().body, depth: 0, into: &result)
+            return result
+        }
+    }
+
+    private func walkSwiftUIValue(_ value: Any, depth: Int, into result: inout Set<String>) {
+        guard depth < 120 else { return }
+
+        if value is Text {
+            extractStringsInsideText(value, depth: 0, into: &result)
+            return
+        }
+
+        if value is AppState || value is AppSettings || value is LibraryViewModel || value is Image {
+            return
+        }
+
+        let mirror = Mirror(reflecting: value)
+        for child in mirror.children {
+            if child.label == "action" || child.label == "onDismiss" || child.label == "onSave" {
+                continue
+            }
+            walkSwiftUIValue(child.value, depth: depth + 1, into: &result)
+        }
+    }
+
+    private func extractStringsInsideText(_ value: Any, depth: Int, into result: inout Set<String>) {
+        guard depth < 24 else { return }
+        if let text = value as? String, !text.isEmpty {
+            result.insert(text)
+            return
+        }
+        for child in Mirror(reflecting: value).children {
+            extractStringsInsideText(child.value, depth: depth + 1, into: &result)
+        }
     }
 
     // MARK: - Fixtures

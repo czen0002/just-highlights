@@ -5,15 +5,27 @@ import Storage
 import SwiftUI
 
 public struct HighlightInspectorView: View {
+    private enum FocusField: Hashable {
+        case quote
+        case note
+        case newTag
+        case sourceTitle
+        case sourceURL
+        case sourceFilePath
+    }
+
     @ObservedObject private var vm: LibraryViewModel
     @Environment(\.undoManager) private var undoManager
     @Environment(\.appLanguage) private var language
+
+    @FocusState private var focusedField: FocusField?
 
     @State private var editingHighlightID: UUID?
     @State private var quoteDraft: String = ""
     @State private var noteDraft: String = ""
     @State private var tagNamesDraft: [String] = []
     @State private var newTagInput: String = ""
+    @State private var isAddingTag: Bool = false
 
     @State private var editingSourceID: UUID?
     @State private var sourceTitleDraft: String = ""
@@ -41,6 +53,7 @@ public struct HighlightInspectorView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(SageColors.surface)
         .onAppear {
             refreshLocalFileStatusIfApplicable(for: vm.primarySelectedHighlight?.source)
             loadDrafts(from: vm.primarySelectedHighlight)
@@ -54,6 +67,17 @@ public struct HighlightInspectorView: View {
         .onChange(of: vm.primarySelectedHighlight?.source.filePath) { _, _ in
             guard sourceSaveTask == nil else { return }
             refreshLocalFileStatusIfApplicable(for: vm.primarySelectedHighlight?.source)
+        }
+        .onChange(of: focusedField) { oldFocus, newFocus in
+            if oldFocus == .newTag && newFocus != .newTag {
+                if let detail = vm.primarySelectedHighlight,
+                   !newTagInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    commitTagInput(for: detail)
+                } else {
+                    newTagInput = ""
+                }
+                isAddingTag = false
+            }
         }
         .onDisappear {
             flushPendingEdits()
@@ -88,58 +112,102 @@ public struct HighlightInspectorView: View {
     // MARK: - Empty & Multi-Selection States
 
     private var emptySelectionInspector: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "sidebar.right")
-                .font(.system(size: 28))
-                .foregroundStyle(.tertiary)
-            Text(L10n.Inspector.emptyTitle(language: language))
-                .font(.headline)
-                .foregroundStyle(.secondary)
-            Text(L10n.Inspector.emptyDescription(language: language))
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 220)
+        VStack(spacing: SageSpacing.gutterMD) {
+            Circle()
+                .fill(SageColors.surfaceContainerLow)
+                .overlay(
+                    Circle().strokeBorder(SageColors.outlineVariant, lineWidth: SageBorder.hairline)
+                )
+                .frame(width: 48, height: 48)
+                .overlay {
+                    Image(systemName: "text.quote")
+                        .font(.system(size: 19, weight: .medium))
+                        .foregroundStyle(SageColors.onSurfaceVariant)
+                }
+
+            VStack(spacing: SageSpacing.gutterXS) {
+                Text(L10n.Inspector.emptyTitle(language: language))
+                    .sageText(.titleMd, color: SageColors.onSurface)
+
+                Text(L10n.Inspector.emptyDescription(language: language))
+                    .sageText(.bodySm, color: SageColors.onSurfaceVariant)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 280)
+            }
         }
-        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(SageSpacing.section)
     }
 
     private var multiSelectionInspector: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "rectangle.stack")
-                .font(.system(size: 28))
-                .foregroundStyle(Color.justHighlightsAmber)
+        let cardShape = RoundedRectangle(cornerRadius: SageRadius.md, style: .continuous)
 
-            Text(L10n.Inspector.multiSelectedCount(vm.selectedHighlightIDs.count, language: language))
-                .font(.headline)
+        return VStack {
+            VStack(alignment: .leading, spacing: SageSpacing.gutterLG) {
+                HStack(spacing: SageSpacing.gutterSM) {
+                    Image(systemName: "checklist")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(SageColors.primary)
 
-            if vm.canMergeSelected {
-                Text(L10n.Inspector.multiMergeDescription(language: language))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 230)
+                    Text(L10n.Inspector.multiSelectedCount(vm.selectedHighlightIDs.count, language: language))
+                        .sageText(.titleMd, color: SageColors.onSurface)
 
-                Button(L10n.HighlightList.mergeSelected(language: language)) {
-                    vm.mergeSelected(undoManager: undoManager)
+                    Spacer(minLength: SageSpacing.gutterSM)
+
+                    Text("\(vm.selectedHighlightIDs.count)")
+                        .sageText(.monoSm, color: SageColors.primary, tabularNums: true)
+                        .padding(.horizontal, SageSpacing.gutterSM)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(SageColors.surfaceVariant))
                 }
-                .buttonStyle(.borderedProminent)
-            } else {
-                Text(L10n.Notice.differentSourcesMergeRejected(language: language))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 230)
-            }
 
-            Button(L10n.HighlightList.deleteSelectedHighlights(language: language), role: .destructive) {
-                let snapshot = vm.selectedHighlightIDs
-                guard snapshot.count > 1 else { return }
-                pendingBatchDeleteIDs = snapshot
+                Text(
+                    vm.canMergeSelected
+                        ? L10n.Inspector.multiMergeDescription(language: language)
+                        : L10n.Notice.differentSourcesMergeRejected(language: language)
+                )
+                .sageText(.bodySm, color: SageColors.onSurfaceVariant)
+                .fixedSize(horizontal: false, vertical: true)
+
+                Rectangle()
+                    .fill(SageColors.outlineVariant)
+                    .frame(height: SageBorder.hairline)
+
+                HStack(spacing: SageSpacing.gutterSM) {
+                    if vm.canMergeSelected {
+                        Button {
+                            vm.mergeSelected(undoManager: undoManager)
+                        } label: {
+                            Label(
+                                L10n.HighlightList.mergeSelected(language: language),
+                                systemImage: "arrow.triangle.merge"
+                            )
+                        }
+                        .buttonStyle(SagePrimaryButtonStyle())
+                    }
+
+                    Spacer(minLength: SageSpacing.gutterSM)
+
+                    Button(role: .destructive) {
+                        let snapshot = vm.selectedHighlightIDs
+                        guard snapshot.count > 1 else { return }
+                        pendingBatchDeleteIDs = snapshot
+                    } label: {
+                        Label(
+                            L10n.HighlightList.deleteSelectedHighlights(language: language),
+                            systemImage: "trash"
+                        )
+                    }
+                    .buttonStyle(SageDestructiveButtonStyle())
+                }
             }
-            .buttonStyle(.bordered)
+            .padding(SageSpacing.gutterXL)
+            .frame(maxWidth: 460, alignment: .leading)
+            .background(cardShape.fill(SageColors.surfaceContainerLow))
+            .overlay(cardShape.strokeBorder(SageColors.outlineVariant, lineWidth: SageBorder.hairline))
         }
-        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(SageSpacing.section)
     }
 
     // MARK: - Detail Inspector
@@ -147,16 +215,23 @@ public struct HighlightInspectorView: View {
     private func detailInspector(_ detail: HighlightDetail) -> some View {
         VStack(spacing: 0) {
             actionToolbar(for: detail)
-            Divider()
+                .reportWorkspacePaneHeaderFrame(.inspectorToolbar)
+
+            Rectangle()
+                .fill(SageColors.outlineVariant)
+                .frame(height: SageBorder.hairline)
+                .reportWorkspacePaneHeaderFrame(.inspectorDivider)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: SageSpacing.section) {
                     quoteSection(for: detail)
                     noteSection(for: detail)
                     tagsSection(for: detail)
                     sourceMetadataCard(for: detail)
                 }
-                .padding(16)
+                .frame(maxWidth: 640, alignment: .leading)
+                .padding(SageSpacing.section)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .alert(L10n.HighlightList.deleteHighlight(language: language), isPresented: $isConfirmingDelete) {
@@ -173,7 +248,9 @@ public struct HighlightInspectorView: View {
     }
 
     private func actionToolbar(for detail: HighlightDetail) -> some View {
-        HStack(spacing: 8) {
+        let deleteButtonShape = RoundedRectangle(cornerRadius: SageRadius.defaultRadius, style: .continuous)
+
+        return HStack(spacing: SageSpacing.gutterSM) {
             Button {
                 flushPendingEdits()
                 _ = vm.copyHighlightText(id: detail.id)
@@ -189,10 +266,9 @@ public struct HighlightInspectorView: View {
                         : L10n.Inspector.copyText(language: language),
                     systemImage: copiedFeedback ? "checkmark" : "doc.on.doc"
                 )
-                .font(.system(size: 12))
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            .buttonStyle(SageSecondaryButtonStyle(compact: true))
+            .fixedSize(horizontal: true, vertical: false)
 
             Button {
                 _ = Self.performGoToSource(
@@ -201,97 +277,130 @@ public struct HighlightInspectorView: View {
                     focusHighlight: { vm.focusHighlight(id: $0) }
                 )
             } label: {
-                Label(L10n.Inspector.goToSource(language: language), systemImage: "arrow.right.circle")
-                    .font(.system(size: 12))
+                Label {
+                    Text(L10n.Inspector.goToSource(language: language))
+                        .foregroundStyle(SageColors.onSurface)
+                } icon: {
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(SageColors.primary)
+                }
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .help(L10n.Inspector.goToSourceHelp(language: language))
+            .buttonStyle(SageSecondaryButtonStyle(compact: true))
+            .fixedSize(horizontal: true, vertical: false)
+            .help(Text(verbatim: L10n.Inspector.goToSourceHelp(language: language)))
             .disabled(!vm.canGoToSource(sourceID: detail.source.id))
 
-            Spacer()
+            Spacer(minLength: SageSpacing.gutterSM)
 
             Button(role: .destructive) {
                 isConfirmingDelete = true
             } label: {
                 Image(systemName: "trash")
-                    .font(.system(size: 12))
+                    .font(.system(size: 13, weight: .medium))
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .help(L10n.Inspector.deleteHelp(language: language))
-            .accessibilityLabel(L10n.Inspector.deleteAccessibilityLabel(language: language))
+            .buttonStyle(SageIconButtonStyle(size: 32, isDestructive: true))
+            .background(deleteButtonShape.fill(SageColors.surfaceContainerLowest))
+            .overlay(deleteButtonShape.strokeBorder(SageColors.outlineVariant, lineWidth: SageBorder.hairline))
+            .help(Text(verbatim: L10n.Inspector.deleteHelp(language: language)))
+            .accessibilityLabel(Text(verbatim: L10n.Inspector.deleteAccessibilityLabel(language: language)))
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, SageSpacing.section)
         .frame(height: MainWindowLayout.paneHeaderHeight)
+        .background(SageColors.surface)
+    }
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .sageText(.labelSm, color: SageColors.onSurfaceVariant)
+            .textCase(.uppercase)
     }
 
     private func quoteSection(for detail: HighlightDetail) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(L10n.Inspector.quoteTitle(language: language))
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
+        let shape = RoundedRectangle(cornerRadius: SageRadius.md, style: .continuous)
+        let isFocused = focusedField == .quote
 
-            HStack(alignment: .top, spacing: 0) {
-                RoundedRectangle(cornerRadius: 1.5)
-                    .fill(Color.justHighlightsAmber)
-                    .frame(width: 3)
-                    .padding(.vertical, 6)
-                    .padding(.leading, 6)
+        return VStack(alignment: .leading, spacing: SageSpacing.gutterSM) {
+            HStack(spacing: SageSpacing.gutterSM) {
+                sectionHeader(L10n.Inspector.quoteTitle(language: language))
 
-                TextEditor(text: $quoteDraft)
-                    .font(.system(size: 13))
-                    .scrollContentBackground(.hidden)
-                    .frame(minHeight: 88, maxHeight: 190)
-                    .padding(6)
-                    .onChange(of: quoteDraft) { _, _ in
-                        scheduleHighlightSaveIfNeeded(for: detail)
-                    }
+                Spacer(minLength: SageSpacing.gutterSM)
+
+                Text(Self.formatDate(detail.highlight.createdAt))
+                    .sageText(.monoSm, color: SageColors.onSurfaceVariant, tabularNums: true)
+                    .lineLimit(1)
+                    .fixedSize()
             }
-            .background(
-                Color(nsColor: .textBackgroundColor),
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
-            )
+
+            TextEditor(text: $quoteDraft)
+                .font(SageTypography.font(for: .quoteLg))
+                .foregroundStyle(SageColors.onSurface)
+                .lineSpacing(SageTextStyle.quoteLg.lineSpacing)
+                .scrollContentBackground(.hidden)
+                .focused($focusedField, equals: .quote)
+                .frame(minHeight: 96, maxHeight: 240)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 18)
+                .background(shape.fill(SageColors.surfaceContainerLowest))
+                .overlay(
+                    shape.strokeBorder(
+                        isFocused ? SageColors.primary : SageColors.outlineVariant,
+                        lineWidth: SageBorder.hairline
+                    )
+                )
+                .animation(SageMotion.stateChange, value: isFocused)
+                .onChange(of: quoteDraft) { _, _ in
+                    scheduleHighlightSaveIfNeeded(for: detail)
+                }
         }
     }
 
     private func noteSection(for detail: HighlightDetail) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(L10n.Inspector.noteTitle(language: language))
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
+        let shape = RoundedRectangle(cornerRadius: SageRadius.md, style: .continuous)
+        let isFocused = focusedField == .note
+
+        return VStack(alignment: .leading, spacing: SageSpacing.gutterSM) {
+            HStack(spacing: SageSpacing.gutterSM) {
+                sectionHeader(L10n.Inspector.noteTitle(language: language))
+
+                Spacer(minLength: SageSpacing.gutterSM)
+
+                Text(L10n.Inspector.noteAutoSaved(language: language))
+                    .sageText(.monoSm, color: SageColors.onSurfaceVariant)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
 
             ZStack(alignment: .topLeading) {
                 TextEditor(text: $noteDraft)
-                    .font(.system(size: 13))
+                    .font(SageTypography.font(for: .bodyMd))
+                    .foregroundStyle(SageColors.onSurface)
+                    .lineSpacing(SageTextStyle.bodyMd.lineSpacing)
                     .scrollContentBackground(.hidden)
-                    .frame(minHeight: 74, maxHeight: 160)
-                    .padding(6)
+                    .focused($focusedField, equals: .note)
+                    .frame(minHeight: 84, maxHeight: 180)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 12)
                     .onChange(of: noteDraft) { _, _ in
                         scheduleHighlightSaveIfNeeded(for: detail)
                     }
 
                 if noteDraft.isEmpty {
                     Text(L10n.Inspector.notePlaceholder(language: language))
-                        .font(.system(size: 13))
-                        .foregroundStyle(.tertiary)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 7)
+                        .sageText(.bodyMd, color: SageColors.onSurfaceVariant.opacity(0.65))
+                        .padding(.horizontal, 17)
+                        .padding(.vertical, 13)
                         .allowsHitTesting(false)
                 }
             }
-            .background(
-                Color(nsColor: .textBackgroundColor),
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-            )
+            .background(shape.fill(SageColors.surfaceContainerLowest))
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
+                shape.strokeBorder(
+                    isFocused ? SageColors.primary : SageColors.outlineVariant,
+                    lineWidth: SageBorder.hairline
+                )
             )
+            .animation(SageMotion.stateChange, value: isFocused)
         }
     }
 
@@ -299,239 +408,342 @@ public struct HighlightInspectorView: View {
         let selectedNormalized = Set(tagNamesDraft.compactMap { Tag.normalize($0)?.normalized })
         let suggestions = vm.tags.filter { !selectedNormalized.contains($0.tag.normalizedName) }
 
-        return VStack(alignment: .leading, spacing: 8) {
-            Text(L10n.Inspector.tagsTitle(language: language))
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
+        return VStack(alignment: .leading, spacing: SageSpacing.gutterSM) {
+            sectionHeader(L10n.Inspector.tagsTitle(language: language))
 
-            if !tagNamesDraft.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(tagNamesDraft, id: \.self) { tagName in
-                            HStack(spacing: 4) {
-                                Text("#\(tagName)")
-                                    .font(.system(size: 11, weight: .medium))
-                                Button {
-                                    removeTag(tagName, for: detail)
-                                } label: {
-                                    Image(systemName: "xmark")
-                                        .font(.system(size: 8, weight: .bold))
-                                }
-                                .buttonStyle(.plain)
+            SageFlowLayout(
+                horizontalSpacing: SageSpacing.gutterSM,
+                verticalSpacing: SageSpacing.gutterSM
+            ) {
+                ForEach(tagNamesDraft, id: \.self) { tagName in
+                    SageTagChip(
+                        name: tagName,
+                        onRemove: {
+                            removeTag(tagName, for: detail)
+                        }
+                    )
+                }
+
+                if isAddingTag {
+                    HStack(spacing: SageSpacing.gutterXS) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(SageColors.primary)
+
+                        TextField(
+                            L10n.Inspector.addTagPlaceholder(language: language),
+                            text: $newTagInput
+                        )
+                        .textFieldStyle(.plain)
+                        .sageText(.labelMd, color: SageColors.onSurface)
+                        .focused($focusedField, equals: .newTag)
+                        .frame(minWidth: 96, maxWidth: 160)
+                        .onSubmit {
+                            commitTagInput(for: detail)
+                            isAddingTag = false
+                            focusedField = nil
+                        }
+                        .onExitCommand {
+                            newTagInput = ""
+                            isAddingTag = false
+                            focusedField = nil
+                        }
+                        .onChange(of: newTagInput) { _, newValue in
+                            if newValue.contains(",") || newValue.contains("，") {
+                                commitTagInput(for: detail)
                             }
-                            .foregroundStyle(Color.justHighlightsAmber)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(
-                                Color.justHighlightsAmber.opacity(0.14),
-                                in: Capsule()
-                            )
                         }
                     }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(SageColors.surfaceContainerLowest))
+                    .overlay(Capsule().strokeBorder(SageColors.primary, lineWidth: SageBorder.hairline))
+                } else {
+                    Button {
+                        isAddingTag = true
+                        DispatchQueue.main.async {
+                            focusedField = .newTag
+                        }
+                    } label: {
+                        Label(L10n.Inspector.addTagButton(language: language), systemImage: "plus")
+                            .sageText(.labelMd, color: SageColors.onSurfaceVariant)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(SageColors.surfaceContainerLow))
+                            .overlay(
+                                Capsule().strokeBorder(
+                                    SageColors.outlineVariant,
+                                    lineWidth: SageBorder.hairline
+                                )
+                            )
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
                 }
             }
-
-            HStack(spacing: 6) {
-                Image(systemName: "plus")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
-
-                TextField(L10n.Inspector.addTagPlaceholder(language: language), text: $newTagInput)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12))
-                    .onSubmit {
-                        commitTagInput(for: detail)
-                    }
-                    .onChange(of: newTagInput) { _, newValue in
-                        if newValue.contains(",") || newValue.contains("，") {
-                            commitTagInput(for: detail)
-                        }
-                    }
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 6)
-            .background(
-                Color(nsColor: .textBackgroundColor),
-                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
-            )
 
             if !suggestions.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 5) {
-                        ForEach(suggestions.prefix(8)) { summary in
-                            Button {
-                                addTag(summary.tag.name, for: detail)
-                            } label: {
-                                Text("+#\(summary.tag.name)")
-                                    .font(.system(size: 10.5))
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2)
-                                    .background(Color.primary.opacity(0.06), in: Capsule())
-                            }
-                            .buttonStyle(.plain)
+                SageFlowLayout(
+                    horizontalSpacing: SageSpacing.gutterXS,
+                    verticalSpacing: SageSpacing.gutterXS
+                ) {
+                    ForEach(suggestions.prefix(8)) { summary in
+                        SageSuggestionChip(name: summary.tag.name) {
+                            addTag(summary.tag.name, for: detail)
                         }
                     }
                 }
+                .padding(.top, SageSpacing.gutterXS)
             }
         }
     }
 
     private func sourceMetadataCard(for detail: HighlightDetail) -> some View {
         let source = detail.source
-        return VStack(alignment: .leading, spacing: 10) {
-            Text(L10n.Inspector.sourceInfoTitle(language: language))
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
+        let cardShape = RoundedRectangle(cornerRadius: SageRadius.md, style: .continuous)
+        let fieldShape = RoundedRectangle(cornerRadius: SageRadius.defaultRadius, style: .continuous)
+        let effectiveURL = editingSourceID == source.id ? sourceURLDraft : (source.url ?? "")
+        let effectiveFilePath = editingSourceID == source.id ? sourceFilePathDraft : (source.filePath ?? "")
+        let showsWebRow = source.kind == .web || !effectiveURL.isEmpty
+        let showsPDFRow = source.kind == .pdf || !effectiveFilePath.isEmpty
 
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 6) {
-                    Image(systemName: source.kind.sidebarSymbolName)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                    Text(source.displayAppName)
-                        .font(.system(size: 12, weight: .medium))
-                    Spacer()
-                    Text(Self.formatDate(detail.highlight.createdAt))
-                        .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
+        return VStack(alignment: .leading, spacing: SageSpacing.gutterMD) {
+            HStack(spacing: SageSpacing.gutterSM) {
+                Image(systemName: source.kind.sidebarSymbolName)
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(SageColors.primary)
+                    .fixedSize()
+
+                TextField(
+                    L10n.Inspector.sourceTitlePlaceholder(language: language),
+                    text: $sourceTitleDraft
+                )
+                .textFieldStyle(.plain)
+                .sageText(.titleMd, color: SageColors.onSurface)
+                .focused($focusedField, equals: .sourceTitle)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(
+                    fieldShape.fill(
+                        focusedField == .sourceTitle
+                            ? SageColors.surfaceContainerLowest
+                            : Color.clear
+                    )
+                )
+                .overlay(
+                    fieldShape.strokeBorder(
+                        focusedField == .sourceTitle
+                            ? SageColors.primary
+                            : Color.clear,
+                        lineWidth: SageBorder.hairline
+                    )
+                )
+                .onSubmit {
+                    flushSourceSave(for: source.id)
+                }
+                .onChange(of: sourceTitleDraft) { _, _ in
+                    scheduleSourceSaveIfNeeded(for: source)
                 }
 
-                Divider()
+                Spacer(minLength: SageSpacing.gutterSM)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(L10n.Inspector.sourceTitleFieldLabel(language: language))
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(.secondary)
+                Text(source.displayAppName)
+                    .sageText(.monoSm, color: SageColors.onSurfaceVariant)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
 
-                    TextField(L10n.Inspector.sourceTitlePlaceholder(language: language), text: $sourceTitleDraft)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12))
-                        .onSubmit {
-                            flushSourceSave(for: source.id)
-                        }
-                        .onChange(of: sourceTitleDraft) { _, _ in
-                            scheduleSourceSaveIfNeeded(for: source)
-                        }
-                }
+            if showsWebRow {
+                Rectangle()
+                    .fill(SageColors.outlineVariant)
+                    .frame(height: SageBorder.hairline)
 
-                let effectiveURL = editingSourceID == source.id ? sourceURLDraft : (source.url ?? "")
-                let effectiveFilePath = editingSourceID == source.id ? sourceFilePathDraft : (source.filePath ?? "")
-
-                if source.kind == .web || !effectiveURL.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text(L10n.Inspector.urlLabel(language: language))
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            if let url = resolvedWebURL(from: effectiveURL) {
-                                Button(L10n.Inspector.openLink(language: language)) {
-                                    NSWorkspace.shared.open(url)
-                                }
-                                .buttonStyle(.link)
-                                .font(.system(size: 10.5))
-                            }
-                        }
-
-                        TextField(L10n.Inspector.urlPlaceholder(language: language), text: $sourceURLDraft)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 11.5, design: .monospaced))
-                            .onSubmit {
-                                flushSourceSave(for: source.id)
-                            }
-                            .onChange(of: sourceURLDraft) { _, _ in
-                                scheduleSourceSaveIfNeeded(for: source)
-                            }
+                HStack(spacing: SageSpacing.gutterMD) {
+                    TextField(
+                        L10n.Inspector.urlPlaceholder(language: language),
+                        text: $sourceURLDraft
+                    )
+                    .textFieldStyle(.plain)
+                    .sageText(
+                        .monoSm,
+                        color: focusedField == .sourceURL
+                            ? SageColors.onSurface
+                            : SageColors.onSurfaceVariant
+                    )
+                    .focused($focusedField, equals: .sourceURL)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
+                    .background(
+                        fieldShape.fill(
+                            focusedField == .sourceURL
+                                ? SageColors.surfaceContainerLowest
+                                : Color.clear
+                        )
+                    )
+                    .overlay(
+                        fieldShape.strokeBorder(
+                            focusedField == .sourceURL
+                                ? SageColors.primary
+                                : Color.clear,
+                            lineWidth: SageBorder.hairline
+                        )
+                    )
+                    .onSubmit {
+                        flushSourceSave(for: source.id)
                     }
-                }
+                    .onChange(of: sourceURLDraft) { _, _ in
+                        scheduleSourceSaveIfNeeded(for: source)
+                    }
 
-                if source.kind == .pdf || !effectiveFilePath.isEmpty {
-                    let fileStatus = vm.localFileStatus(for: source.id)
-                    let hasPath = !effectiveFilePath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            Text(L10n.Inspector.localFileLabel(language: language))
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundStyle(.secondary)
-
-                            if case .missing = fileStatus {
-                                Label(
-                                    L10n.Inspector.fileMissingBadge(language: language),
-                                    systemImage: "exclamationmark.triangle.fill"
-                                )
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundStyle(Color.justHighlightsAmber)
-                            }
-
-                            Spacer()
-
-                            if case .missing(let lastKnownPath) = fileStatus {
-                                Button(L10n.Inspector.relocateFile(language: language)) {
-                                    guard flushPendingEdits() else { return }
-                                    if let chosenURL = LibraryFilePanels.choosePDFFile(initialPath: lastKnownPath) {
-                                        vm.relocateSourceFile(id: source.id, to: chosenURL)
-                                    }
-                                }
-                                .buttonStyle(.link)
-                                .font(.system(size: 10.5))
-                            } else if !hasPath && source.kind == .pdf {
-                                Button(L10n.Inspector.linkFile(language: language)) {
-                                    guard flushPendingEdits() else { return }
-                                    if let chosenURL = LibraryFilePanels.choosePDFFile(initialPath: nil) {
-                                        vm.relocateSourceFile(id: source.id, to: chosenURL)
-                                    }
-                                }
-                                .buttonStyle(.link)
-                                .font(.system(size: 10.5))
-                            } else if hasPath {
-                                Button(L10n.Inspector.openFile(language: language)) {
-                                    guard flushPendingEdits() else { return }
-                                    let latestSource = vm.primarySelectedHighlight?.source ?? source
-                                    guard !(latestSource.filePath ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                                        return
-                                    }
-                                    vm.openLocalFile(for: latestSource.id)
-                                }
-                                .buttonStyle(.link)
-                                .font(.system(size: 10.5))
+                    if let url = resolvedWebURL(from: effectiveURL) {
+                        Button {
+                            NSWorkspace.shared.open(url)
+                        } label: {
+                            HStack(spacing: SageSpacing.gutterXS) {
+                                Text(L10n.Inspector.openLink(language: language))
+                                    .sageText(.labelMd, color: SageColors.primary)
+                                Image(systemName: "arrow.up.right.square")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(SageColors.primary)
                             }
                         }
-
-                        TextField(L10n.Inspector.localFilePathPlaceholder(language: language), text: $sourceFilePathDraft)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 11.5, design: .monospaced))
-                            .onSubmit {
-                                flushSourceSave(for: source.id)
-                            }
-                            .onChange(of: sourceFilePathDraft) { _, _ in
-                                scheduleSourceSaveIfNeeded(for: source)
-                            }
-
-                        if case .missing = fileStatus {
-                            Text(L10n.Inspector.fileMissingDescription(language: language))
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
+                        .buttonStyle(.link)
+                        .fixedSize(horizontal: true, vertical: false)
                     }
                 }
             }
-            .padding(12)
-            .background(
-                Color(nsColor: .controlBackgroundColor),
-                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-            )
+
+            if showsPDFRow {
+                let fileStatus = vm.localFileStatus(for: source.id)
+                let hasPath = !effectiveFilePath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+                Rectangle()
+                    .fill(SageColors.outlineVariant)
+                    .frame(height: SageBorder.hairline)
+
+                VStack(alignment: .leading, spacing: SageSpacing.gutterSM) {
+                    if case .missing(let lastKnownPath) = fileStatus {
+                        HStack(spacing: SageSpacing.gutterSM) {
+                            Label(
+                                L10n.Inspector.fileMissingBadge(language: language),
+                                systemImage: "exclamationmark.triangle.fill"
+                            )
+                            .sageText(.labelSm, color: SageColors.onErrorContainer)
+                            .padding(.horizontal, SageSpacing.gutterSM)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(SageColors.errorContainer))
+                            .fixedSize()
+
+                            Spacer(minLength: SageSpacing.gutterSM)
+
+                            Button {
+                                guard flushPendingEdits() else { return }
+                                if let chosenURL = LibraryFilePanels.choosePDFFile(initialPath: lastKnownPath) {
+                                    vm.relocateSourceFile(id: source.id, to: chosenURL)
+                                }
+                            } label: {
+                                HStack(spacing: SageSpacing.gutterXS) {
+                                    Text(L10n.Inspector.relocateFile(language: language))
+                                        .sageText(.labelMd, color: SageColors.primary)
+                                    Image(systemName: "arrow.up.right.square")
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(SageColors.primary)
+                                }
+                            }
+                            .buttonStyle(.link)
+                            .fixedSize(horizontal: true, vertical: false)
+                        }
+                    }
+
+                    HStack(spacing: SageSpacing.gutterSM) {
+                        TextField(
+                            L10n.Inspector.localFilePathPlaceholder(language: language),
+                            text: $sourceFilePathDraft
+                        )
+                        .textFieldStyle(.plain)
+                        .sageText(
+                            .monoSm,
+                            color: focusedField == .sourceFilePath
+                                ? SageColors.onSurface
+                                : SageColors.onSurfaceVariant
+                        )
+                        .focused($focusedField, equals: .sourceFilePath)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 4)
+                        .background(
+                            fieldShape.fill(
+                                focusedField == .sourceFilePath
+                                    ? SageColors.surfaceContainerLowest
+                                    : Color.clear
+                            )
+                        )
+                        .overlay(
+                            fieldShape.strokeBorder(
+                                focusedField == .sourceFilePath
+                                    ? SageColors.primary
+                                    : Color.clear,
+                                lineWidth: SageBorder.hairline
+                            )
+                        )
+                        .onSubmit {
+                            flushSourceSave(for: source.id)
+                        }
+                        .onChange(of: sourceFilePathDraft) { _, _ in
+                            scheduleSourceSaveIfNeeded(for: source)
+                        }
+
+                        if case .missing = fileStatus {
+                            EmptyView()
+                        } else if !hasPath && source.kind == .pdf {
+                            Button {
+                                guard flushPendingEdits() else { return }
+                                if let chosenURL = LibraryFilePanels.choosePDFFile(initialPath: nil) {
+                                    vm.relocateSourceFile(id: source.id, to: chosenURL)
+                                }
+                            } label: {
+                                HStack(spacing: SageSpacing.gutterXS) {
+                                    Text(L10n.Inspector.linkFile(language: language))
+                                        .sageText(.labelMd, color: SageColors.primary)
+                                    Image(systemName: "arrow.up.right.square")
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(SageColors.primary)
+                                }
+                            }
+                            .buttonStyle(.link)
+                            .fixedSize(horizontal: true, vertical: false)
+                        } else if hasPath {
+                            Button {
+                                guard flushPendingEdits() else { return }
+                                let latestSource = vm.primarySelectedHighlight?.source ?? source
+                                guard !(latestSource.filePath ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                                    return
+                                }
+                                vm.openLocalFile(for: latestSource.id)
+                            } label: {
+                                HStack(spacing: SageSpacing.gutterXS) {
+                                    Text(L10n.Inspector.openFile(language: language))
+                                        .sageText(.labelMd, color: SageColors.primary)
+                                    Image(systemName: "arrow.up.right.square")
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(SageColors.primary)
+                                }
+                            }
+                            .buttonStyle(.link)
+                            .fixedSize(horizontal: true, vertical: false)
+                        }
+                    }
+
+                    if case .missing = fileStatus {
+                        Text(L10n.Inspector.fileMissingDescription(language: language))
+                            .sageText(.bodySm, color: SageColors.onSurfaceVariant)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
         }
+        .padding(SageSpacing.gutterLG)
+        .background(cardShape.fill(SageColors.surfaceContainerLow))
+        .overlay(cardShape.strokeBorder(SageColors.outlineVariant, lineWidth: SageBorder.hairline))
     }
 
     // MARK: - Tag Helpers
@@ -649,6 +861,7 @@ public struct HighlightInspectorView: View {
         noteDraft = detail?.highlight.note ?? ""
         tagNamesDraft = detail?.tags.map(\.name) ?? []
         newTagInput = ""
+        isAddingTag = false
 
         editingSourceID = detail?.source.id
         sourceTitleDraft = detail?.source.title ?? ""

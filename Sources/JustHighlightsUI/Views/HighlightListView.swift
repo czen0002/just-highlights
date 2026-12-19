@@ -1,77 +1,106 @@
 import AppKit
 import AppLocalization
+import CaptureEngine
 import CoreModel
+import KeyboardShortcuts
 import Storage
 import SwiftUI
 
+enum WorkspacePaneHeaderID: Hashable, Sendable {
+    case highlightListSubheader
+    case highlightListDivider
+    case inspectorToolbar
+    case inspectorDivider
+}
+
+struct WorkspacePaneHeaderFramesKey: PreferenceKey {
+    static let defaultValue: [WorkspacePaneHeaderID: CGRect] = [:]
+
+    static func reduce(
+        value: inout [WorkspacePaneHeaderID: CGRect],
+        nextValue: () -> [WorkspacePaneHeaderID: CGRect]
+    ) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
+extension View {
+    func reportWorkspacePaneHeaderFrame(_ id: WorkspacePaneHeaderID) -> some View {
+        background(
+            GeometryReader { proxy in
+                Color.clear.preference(
+                    key: WorkspacePaneHeaderFramesKey.self,
+                    value: [id: proxy.frame(in: .global)]
+                )
+            }
+        )
+    }
+}
+
 public struct HighlightListView: View {
+    private static let fallbackQuickSaveShortcut = "⌥⇧H"
+    private static let fallbackCaptureWithNoteShortcut = "⌥⇧N"
+    private static let shortcutDidChangeNotification = Notification.Name(
+        "KeyboardShortcuts_shortcutByNameDidChange"
+    )
+
     @ObservedObject private var vm: LibraryViewModel
     @Environment(\.undoManager) private var undoManager
     @Environment(\.appLanguage) private var language
 
     @State private var pendingDeleteIDs: Set<UUID> = []
     @State private var isConfirmingDelete: Bool = false
+    @State private var quickSaveShortcutText: String = HighlightListView.resolvedShortcutDisplay(
+        shortcut: KeyboardShortcuts.getShortcut(for: .captureSilent),
+        fallback: HighlightListView.fallbackQuickSaveShortcut
+    )
+    @State private var captureWithNoteShortcutText: String = HighlightListView.resolvedShortcutDisplay(
+        shortcut: KeyboardShortcuts.getShortcut(for: .captureWithNote),
+        fallback: HighlightListView.fallbackCaptureWithNoteShortcut
+    )
 
     public init(vm: LibraryViewModel) {
         self.vm = vm
     }
 
+    @MainActor
+    internal static func resolvedShortcutDisplay(
+        shortcut: KeyboardShortcuts.Shortcut?,
+        fallback: String
+    ) -> String {
+        guard let shortcut else {
+            return fallback
+        }
+        let text = shortcut.description.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? fallback : text
+    }
+
     public var body: some View {
-        Group {
-            if vm.highlights.isEmpty {
-                emptyStateView
-            } else {
-                ScrollViewReader { scrollProxy in
-                    List(vm.highlights, selection: $vm.selectedHighlightIDs) { detail in
-                        HighlightListCardView(
-                            detail: detail,
-                            showSourceSubtitle: !vm.isSingleSourceFilter,
-                            isSelected: vm.selectedHighlightIDs.contains(detail.id)
-                        )
-                        .id(detail.id)
-                        .tag(detail.id)
-                        .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 5, leading: 14, bottom: 5, trailing: 14))
-                        .listRowBackground(Color.clear)
-                    }
-                    .listStyle(.plain)
-                    .scrollContentBackground(.hidden)
-                    .background(HighlightListRowHeightRefresher(rowIDs: vm.highlights.map(\.id)))
-                    .onAppear {
-                        handlePendingScrollIfNeeded(using: scrollProxy)
-                    }
-                    .onChange(of: vm.scrollRequest) { _, _ in
-                        handlePendingScrollIfNeeded(using: scrollProxy)
-                    }
-                    .contextMenu(forSelectionType: UUID.self) { selectedIDs in
-                        Button(L10n.HighlightList.mergeSelected(language: language)) {
-                            vm.selectedHighlightIDs = selectedIDs
-                            vm.mergeSelected(undoManager: undoManager)
-                        }
-                        .disabled(!vm.canMerge(ids: selectedIDs))
+        VStack(spacing: 0) {
+            streamSubheader
+                .reportWorkspacePaneHeaderFrame(.highlightListSubheader)
 
-                        if selectedIDs.count == 1, let id = selectedIDs.first {
-                            Divider()
+            Rectangle()
+                .fill(SageColors.outlineVariant)
+                .frame(height: SageBorder.hairline)
+                .reportWorkspacePaneHeaderFrame(.highlightListDivider)
 
-                            Button(L10n.HighlightList.copyText(language: language)) {
-                                _ = vm.copyHighlightText(id: id)
-                            }
-
-                            Button(L10n.HighlightList.deleteHighlight(language: language), role: .destructive) {
-                                pendingDeleteIDs = [id]
-                                isConfirmingDelete = true
-                            }
-                        } else if selectedIDs.count > 1 {
-                            Divider()
-
-                            Button(L10n.HighlightList.deleteSelectedHighlights(language: language), role: .destructive) {
-                                pendingDeleteIDs = selectedIDs
-                                isConfirmingDelete = true
-                            }
-                        }
-                    }
+            Group {
+                if vm.highlights.isEmpty {
+                    emptyStateView
+                } else {
+                    streamListView
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(SageColors.surfaceContainerLow)
+        .onAppear {
+            refreshShortcutLabels()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: Self.shortcutDidChangeNotification)) { _ in
+            refreshShortcutLabels()
         }
         .alert(
             pendingDeleteIDs.count > 1
@@ -93,6 +122,96 @@ public struct HighlightListView: View {
         }
     }
 
+    private var streamSubheader: some View {
+        HStack(spacing: SageSpacing.gutterSM) {
+            HStack(alignment: .firstTextBaseline, spacing: SageSpacing.gutterSM) {
+                Text(vm.headerTitle(language: language))
+                    .sageText(.titleLg, color: SageColors.onSurface)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Text(L10n.MainWindow.highlightCount(vm.highlights.count, language: language))
+                    .sageText(.monoSm, color: SageColors.onSurfaceVariant, tabularNums: true)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+
+            Spacer(minLength: SageSpacing.gutterSM)
+
+            Text(L10n.Sidebar.shortcutHint(language: language))
+                .sageText(.monoSm, color: SageColors.onSurfaceVariant, tabularNums: true)
+                .lineLimit(1)
+                .fixedSize()
+        }
+        .padding(.horizontal, SageSpacing.gutterXL)
+        .frame(height: MainWindowLayout.paneHeaderHeight)
+        .background(SageColors.surfaceContainerLow)
+    }
+
+    private var streamListView: some View {
+        ScrollViewReader { scrollProxy in
+            List(vm.highlights, selection: $vm.selectedHighlightIDs) { detail in
+                HighlightListCardView(
+                    detail: detail,
+                    isSelected: vm.selectedHighlightIDs.contains(detail.id)
+                )
+                .id(detail.id)
+                .tag(detail.id)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                .listRowBackground(Color.clear)
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .contentMargins(.vertical, 10, for: .scrollContent)
+            .background(HighlightListRowHeightRefresher(rowIDs: vm.highlights.map(\.id)))
+            .onAppear {
+                handlePendingScrollIfNeeded(using: scrollProxy)
+            }
+            .onChange(of: vm.scrollRequest) { _, _ in
+                handlePendingScrollIfNeeded(using: scrollProxy)
+            }
+            .contextMenu(forSelectionType: UUID.self) { selectedIDs in
+                Button(L10n.HighlightList.mergeSelected(language: language)) {
+                    vm.selectedHighlightIDs = selectedIDs
+                    vm.mergeSelected(undoManager: undoManager)
+                }
+                .disabled(!vm.canMerge(ids: selectedIDs))
+
+                if selectedIDs.count == 1, let id = selectedIDs.first {
+                    Divider()
+
+                    Button(L10n.HighlightList.copyText(language: language)) {
+                        _ = vm.copyHighlightText(id: id)
+                    }
+
+                    Button(L10n.HighlightList.deleteHighlight(language: language), role: .destructive) {
+                        pendingDeleteIDs = [id]
+                        isConfirmingDelete = true
+                    }
+                } else if selectedIDs.count > 1 {
+                    Divider()
+
+                    Button(L10n.HighlightList.deleteSelectedHighlights(language: language), role: .destructive) {
+                        pendingDeleteIDs = selectedIDs
+                        isConfirmingDelete = true
+                    }
+                }
+            }
+        }
+    }
+
+    private func refreshShortcutLabels() {
+        quickSaveShortcutText = Self.resolvedShortcutDisplay(
+            shortcut: KeyboardShortcuts.getShortcut(for: .captureSilent),
+            fallback: Self.fallbackQuickSaveShortcut
+        )
+        captureWithNoteShortcutText = Self.resolvedShortcutDisplay(
+            shortcut: KeyboardShortcuts.getShortcut(for: .captureWithNote),
+            fallback: Self.fallbackCaptureWithNoteShortcut
+        )
+    }
+
     private func handlePendingScrollIfNeeded(using scrollProxy: ScrollViewProxy) {
         guard let request = vm.scrollRequest else { return }
         vm.consumeScrollRequest(id: request.id)
@@ -104,134 +223,177 @@ public struct HighlightListView: View {
 
     private var emptyStateView: some View {
         let hasQuery = !vm.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return VStack(spacing: 12) {
-            Image(systemName: hasQuery ? "magnifyingglass" : "highlighter")
-                .font(.system(size: 32))
-                .foregroundStyle(hasQuery ? Color.secondary : Color.justHighlightsAmber)
 
-            Text(
-                hasQuery
-                    ? L10n.HighlightList.emptySearchTitle(language: language)
-                    : L10n.HighlightList.emptyTitle(language: language)
-            )
-            .font(.headline)
+        return VStack(spacing: SageSpacing.gutterMD) {
+            Circle()
+                .fill(SageColors.surfaceContainerLowest)
+                .overlay(
+                    Circle().strokeBorder(SageColors.outlineVariant, lineWidth: SageBorder.hairline)
+                )
+                .frame(width: 48, height: 48)
+                .overlay {
+                    Image(systemName: hasQuery ? "magnifyingglass" : "highlighter")
+                        .font(.system(size: 20, weight: .medium))
+                        .foregroundStyle(hasQuery ? SageColors.onSurfaceVariant : SageColors.primary)
+                }
 
-            Text(
-                hasQuery
-                    ? L10n.HighlightList.emptySearchDescription(language: language)
-                    : L10n.HighlightList.emptyDescription(language: language)
-            )
-            .font(.callout)
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: 320)
+            VStack(spacing: SageSpacing.gutterXS) {
+                Text(
+                    hasQuery
+                        ? L10n.HighlightList.emptySearchTitle(language: language)
+                        : L10n.HighlightList.emptyTitle(language: language)
+                )
+                .sageText(.titleMd, color: SageColors.onSurface)
+
+                Text(
+                    hasQuery
+                        ? L10n.HighlightList.emptySearchDescription(language: language)
+                        : L10n.HighlightList.emptyDescription(language: language)
+                )
+                .sageText(.bodySm, color: SageColors.onSurfaceVariant)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 320)
+            }
 
             if hasQuery {
-                Button(L10n.HighlightList.clearSearchButton(language: language)) {
+                Button {
                     vm.searchQuery = ""
+                } label: {
+                    Label(
+                        L10n.HighlightList.clearSearchButton(language: language),
+                        systemImage: "xmark"
+                    )
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(SageSecondaryButtonStyle(compact: true))
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: SageSpacing.gutterSM) {
+                        emptyShortcutPill(
+                            shortcut: quickSaveShortcutText,
+                            label: L10n.Settings.quickSaveLabel(language: language)
+                        )
+                        emptyShortcutPill(
+                            shortcut: captureWithNoteShortcutText,
+                            label: L10n.Settings.captureWithNoteLabel(language: language)
+                        )
+                    }
+
+                    VStack(spacing: SageSpacing.gutterSM) {
+                        emptyShortcutPill(
+                            shortcut: quickSaveShortcutText,
+                            label: L10n.Settings.quickSaveLabel(language: language)
+                        )
+                        emptyShortcutPill(
+                            shortcut: captureWithNoteShortcutText,
+                            label: L10n.Settings.captureWithNoteLabel(language: language)
+                        )
+                    }
+                }
+                .padding(.top, SageSpacing.gutterXS)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(32)
+        .padding(SageSpacing.section)
+    }
+
+    private func emptyShortcutPill(shortcut: String, label: String) -> some View {
+        let shape = RoundedRectangle(cornerRadius: SageRadius.defaultRadius, style: .continuous)
+        return Text("\(shortcut) \(label)")
+            .sageText(.monoSm, color: SageColors.onSurface, tabularNums: true)
+            .lineLimit(1)
+            .padding(.horizontal, SageSpacing.gutterMD)
+            .padding(.vertical, SageSpacing.gutterXS)
+            .background(shape.fill(SageColors.surfaceContainerLowest))
+            .overlay(shape.strokeBorder(SageColors.outlineVariant, lineWidth: SageBorder.hairline))
     }
 }
 
 private struct HighlightListCardView: View {
     let detail: HighlightDetail
-    let showSourceSubtitle: Bool
     let isSelected: Bool
+
+    @State private var isHovered: Bool = false
 
     private var trimmedNote: String {
         detail.highlight.note.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            RoundedRectangle(cornerRadius: 2, style: .continuous)
-                .fill(Color.justHighlightsAmber)
-                .frame(width: 3.5)
-                .padding(.vertical, 2)
-
-            VStack(alignment: .leading, spacing: 7) {
-                Text(detail.highlight.quote)
-                    .font(.system(size: 13.5))
-                    .foregroundStyle(.primary)
-                    .lineSpacing(3)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                if !trimmedNote.isEmpty {
-                    Text(trimmedNote)
-                        .font(.system(size: 12))
-                        .italic()
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                }
-
-                if !detail.tags.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 5) {
-                            ForEach(detail.tags) { tag in
-                                Text("#\(tag.name)")
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(Color.justHighlightsAmber)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2)
-                                    .background(
-                                        Color.justHighlightsAmber.opacity(0.12),
-                                        in: Capsule()
-                                    )
-                            }
-                        }
-                    }
-                }
-
-                HStack(spacing: 6) {
-                    if showSourceSubtitle {
-                        Image(systemName: detail.source.kind.sidebarSymbolName)
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.tertiary)
-
-                        Text(detail.source.title)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
-
-                    Spacer(minLength: 8)
-
-                    Text(Self.formatTimestamp(detail.highlight.createdAt))
-                        .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+    private var borderColor: Color {
+        if isSelected || isHovered {
+            return SageColors.primary
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(
-                    isSelected
-                        ? Color.justHighlightsAmber.opacity(0.11)
-                        : Color(nsColor: .controlBackgroundColor)
-                )
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(
-                    isSelected
-                        ? Color.justHighlightsAmber.opacity(0.75)
-                        : Color.primary.opacity(0.08),
-                    lineWidth: isSelected ? 1.5 : 1
-                )
-        )
-        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        return SageColors.outlineVariant
+    }
+
+    private var borderWidth: CGFloat {
+        isSelected ? SageBorder.selectedCard : SageBorder.hairline
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: SageRadius.md, style: .continuous)
+
+        VStack(alignment: .leading, spacing: SageSpacing.gutterSM) {
+            HStack(spacing: SageSpacing.gutterSM) {
+                HStack(spacing: SageSpacing.gutterXS) {
+                    Image(systemName: detail.source.kind.sidebarSymbolName)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(isSelected ? SageColors.primary : SageColors.onSurfaceVariant)
+                        .fixedSize()
+
+                    Text(detail.source.title)
+                        .sageText(
+                            .labelMd,
+                            color: isSelected ? SageColors.primary : SageColors.onSurfaceVariant
+                        )
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+
+                Spacer(minLength: SageSpacing.gutterSM)
+
+                Text(Self.formatTimestamp(detail.highlight.createdAt))
+                    .sageText(.monoSm, color: SageColors.onSurfaceVariant, tabularNums: true)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+
+            Text(detail.highlight.quote)
+                .sageText(.quoteMd, color: SageColors.onSurface)
+                .lineLimit(3)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if !trimmedNote.isEmpty {
+                Text(trimmedNote)
+                    .sageText(.bodySm, color: SageColors.onSurfaceVariant, italic: true)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .multilineTextAlignment(.leading)
+            }
+
+            if !detail.tags.isEmpty {
+                SageFlowLayout(
+                    horizontalSpacing: SageSpacing.gutterXS,
+                    verticalSpacing: SageSpacing.gutterXS
+                ) {
+                    ForEach(detail.tags) { tag in
+                        SageTagChip(name: tag.name)
+                    }
+                }
+                .padding(.top, SageSpacing.gutterXS)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(SageSpacing.gutterLG)
+        .background(shape.fill(SageColors.surfaceContainerLowest))
+        .overlay(shape.strokeBorder(borderColor, lineWidth: borderWidth))
+        .contentShape(shape)
+        .onHover { hovering in
+            withAnimation(SageMotion.stateChange) {
+                isHovered = hovering
+            }
+        }
+        .animation(SageMotion.stateChange, value: isSelected)
     }
 
     private static let dateFormatter: DateFormatter = {
