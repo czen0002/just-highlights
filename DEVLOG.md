@@ -546,3 +546,20 @@
   * 经真机实测 `build/JustHighlights.app` 确认后，版本号升级至 `1.11.0`（build `19`）并快进合入 `main`。
   * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**276 / 276 全部通过**（`CoreModelTests` 18、`StorageTests` 48、`CaptureEngineTests` 33、`CaptureCoordinatorTests` 31、`JustHighlightsUITests` 138、`AppLocalizationTests` 8），零项目 Swift 编译警告。
   * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.11.0` build `19`），`JustHighlights_JustHighlightsUI.bundle` 内 7 个字体 `.ttf` 与三语资源完整，并通过 `codesign --verify --deep --strict`。
+
+### 修复与打磨：List 视图移除系统选中高亮底色并提亮亮色模式主色（`1657f13`、`5e92375`、`1582beb`）
+
+* **问题根因**：
+  * `HighlightListView` 中栏卡片流使用原生 SwiftUI `List(vm.highlights, selection: $vm.selectedHighlightIDs)`，尽管已配置 `.listRowBackground(Color.clear)`，macOS 底层 `NSTableView`（`SwiftUIOutlineListView`）默认的 `selectionHighlightStyle = .regular` 仍会在亮色与暗色模式下由 `NSTableRowView` 绘制系统整行选中底色。
+  * 亮色模式下 `SageNSColors.primary` 原值 `#14422D` 明度过低，与未选中 `onSurfaceVariant`（`#414943`）在 12pt 细笔画来源标题与 13pt 图标上对比偏暗，肉眼难以分辨选中绿色反馈。
+* **修复与调整**：
+  * **`HighlightListView` 底层表格选中态配置（`1657f13`、`5e92375`）**：
+    * 扩展既有 `HighlightListRowHeightRefresher`（引入 `AnchorView.viewDidMoveToWindow()` 与合并异步校验 `Coordinator.update(rowIDs:anchorView:)`、`flushPendingRefresh`），经 `HighlightListRowHeightHelper.locateEnclosingTableView(from:)`（保持 `NSSplitView` 边界隔离）将中栏 `NSTableView` 及已物化 `NSTableRowView` 的 `selectionHighlightStyle` 设为 `.none`，彻底移除亮/暗色系统行选中背景色，完整保留原生单击、多选（`⌘` / `⇧`）、键盘导航与右键 `contextMenu(forSelectionType:)`，仅呈现卡片自身的 `1.5pt` `SageColors.primary` 描边与左上角来源图标/标题高亮。
+  * **亮色模式全局主色提亮（`1582beb`）**：
+    * 将 `Sources/JustHighlightsUI/Theme/SageArchiveTheme.swift` 中 `SageNSColors.primary` 亮色值由 `0x14422D` 更新为 `0x1F6B48`（暗色 `0xA1D1B4` 及其他全部暗色/亮色 token 保持不变；`#FFFFFF` 在 `#1F6B48` 上对比度 `6.45:1`，全界面满足 WCAG AA），并同步更新 `SageArchiveThemeTests` 与 `HighlightListSelectionStyleTests`。
+  * **回归测试覆盖（`1657f13`、`5e92375`、`1582beb`）**：
+    * 新增 `Tests/JustHighlightsUITests/HighlightListSelectionStyleTests.swift`（5 项测试），覆盖亮色（`.aqua`）与暗色（`.darkAqua`）模式下非活动态与活动高亮态（`isEmphasized = true`、`interiorBackgroundStyle == .normal`）、外边距透明像素与卡片内部不透明阳性对照、单选/多选同步、空列表转非空挂载、已挂载列表前插新项并选中，以及明暗主题色值契约。
+* **审查与验证状态**：
+  * 按项目轻量 Bug 修复规范在独立 worktree（`.worktrees/fix-list-selection-bg`，分支 `fix/list-selection-bg`）完成 TDD Implementer + 独立 Reviewer 双轮闭环审查（列表选中修复经 2 项 Important 打回修改后复核 `APPROVE`；亮色主色替换由全新独立 Reviewer 审核 `APPROVE`，0 Critical / 0 Important），经真机实测确认后快进合入 `main` 并清理临时 worktree 与分支。
+  * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**281 / 281 全部通过**（`CoreModelTests` 18、`StorageTests` 48、`CaptureEngineTests` 33、`CaptureCoordinatorTests` 31、`JustHighlightsUITests` 143、`AppLocalizationTests` 8），零项目 Swift 编译警告。
+  * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`，并通过 `codesign --verify --deep --strict`。
