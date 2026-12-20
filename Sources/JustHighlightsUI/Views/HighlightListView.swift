@@ -464,8 +464,7 @@ private struct HighlightListRowHeightRefresher: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: AnchorView, context: Context) {
-        context.coordinator.configureSelectionStyle(anchorView: nsView, scheduleFollowUp: false)
-        context.coordinator.recordRowIDs(rowIDs, anchorView: nsView)
+        context.coordinator.update(rowIDs: rowIDs, anchorView: nsView)
     }
 
     @MainActor
@@ -474,6 +473,14 @@ private struct HighlightListRowHeightRefresher: NSViewRepresentable {
         private var pendingInsertedIDs: Set<UUID> = []
         private var isRefreshScheduled = false
         private var isSelectionStylePassScheduled = false
+
+        func update(rowIDs: [UUID], anchorView: NSView) {
+            let rowsChanged = rowIDs != lastRowIDs
+            configureSelectionStyle(anchorView: anchorView, scheduleFollowUp: rowsChanged)
+            if rowsChanged {
+                recordRowIDs(rowIDs, anchorView: anchorView)
+            }
+        }
 
         func configureSelectionStyle(anchorView: NSView, scheduleFollowUp: Bool) {
             let applied = applySelectionStyleIfAvailable(anchorView: anchorView)
@@ -499,6 +506,11 @@ private struct HighlightListRowHeightRefresher: NSViewRepresentable {
                 return false
             }
 
+            applySelectionStyle(to: tableView)
+            return true
+        }
+
+        private func applySelectionStyle(to tableView: NSTableView) {
             if tableView.selectionHighlightStyle != .none {
                 tableView.selectionHighlightStyle = .none
             }
@@ -508,13 +520,9 @@ private struct HighlightListRowHeightRefresher: NSViewRepresentable {
                     rowView.selectionHighlightStyle = .none
                 }
             }
-
-            return true
         }
 
-        func recordRowIDs(_ rowIDs: [UUID], anchorView: NSView) {
-            guard rowIDs != lastRowIDs else { return }
-
+        private func recordRowIDs(_ rowIDs: [UUID], anchorView: NSView) {
             let insertedIDs = HighlightListRowHeightHelper.insertedRowIDs(
                 previous: lastRowIDs,
                 current: rowIDs
@@ -550,13 +558,15 @@ private struct HighlightListRowHeightRefresher: NSViewRepresentable {
                 in: lastRowIDs,
                 rowCount: tableView.numberOfRows
             )
-            guard !indexes.isEmpty else { return }
-
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0
-                context.allowsImplicitAnimation = false
-                tableView.noteHeightOfRows(withIndexesChanged: indexes)
+            if !indexes.isEmpty {
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = 0
+                    context.allowsImplicitAnimation = false
+                    tableView.noteHeightOfRows(withIndexesChanged: indexes)
+                }
             }
+
+            applySelectionStyle(to: tableView)
         }
     }
 }

@@ -11,7 +11,7 @@ import Testing
 @Suite("HighlightList Selection Style", .serialized)
 @MainActor
 struct HighlightListSelectionStyleTests {
-    @Test("Light mode: selected highlight row disables system selection highlight and paints transparent outer margin")
+    @Test("Light mode: selected highlight row disables system selection highlight in unemphasized and emphasized states")
     func lightModeSelectedRowHasNoSystemSelectionBackground() async throws {
         let (appState, _, highlightIDs, cleanup) = try makeAppState(initialQuoteCount: 2)
         defer { cleanup() }
@@ -49,33 +49,36 @@ struct HighlightListSelectionStyleTests {
             "Expected row 1 view to be materialized"
         )
 
-        #expect(selectedRowView.isSelected)
-        #expect(!unselectedRowView.isSelected)
-        #expect(selectedRowView.selectionHighlightStyle == .none)
-
-        let selectedMarginPoint = NSPoint(x: selectedRowView.bounds.midX, y: 2)
-        let unselectedMarginPoint = NSPoint(x: unselectedRowView.bounds.midX, y: 2)
-        let selectedLeadingMarginPoint = NSPoint(x: 6, y: selectedRowView.bounds.midY)
-
-        let selectedTopAlpha = try samplePixelAlpha(in: selectedRowView, at: selectedMarginPoint)
-        let selectedLeadingAlpha = try samplePixelAlpha(in: selectedRowView, at: selectedLeadingMarginPoint)
-        let unselectedTopAlpha = try samplePixelAlpha(in: unselectedRowView, at: unselectedMarginPoint)
+        let unselectedSample = try assertRowVisuals(
+            unselectedRowView,
+            expectSelected: false,
+            emphasized: false,
+            context: "Light unselected row 1"
+        )
+        let selectedUnemphasizedSample = try assertRowVisuals(
+            selectedRowView,
+            expectSelected: true,
+            emphasized: false,
+            context: "Light selected row 0 (unemphasized)"
+        )
+        let selectedEmphasizedSample = try assertRowVisuals(
+            selectedRowView,
+            expectSelected: true,
+            emphasized: true,
+            context: "Light selected row 0 (emphasized)"
+        )
 
         #expect(
-            selectedTopAlpha == 0,
-            "Selected row top inset margin should be transparent (alpha 0), got \(selectedTopAlpha)"
+            selectedUnemphasizedSample.topMarginAlpha == unselectedSample.topMarginAlpha,
+            "Unemphasized selected row outer margin alpha (\(selectedUnemphasizedSample.topMarginAlpha)) should match unselected row (\(unselectedSample.topMarginAlpha))"
         )
         #expect(
-            selectedLeadingAlpha == 0,
-            "Selected row leading inset margin should be transparent (alpha 0), got \(selectedLeadingAlpha)"
-        )
-        #expect(
-            selectedTopAlpha == unselectedTopAlpha,
-            "Selected row outer margin alpha (\(selectedTopAlpha)) should match unselected row (\(unselectedTopAlpha))"
+            selectedEmphasizedSample.topMarginAlpha == unselectedSample.topMarginAlpha,
+            "Emphasized selected row outer margin alpha (\(selectedEmphasizedSample.topMarginAlpha)) should match unselected row (\(unselectedSample.topMarginAlpha))"
         )
     }
 
-    @Test("Dark mode: selected row has no selection background on initial and changed selection, and native selection updates vm")
+    @Test("Dark mode: selected row has no selection background (unemphasized & emphasized) and native selection updates vm")
     func darkModeSelectedRowAndSelectionChangeHaveNoSystemSelectionBackground() async throws {
         let (appState, _, _, cleanup) = try makeAppState(initialQuoteCount: 2)
         defer { cleanup() }
@@ -107,24 +110,17 @@ struct HighlightListSelectionStyleTests {
         #expect(table.selectionHighlightStyle == .none)
 
         let row0View = try #require(table.rowView(atRow: 0, makeIfNecessary: false))
-        #expect(row0View.isSelected)
-        #expect(row0View.selectionHighlightStyle == .none)
-
-        let initialTopAlpha = try samplePixelAlpha(
-            in: row0View,
-            at: NSPoint(x: row0View.bounds.midX, y: 2)
+        _ = try assertRowVisuals(
+            row0View,
+            expectSelected: true,
+            emphasized: false,
+            context: "Dark initial selected row 0 (unemphasized)"
         )
-        let initialLeadingAlpha = try samplePixelAlpha(
-            in: row0View,
-            at: NSPoint(x: 6, y: row0View.bounds.midY)
-        )
-        #expect(
-            initialTopAlpha == 0,
-            "Dark mode initial selected row top margin should be transparent, got \(initialTopAlpha)"
-        )
-        #expect(
-            initialLeadingAlpha == 0,
-            "Dark mode initial selected row leading margin should be transparent, got \(initialLeadingAlpha)"
+        _ = try assertRowVisuals(
+            row0View,
+            expectSelected: true,
+            emphasized: true,
+            context: "Dark initial selected row 0 (emphasized)"
         )
 
         // Drive native NSTableView selection to row 1 and verify both SwiftUI binding and transparent outer margin.
@@ -138,24 +134,17 @@ struct HighlightListSelectionStyleTests {
         #expect(table.selectionHighlightStyle == .none)
 
         let row1View = try #require(table.rowView(atRow: 1, makeIfNecessary: false))
-        #expect(row1View.isSelected)
-        #expect(row1View.selectionHighlightStyle == .none)
-
-        let updatedTopAlpha = try samplePixelAlpha(
-            in: row1View,
-            at: NSPoint(x: row1View.bounds.midX, y: 2)
+        _ = try assertRowVisuals(
+            row1View,
+            expectSelected: true,
+            emphasized: false,
+            context: "Dark changed selected row 1 (unemphasized)"
         )
-        let updatedLeadingAlpha = try samplePixelAlpha(
-            in: row1View,
-            at: NSPoint(x: 6, y: row1View.bounds.midY)
-        )
-        #expect(
-            updatedTopAlpha == 0,
-            "Dark mode changed selected row top margin should be transparent, got \(updatedTopAlpha)"
-        )
-        #expect(
-            updatedLeadingAlpha == 0,
-            "Dark mode changed selected row leading margin should be transparent, got \(updatedLeadingAlpha)"
+        _ = try assertRowVisuals(
+            row1View,
+            expectSelected: true,
+            emphasized: true,
+            context: "Dark changed selected row 1 (emphasized)"
         )
 
         // Verify multi-selection still works natively and keeps transparent outer margins on both rows.
@@ -168,13 +157,12 @@ struct HighlightListSelectionStyleTests {
         )
         for row in 0..<2 {
             let multiRowView = try #require(table.rowView(atRow: row, makeIfNecessary: false))
-            #expect(multiRowView.isSelected)
-            #expect(multiRowView.selectionHighlightStyle == .none)
-            let alpha = try samplePixelAlpha(
-                in: multiRowView,
-                at: NSPoint(x: multiRowView.bounds.midX, y: 2)
+            _ = try assertRowVisuals(
+                multiRowView,
+                expectSelected: true,
+                emphasized: true,
+                context: "Dark multi-selected row \(row) (emphasized)"
             )
-            #expect(alpha == 0)
         }
     }
 
@@ -221,14 +209,85 @@ struct HighlightListSelectionStyleTests {
         #expect(table.selectionHighlightStyle == .none)
 
         let rowView = try #require(table.rowView(atRow: 0, makeIfNecessary: false))
-        #expect(rowView.isSelected)
-        #expect(rowView.selectionHighlightStyle == .none)
-
-        let marginAlpha = try samplePixelAlpha(
-            in: rowView,
-            at: NSPoint(x: rowView.bounds.midX, y: 2)
+        _ = try assertRowVisuals(
+            rowView,
+            expectSelected: true,
+            emphasized: false,
+            context: "Empty-to-non-empty row 0 (unemphasized)"
         )
-        #expect(marginAlpha == 0)
+        _ = try assertRowVisuals(
+            rowView,
+            expectSelected: true,
+            emphasized: true,
+            context: "Empty-to-non-empty row 0 (emphasized)"
+        )
+    }
+
+    @Test("Prepending a highlight into an already-mounted non-empty list keeps selectionHighlightStyle .none on newly materialized row")
+    func prependingIntoAlreadyMountedNonEmptyListKeepsSelectionHighlightStyleNone() async throws {
+        let (appState, source, _, cleanup) = try makeAppState(initialQuoteCount: 2)
+        defer { cleanup() }
+
+        let session = MainWindowSession(appState: appState)
+        let window = await makeOffscreenWindow(
+            rootView: MainWindowContentView(
+                appState: appState,
+                vm: session.vm,
+                revisionBridge: session.revisionBridge
+            ),
+            size: NSSize(width: 1080, height: 700),
+            appearance: NSAppearance(named: .darkAqua)
+        )
+        defer { window.close() }
+
+        let initialFirstID = try #require(session.vm.highlights.first?.id)
+        session.vm.selectedHighlightIDs = [initialFirstID]
+        await settleLayout(in: window)
+
+        let table = try #require(
+            locateMiddlePaneTableView(in: window),
+            "Expected middle pane NSTableView to be mounted for non-empty list"
+        )
+        #expect(table.numberOfRows == 2)
+        #expect(table.selectionHighlightStyle == .none)
+
+        // Prepend a new highlight into the already-mounted non-empty list.
+        let prepended = try appState.repository.saveCaptured(
+            CapturedPayload(
+                quote: "Newly prepended highlight materialized into an already-mounted NSTableView.",
+                source: source,
+                capturedAt: Date(timeIntervalSince1970: 1_700_000_900)
+            ),
+            note: "Post-commit sweep verification note",
+            tagNames: ["new"]
+        )
+        appState.refreshLibraryState()
+        await settleLayout(in: window)
+
+        #expect(table.numberOfRows == 3)
+        #expect(session.vm.highlights.first?.id == prepended.id)
+
+        // Select the newly materialized row 0 and verify both unemphasized and emphasized states.
+        session.vm.selectedHighlightIDs = [prepended.id]
+        await settleLayout(in: window)
+
+        #expect(table.selectionHighlightStyle == .none)
+        let newRowView = try #require(
+            table.rowView(atRow: 0, makeIfNecessary: false),
+            "Expected newly prepended row 0 view to be materialized"
+        )
+        _ = try assertRowVisuals(
+            newRowView,
+            expectSelected: true,
+            emphasized: false,
+            context: "Prepended row 0 in mounted list (unemphasized)"
+        )
+        _ = try assertRowVisuals(
+            newRowView,
+            expectSelected: true,
+            emphasized: true,
+            context: "Prepended row 0 in mounted list (emphasized)"
+        )
     }
 
     @Test("Selected card style contract preserves SageColors.primary border/source accent and constant card fill in Light & Dark")
@@ -297,14 +356,96 @@ struct HighlightListSelectionStyleTests {
         window.displayIfNeeded()
     }
 
-    private func samplePixelAlpha(in view: NSView, at point: NSPoint) throws -> CGFloat {
-        let bounds = view.bounds
-        let rep = try #require(
-            view.bitmapImageRepForCachingDisplay(in: bounds),
-            "Expected bitmapImageRepForCachingDisplay for view"
-        )
-        view.cacheDisplay(in: bounds, to: rep)
+    private struct RowPixelSample {
+        let interiorAlpha: CGFloat
+        let topMarginAlpha: CGFloat
+        let leadingMarginAlpha: CGFloat
+    }
 
+    private func assertRowVisuals(
+        _ rowView: NSTableRowView,
+        expectSelected: Bool,
+        emphasized: Bool,
+        context: String
+    ) throws -> RowPixelSample {
+        let previousEmphasized = rowView.isEmphasized
+        rowView.isEmphasized = emphasized
+        defer {
+            rowView.isEmphasized = previousEmphasized
+        }
+        rowView.needsDisplay = true
+        rowView.displayIfNeeded()
+
+        #expect(
+            rowView.isSelected == expectSelected,
+            "\(context): expected isSelected == \(expectSelected), got \(rowView.isSelected)"
+        )
+        #expect(
+            rowView.isEmphasized == emphasized,
+            "\(context): expected isEmphasized == \(emphasized), got \(rowView.isEmphasized)"
+        )
+        #expect(
+            rowView.selectionHighlightStyle == .none,
+            "\(context): expected rowView.selectionHighlightStyle == .none"
+        )
+        #expect(
+            rowView.interiorBackgroundStyle == .normal,
+            "\(context): expected interiorBackgroundStyle == .normal, got \(rowView.interiorBackgroundStyle)"
+        )
+
+        let bounds = rowView.bounds
+        #expect(
+            bounds.width > 32 && bounds.height > 12,
+            "\(context): expected row bounds wider than 32pt and taller than 12pt for listRowInsets margin sampling, got \(bounds)"
+        )
+
+        let rep = try #require(
+            rowView.bitmapImageRepForCachingDisplay(in: bounds),
+            "\(context): expected bitmapImageRepForCachingDisplay for row view"
+        )
+        rowView.cacheDisplay(in: bounds, to: rep)
+
+        let interiorAlpha = try pixelAlpha(
+            in: rep,
+            bounds: bounds,
+            at: NSPoint(x: bounds.midX, y: bounds.midY)
+        )
+        let topMarginAlpha = try pixelAlpha(
+            in: rep,
+            bounds: bounds,
+            at: NSPoint(x: bounds.midX, y: 2)
+        )
+        let leadingMarginAlpha = try pixelAlpha(
+            in: rep,
+            bounds: bounds,
+            at: NSPoint(x: 6, y: bounds.midY)
+        )
+
+        #expect(
+            interiorAlpha > 0.99,
+            "\(context): positive control card interior pixel must be opaque (alpha > 0.99), got \(interiorAlpha)"
+        )
+        #expect(
+            topMarginAlpha == 0,
+            "\(context): outer top inset margin must be transparent (alpha 0), got \(topMarginAlpha)"
+        )
+        #expect(
+            leadingMarginAlpha == 0,
+            "\(context): outer leading inset margin must be transparent (alpha 0), got \(leadingMarginAlpha)"
+        )
+
+        return RowPixelSample(
+            interiorAlpha: interiorAlpha,
+            topMarginAlpha: topMarginAlpha,
+            leadingMarginAlpha: leadingMarginAlpha
+        )
+    }
+
+    private func pixelAlpha(
+        in rep: NSBitmapImageRep,
+        bounds: NSRect,
+        at point: NSPoint
+    ) throws -> CGFloat {
         let scaleX = CGFloat(rep.pixelsWide) / max(bounds.width, 1)
         let scaleY = CGFloat(rep.pixelsHigh) / max(bounds.height, 1)
         let pixelX = min(max(Int((point.x * scaleX).rounded(.down)), 0), rep.pixelsWide - 1)
