@@ -514,3 +514,35 @@
   * 严格按项目规范在独立 worktree（`.worktrees/app-localization`，分支 `feat/app-localization`）串行完成 Task 1 → Task 5 双独立 Subagent（TDD Implementer + Task Reviewer）闭环审查，并通过最终整分支独立 **Final Global Reviewer** 端到端审查（`APPROVE`，0 Critical / 0 Important，214 个 key 零缺失/零孤儿，201 个 `L10n` 方法全量引用，`Sources/` 零残留中英文混用 UI 文案，`CoreModel`/`MarkdownExporter` 零改动）。
   * 快进合入 `main`、升级版本号至 `1.10.0`（build `18`）后，在 `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**229 / 229 全部通过**（`CoreModelTests` 18、`StorageTests` 48、`CaptureEngineTests` 33、`CaptureCoordinatorTests` 31、`JustHighlightsUITests` 92、`AppLocalizationTests` 7），零项目 Swift 编译警告。
   * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.10.0` build `18`），并通过 `codesign --verify --deep --strict`。
+
+---
+
+## v1.11.0 功能迭代记录（2026-12-19 ～ 2026-12-20）
+
+### 变更：全应用 Stitch「Sage Archive」原生 UI 视觉重构、内置编辑排版字体与主窗可折叠架构（`eeb2234`、`6bebb36`、`ce0bd67`、`ade2f7e`、`a8287cf`、`14c681f`、`5771a46`、`6d3a0b1`、`fd74092`、`fcaf3fb`、`b7bc66a`、`703a29e`、`08e5609`、`10f5e88`、`90b29ab`）
+
+* **背景与目标**：将 JustHighlights 全部 10 个界面（主窗口展开/收起双态、看板展开/收起双态、二级来源操作 Sheet、快捷编辑弹窗、全局捕获 Toast、快捷批注浮窗、菜单栏弹窗、首次引导页、偏好设置页）以 100% 原生 SwiftUI + AppKit 重构为 **Sage Archive** 编辑档案美学（完整支持 Light / Dark 自适应），零 WebView/CSS 运行时开销，并完整保留既有全部捕获、编辑防抖落盘、PDF 文件追踪、多选来源、拖拽合并 Undo、IME 保护与三语即时切换能力（`CoreModel`、`Storage`、`MarkdownExporter`、`CaptureEngine`、`CaptureCoordinator` 零改动）。
+* **实现摘要**：
+  * **Task 1 — 设计系统基础层、内置字体与三语术语对齐（`eeb2234`、`6bebb36`）**：
+    * 新增 `Sources/JustHighlightsUI/Theme/`（`SageArchiveTheme.swift` 34 个动态明暗 `NSColor` 语义色与间距/圆角/动效规范、`SageArchiveTypography.swift` CoreText 字体注册与 12 套排版样式、`SageArchiveComponents.swift` 按钮/筛选胶囊/搜索框/流式标签布局/快捷键徽章/开关样式）。
+    * 在 `Sources/JustHighlightsUI/Resources/Fonts/` 内置 7 个 OFL 字体文件（`Newsreader`、`Proza Libre`、`Red Hat Mono` 及 `OFL.txt`），启动时经 `CTFontManagerRegisterFontsForURL` 幂等注册，CJK 自动回退系统字体；同步更新 `Package.swift` 与 `scripts/bundle-app.sh` 资源打包及校验；`AppLocalization` 补齐三语新增键与术语对齐，新增 `SageArchiveThemeTests`。
+  * **Task 2 — `LibraryViewModel` 侧栏状态与 `MainWindowView` 可折叠外壳及统一顶栏（`ce0bd67`、`ade2f7e`）**：
+    * 主窗口从三栏 `NavigationSplitView + .inspector` 重构为自定义可折叠左侧栏（`256pt`）+ 统一顶栏命令条 + 原生 `HSplitView` 5:7 阅读画布（Home）与全宽看板（Board），采用 `.windowStyle(.hiddenTitleBar)` 并为红绿灯留出安全区；新增 `⌘⌥S` 切换侧栏与 `⌘F` 聚焦搜索，侧栏收起态顶栏无缝切换为 4 项筛选条（全部、无批注、可搜索来源 Popover、标签 Popover），且切换 List / Board 时保持折叠与筛选状态；移除遗留 `Color.justHighlightsAmber`。
+  * **Task 3 — `SidebarView` 与来源管理 Sheet（`a8287cf`、`14c681f`）**：
+    * 重构 `256pt` 侧边栏（顶部快捷筛选、可折叠来源列表含悬停 `...` 菜单与 `⌘`/`⇧` 多选、可折叠流式标签胶囊与底部收起栏）及 `RenameSourceSheet`、`MergeSourceSheet`、`MergeMultipleSourcesSheet`，保持 `LazyVStack` 虚拟化与长列表滚动定位，新增 `SidebarRedesignTests`。
+  * **Task 4 — `HighlightListView` 档案卡片流与 `HighlightInspectorView` 阅读编辑画布（`5771a46`、`6d3a0b1`）**：
+    * 重构中栏 `56pt` 子顶栏与档案卡片（统一 `1.5pt` `SageColors.primary` 选中描边，保持原生 `List` 虚拟化与 `HighlightListRowHeightRefresher`、空库/空搜索状态）；重构右侧 `max-w-prose` 阅读编辑画布、`56pt` 工具栏、来源元数据卡片与多选批量操作栏，保留 `.justHighlightsFlushPendingEdits` 刷盘、Go to Source 与 PDF 追踪能力。
+  * **Task 5 — `BoardGridView` 与 `QuickEditHighlightSheet`（`fd74092`）**：
+    * 重构看板模式子顶栏（含 `Undo ⌘Z` 按钮）、多列自适应档案卡片与 `2pt` 虚线 `SageColors.primary` 拖拽合并落点状态，以及 `560pt` Sage Archive 快捷编辑弹窗，新增 `BoardAndQuickEditViewTests`。
+  * **Task 6 — `ToastPanelController` 与 `QuickNotePanelController`（`fcaf3fb`、`b7bc66a`）**：
+    * 重构 `380pt` 不抢焦点实底 Toast 卡片（Saved 撤销/添加批注与 Notice/Export `Reveal` 动作、悬停暂停与首次点击直达）及 `512pt` 动态高度快捷批注浮窗（支持「展开全文 / 收起」引文预览、`NSScreen.visibleFrame` 屏幕边界钳位、`Esc` / `⌘↩` / `⇧⌘↩` 与中文 IME 保护），新增 `FloatingPanelsRedesignTests`。
+  * **Task 7 — `MenuBarView`、`OnboardingView`、`SettingsView` 与遗留清理（`703a29e`、`08e5609`）**：
+    * 重构 `360pt` 菜单栏弹窗（新增可取消的复制反馈计时任务）、`576×520` 双步引导窗（保留真实 `KeyboardShortcuts.Recorder` 与 `Newsreader` `SelectableSampleTextView`，三语无裁切无需滚动且结构化保护头尾）及 `600×580` 偏好设置页（移除 `.formStyle(.grouped)`，实现 Stitch 顶栏 `Back to Library` + 4 张分组 Sage 卡片并配置 `.windowResizability(.contentSize)`）；全量清零遗留橙/绿/琥珀色与 `just-highlights` 拼写，新增 `SecondaryViewsRedesignTests`。
+  * **全局审查后打磨与版本升级（`10f5e88`、`90b29ab`）**：
+    * 结合最终全局审查 Minor 提示与真机实测体验：将主窗最小宽度提升至 `1000pt`（避免 `998pt` 展开态突跳）、为 `⌘⌥S` / `⌘F` 补充主窗 keyWindow 与 `attachedSheet == nil` 守卫及三语动词菜单文案（`Toggle Sidebar` / `Search Highlights…`）、将 `SageTextStyle.lineSpacing` 改为基于 `NSFont` 自然行高计算（`max(0, lineHeight - naturalLineHeight)`）消除多行正文偏松问题。
+    * `AppSupport/Info.plist` 版本号升级为 `1.11.0`（`CFBundleVersion` 升至 `19`）。
+* **审查与验证状态**：
+  * 严格按项目规范在独立 worktree（`.worktrees/stitch-redesign`，分支 `ui/stitch-redesign`）串行完成 Task 1 → Task 7 双独立 Subagent（TDD Implementer + Task Reviewer）闭环审查；随后由全新独立 **Final Global Reviewer** 对整条分支完成端到端全局审查（`PASS WITH MINOR NOTES`，0 Critical / 0 Important），按用户确认修复其中 3 项 Minor 并经独立 Reviewer 复核 `PASS`。
+  * 经真机实测 `build/JustHighlights.app` 确认后，版本号升级至 `1.11.0`（build `19`）并快进合入 `main`。
+  * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**276 / 276 全部通过**（`CoreModelTests` 18、`StorageTests` 48、`CaptureEngineTests` 33、`CaptureCoordinatorTests` 31、`JustHighlightsUITests` 138、`AppLocalizationTests` 8），零项目 Swift 编译警告。
+  * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.11.0` build `19`），`JustHighlights_JustHighlightsUI.bundle` 内 7 个字体 `.ttf` 与三语资源完整，并通过 `codesign --verify --deep --strict`。
