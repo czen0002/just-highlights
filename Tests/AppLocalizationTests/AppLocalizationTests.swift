@@ -296,6 +296,14 @@ struct AppLocalizationTests {
         #expect(L10n.App.close(language: .zhHans) == "关闭")
         #expect(L10n.App.close(language: .zhHant) == "關閉")
 
+        #expect(L10n.App.toggleSidebar(language: .en) == "Toggle Sidebar")
+        #expect(L10n.App.toggleSidebar(language: .zhHans) == "切换侧边栏")
+        #expect(L10n.App.toggleSidebar(language: .zhHant) == "切換側邊欄")
+
+        #expect(L10n.App.searchHighlights(language: .en) == "Search Highlights…")
+        #expect(L10n.App.searchHighlights(language: .zhHans) == "搜索摘录…")
+        #expect(L10n.App.searchHighlights(language: .zhHant) == "搜尋摘錄…")
+
         #expect(L10n.Sidebar.librarySection(language: .en) == "Library")
         #expect(L10n.Sidebar.librarySection(language: .zhHans) == "资料库")
         #expect(L10n.Sidebar.librarySection(language: .zhHant) == "資料庫")

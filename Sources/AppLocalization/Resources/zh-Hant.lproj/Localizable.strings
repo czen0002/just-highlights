@@ -1,5 +1,7 @@
 /* 應用程式與一般操作 */
 "app.open_main_window" = "開啟主視窗";
+"app.menu.toggle_sidebar" = "切換側邊欄";
+"app.menu.search_highlights" = "搜尋摘錄…";
 "app.language.follow_system" = "跟隨系統";
 "app.action.cancel" = "取消";
 "app.action.save" = "儲存";

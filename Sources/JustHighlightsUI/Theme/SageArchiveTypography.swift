@@ -114,8 +114,13 @@ public enum SageTextStyle: CaseIterable, Sendable {
         }
     }
 
+    public var naturalLineHeight: CGFloat {
+        let font = SageTypography.nsFont(for: self)
+        return ceil(font.ascender - font.descender + font.leading)
+    }
+
     public var lineSpacing: CGFloat {
-        max(0, lineHeight - fontSize)
+        max(0, lineHeight - naturalLineHeight)
     }
 
     public var tracking: CGFloat {

@@ -319,9 +319,7 @@ public struct OnboardingView: View {
                         Text(L10n.Onboarding.quickSaveTitle(language: language))
                             .sageText(.bodyMd, color: SageColors.onSurface)
                         Text(L10n.Onboarding.quickSaveDescription(language: language))
-                            .font(SageTypography.font(for: .bodySm))
-                            .foregroundStyle(SageColors.onSurfaceVariant)
-                            .lineSpacing(2)
+                            .sageText(.bodySm, color: SageColors.onSurfaceVariant)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: SageSpacing.gutterSM)
@@ -338,9 +336,7 @@ public struct OnboardingView: View {
                         Text(L10n.Onboarding.captureWithNoteTitle(language: language))
                             .sageText(.bodyMd, color: SageColors.onSurface)
                         Text(L10n.Onboarding.captureWithNoteDescription(language: language))
-                            .font(SageTypography.font(for: .bodySm))
-                            .foregroundStyle(SageColors.onSurfaceVariant)
-                            .lineSpacing(2)
+                            .sageText(.bodySm, color: SageColors.onSurfaceVariant)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: SageSpacing.gutterSM)

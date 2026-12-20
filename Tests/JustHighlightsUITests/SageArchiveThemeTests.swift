@@ -190,6 +190,46 @@ struct SageArchiveThemeTests {
         #expect(SageTextStyle.monoSm.lineHeight == 16)
     }
 
+    @Test("SageTextStyle derives lineSpacing from actual NSFont naturalLineHeight to match Stitch lineHeight tokens")
+    func textStyleLineSpacingDerivesFromNSFontNaturalLineHeight() {
+        for style in SageTextStyle.allCases {
+            let font = SageTypography.nsFont(for: style)
+            let expectedNaturalLineHeight = ceil(font.ascender - font.descender + font.leading)
+            let expectedLineSpacing = max(0, style.lineHeight - expectedNaturalLineHeight)
+
+            #expect(
+                style.naturalLineHeight == expectedNaturalLineHeight,
+                "Expected \(style) naturalLineHeight=\(expectedNaturalLineHeight), got \(style.naturalLineHeight)"
+            )
+            #expect(
+                style.lineSpacing == expectedLineSpacing,
+                "Expected \(style) lineSpacing=\(expectedLineSpacing) (lineHeight=\(style.lineHeight), natural=\(expectedNaturalLineHeight)), got \(style.lineSpacing)"
+            )
+            #expect(
+                style.naturalLineHeight + style.lineSpacing == max(expectedNaturalLineHeight, style.lineHeight),
+                "Rendered total line height for \(style) should hit target lineHeight token"
+            )
+        }
+
+        // Proza Libre & Red Hat Mono styles avoid over-spacing beyond their natural line height
+        for style in [
+            SageTextStyle.titleLg,
+            .titleMd,
+            .bodyMd,
+            .bodySm,
+            .labelLg,
+            .labelMd,
+            .labelSm,
+            .monoSm
+        ] {
+            #expect(style.lineSpacing < style.lineHeight - style.fontSize)
+        }
+
+        // Newsreader quote styles reach their exact Stitch lineHeight tokens (30pt and 24pt)
+        #expect(SageTextStyle.quoteLg.naturalLineHeight + SageTextStyle.quoteLg.lineSpacing == 30)
+        #expect(SageTextStyle.quoteMd.naturalLineHeight + SageTextStyle.quoteMd.lineSpacing == 24)
+    }
+
     @Test("SageFlowLayout measures single-row, multi-row wrap, empty, and oversized items accurately")
     func flowLayoutMeasuresWrappingAndEdgeCases() {
         _ = NSApplication.shared

@@ -1,5 +1,7 @@
 /* App & Common Actions */
 "app.open_main_window" = "Open Main Window";
+"app.menu.toggle_sidebar" = "Toggle Sidebar";
+"app.menu.search_highlights" = "Search Highlights…";
 "app.language.follow_system" = "Follow System";
 "app.action.cancel" = "Cancel";
 "app.action.save" = "Save";

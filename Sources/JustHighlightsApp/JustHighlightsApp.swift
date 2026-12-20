@@ -108,17 +108,14 @@ private struct WindowOpenCommands: Commands {
         }
 
         CommandGroup(replacing: .sidebar) {
-            Button(
-                L10n.Sidebar.toggleHideHelp(language: appState.resolvedLanguage)
-                    .replacingOccurrences(of: " (⌘⌥S)", with: "")
-            ) {
+            Button(L10n.App.toggleSidebar(language: appState.resolvedLanguage)) {
                 NotificationCenter.default.post(name: .justHighlightsToggleSidebar, object: nil)
             }
             .keyboardShortcut("s", modifiers: [.command, .option])
         }
 
         CommandGroup(after: .textEditing) {
-            Button(L10n.MainWindow.searchPlaceholder(language: appState.resolvedLanguage)) {
+            Button(L10n.App.searchHighlights(language: appState.resolvedLanguage)) {
                 NotificationCenter.default.post(name: .justHighlightsFocusSearch, object: nil)
             }
             .keyboardShortcut("f", modifiers: .command)

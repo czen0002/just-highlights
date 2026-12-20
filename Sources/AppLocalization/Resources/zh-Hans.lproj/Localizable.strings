@@ -1,5 +1,7 @@
 /* 应用与通用操作 */
 "app.open_main_window" = "打开主窗口";
+"app.menu.toggle_sidebar" = "切换侧边栏";
+"app.menu.search_highlights" = "搜索摘录…";
 "app.language.follow_system" = "跟随系统";
 "app.action.cancel" = "取消";
 "app.action.save" = "保存";

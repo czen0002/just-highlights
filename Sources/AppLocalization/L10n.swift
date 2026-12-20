@@ -8,6 +8,14 @@ public enum L10n {
             AppLocalization.string("app.open_main_window", language: language)
         }
 
+        public static func toggleSidebar(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("app.menu.toggle_sidebar", language: language)
+        }
+
+        public static func searchHighlights(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("app.menu.search_highlights", language: language)
+        }
+
         public static func followSystem(language: ResolvedLanguage? = nil) -> String {
             AppLocalization.string("app.language.follow_system", language: language)
         }

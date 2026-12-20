@@ -24,12 +24,22 @@ struct CollapsedTopbarChipFramesKey: PreferenceKey {
 
 enum MainWindowLayout {
     static let sidebarWidth: CGFloat = 256
+    static let highlightListMinWidth: CGFloat = 320
+    static let inspectorMinWidth: CGFloat = 420
+    static let splitDividerThickness: CGFloat = 1
+    static let expandedMinimumContentWidth: CGFloat =
+        sidebarWidth + SageBorder.hairline + highlightListMinWidth + splitDividerThickness + inspectorMinWidth
+    static let minimumWindowWidth: CGFloat = 1000
+    static let minimumWindowHeight: CGFloat = 600
     static let paneHeaderHeight: CGFloat = 56
     static let trafficLightClearance: CGFloat = 76
     static let topbarCoordinateSpace = "JustHighlights.MainWindowTopbar"
 }
 
 public struct MainWindowView: View {
+    public static let minimumWindowWidth: CGFloat = MainWindowLayout.minimumWindowWidth
+    public static let minimumWindowHeight: CGFloat = MainWindowLayout.minimumWindowHeight
+
     @ObservedObject private var appState: AppState
     @StateObject private var session: MainWindowSession
 
@@ -54,6 +64,7 @@ struct MainWindowContentView: View {
     @Environment(\.appLanguage) private var language
 
     @FocusState private var isSearchFocused: Bool
+    @StateObject private var hostWindowBox = MainWindowHostBox()
     @State private var isSourcesPopoverPresented: Bool = false
     @State private var isTagsPopoverPresented: Bool = false
     @State private var sourcePopoverQuery: String = ""
@@ -77,8 +88,16 @@ struct MainWindowContentView: View {
             workspaceColumn
         }
         .background(SageColors.surface)
+        .background(
+            WindowAccessorView { window in
+                hostWindowBox.window = window
+            }
+        )
         .ignoresSafeArea(.container, edges: .top)
-        .frame(minWidth: 960, minHeight: 600)
+        .frame(
+            minWidth: MainWindowLayout.minimumWindowWidth,
+            minHeight: MainWindowLayout.minimumWindowHeight
+        )
         .onAppear {
             vm.reload()
             applyPendingHighlightFocusIfNeeded()
@@ -113,15 +132,36 @@ struct MainWindowContentView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .justHighlightsToggleSidebar)) { _ in
-            guard NSApp?.keyWindow?.attachedSheet == nil else { return }
+            guard Self.shouldHandleWindowCommand(
+                hostWindow: hostWindowBox.window,
+                keyWindow: NSApp?.keyWindow
+            ) else { return }
             toggleSidebarAnimated()
         }
         .onReceive(NotificationCenter.default.publisher(for: .justHighlightsFocusSearch)) { _ in
+            guard Self.shouldHandleWindowCommand(
+                hostWindow: hostWindowBox.window,
+                keyWindow: NSApp?.keyWindow
+            ) else { return }
             isSearchFocused = true
         }
     }
 
     // MARK: - Internal Testable Helpers
+
+    internal static func shouldHandleWindowCommand(
+        hostWindow: NSWindow?,
+        keyWindow: NSWindow?
+    ) -> Bool {
+        guard let keyWindow else { return true }
+        if keyWindow.attachedSheet != nil {
+            return false
+        }
+        if let hostWindow, keyWindow !== hostWindow {
+            return false
+        }
+        return true
+    }
 
     internal enum ToolbarExportMode: Equatable {
         case single(SourceSummary)
@@ -514,9 +554,18 @@ struct MainWindowContentView: View {
         if vm.viewMode == .list {
             HSplitView {
                 HighlightListView(vm: vm)
-                    .frame(minWidth: 320, idealWidth: 420, maxWidth: 560, maxHeight: .infinity)
+                    .frame(
+                        minWidth: MainWindowLayout.highlightListMinWidth,
+                        idealWidth: 420,
+                        maxWidth: 560,
+                        maxHeight: .infinity
+                    )
                 HighlightInspectorView(vm: vm)
-                    .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(
+                        minWidth: MainWindowLayout.inspectorMinWidth,
+                        maxWidth: .infinity,
+                        maxHeight: .infinity
+                    )
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
@@ -800,6 +849,37 @@ private extension View {
                 )
             }
         )
+    }
+}
+
+// MARK: - Window Host Accessor
+
+@MainActor
+private final class MainWindowHostBox: ObservableObject {
+    weak var window: NSWindow?
+}
+
+private struct WindowAccessorView: NSViewRepresentable {
+    let onResolve: @MainActor (NSWindow?) -> Void
+
+    func makeNSView(context: Context) -> WindowObserverNSView {
+        let view = WindowObserverNSView()
+        view.onWindowChange = onResolve
+        return view
+    }
+
+    func updateNSView(_ nsView: WindowObserverNSView, context: Context) {
+        nsView.onWindowChange = onResolve
+        onResolve(nsView.window)
+    }
+}
+
+private final class WindowObserverNSView: NSView {
+    var onWindowChange: (@MainActor (NSWindow?) -> Void)?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        onWindowChange?(window)
     }
 }
 

@@ -12,11 +12,109 @@ import Testing
 @Suite("MainWindow Sage Archive Shell & Layout", .serialized)
 @MainActor
 struct MainWindowLayoutAlignmentTests {
-    @Test("MainWindowLayout constants match Sage Archive collapsible shell metrics")
+    @Test("MainWindowLayout constants match Sage Archive collapsible shell metrics and accommodate expanded panes")
     func mainWindowLayoutConstantsMatchSageArchiveShell() {
         #expect(MainWindowLayout.sidebarWidth == 256)
+        #expect(MainWindowLayout.highlightListMinWidth == 320)
+        #expect(MainWindowLayout.inspectorMinWidth == 420)
+        #expect(MainWindowLayout.splitDividerThickness == 1)
+        #expect(MainWindowLayout.expandedMinimumContentWidth == 998)
+        #expect(MainWindowView.minimumWindowWidth == 1000)
+        #expect(MainWindowView.minimumWindowHeight == 600)
+        #expect(MainWindowView.minimumWindowWidth >= MainWindowLayout.expandedMinimumContentWidth)
         #expect(MainWindowLayout.paneHeaderHeight == 56)
         #expect(MainWindowLayout.trafficLightClearance == 76)
+    }
+
+    @Test("Expanding sidebar at minimum window width does not snap the window wider")
+    func expandingSidebarAtMinimumWindowWidthDoesNotSnapWindowWider() throws {
+        let (appState, _, cleanup) = try makeAppStateAndDetail()
+        defer { cleanup() }
+
+        let session = MainWindowSession(appState: appState)
+        session.vm.reload()
+        session.vm.isSidebarCollapsed = true
+
+        let minSize = NSSize(
+            width: MainWindowView.minimumWindowWidth,
+            height: MainWindowView.minimumWindowHeight
+        )
+        let window = makeHostedWindow(
+            rootView: MainWindowContentView(
+                appState: appState,
+                vm: session.vm,
+                revisionBridge: session.revisionBridge
+            )
+            .environment(\.appLanguage, .en),
+            size: minSize
+        )
+        defer { window.close() }
+
+        // Resize explicitly to minimum window width after initial hosting layout (simulating user resize to minWidth)
+        window.setContentSize(minSize)
+        relayout(window)
+
+        let collapsedWidth = window.contentLayoutRect.width
+        #expect(abs(collapsedWidth - MainWindowView.minimumWindowWidth) <= 1)
+
+        session.vm.toggleSidebar()
+        #expect(session.vm.isSidebarCollapsed == false)
+        relayout(window)
+
+        let expandedWidth = window.contentLayoutRect.width
+        #expect(
+            expandedWidth <= MainWindowView.minimumWindowWidth + 1,
+            "Expanding sidebar from minimum width snapped window outward from \(collapsedWidth)pt to \(expandedWidth)pt"
+        )
+    }
+
+    @Test("Window command guard scopes ⌘⌥S and ⌘F to the active non-sheet main window")
+    func windowCommandGuardScopesToActiveNonSheetMainWindow() {
+        _ = NSApplication.shared
+
+        let mainWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1000, height: 600),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        let otherWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 580),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        let modalSheet = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 420, height: 320),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        let sheetHostingWindow = StubAttachedSheetWindow(stubbedAttachedSheet: modalSheet)
+
+        // 1. Headless / nil keyWindow preserves unit test execution
+        #expect(MainWindowContentView.shouldHandleWindowCommand(hostWindow: mainWindow, keyWindow: nil) == true)
+        #expect(MainWindowContentView.shouldHandleWindowCommand(hostWindow: nil, keyWindow: nil) == true)
+
+        // 2. Main window is key and has no attached sheet
+        #expect(MainWindowContentView.shouldHandleWindowCommand(hostWindow: mainWindow, keyWindow: mainWindow) == true)
+
+        // 3. Main window is key but presenting a modal sheet (QuickEdit / Rename / Merge)
+        #expect(
+            MainWindowContentView.shouldHandleWindowCommand(
+                hostWindow: sheetHostingWindow,
+                keyWindow: sheetHostingWindow
+            ) == false
+        )
+        #expect(
+            MainWindowContentView.shouldHandleWindowCommand(
+                hostWindow: nil,
+                keyWindow: sheetHostingWindow
+            ) == false
+        )
+
+        // 4. Another window (Settings, Onboarding, QuickNote) is key
+        #expect(MainWindowContentView.shouldHandleWindowCommand(hostWindow: mainWindow, keyWindow: otherWindow) == false)
     }
 
     @Test("MainWindowContentView switches between expanded status pill and collapsed filter bar while hosting Master-Detail HSplitView")
@@ -374,8 +472,8 @@ struct MainWindowLayoutAlignmentTests {
         #expect(Notification.Name.justHighlightsToggleSidebar != Notification.Name.justHighlightsFlushPendingEdits)
     }
 
-    @Test("Collapsed topbar filter chips stay tightly sized, cap long source/tag titles, and never crush at 960pt")
-    func collapsedTopbarChipsStayTightCapLongTitlesAndNeverCrushAt960() throws {
+    @Test("Collapsed topbar filter chips stay tightly sized, cap long source/tag titles, and never crush at minimum width")
+    func collapsedTopbarChipsStayTightCapLongTitlesAndNeverCrushAtMinimumWidth() throws {
         let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
         let longTitle = "An Exceptionally Long Archival Monograph Title That Must Ellipsize Cleanly Without Expanding"
         let longTag = "extraordinarily-long-archival-taxonomy-tag-name"
@@ -486,9 +584,14 @@ struct MainWindowLayoutAlignmentTests {
             "Long tag chip (\(longTagsChip.width)pt) must cap at <= 168pt"
         )
 
-        // 4. At minWidth (960pt), all 4 filter chips must remain uncrushed (retain readable widths)
+        // 4. At minWidth (1000pt), all 4 filter chips must remain uncrushed (retain readable widths)
         session.vm.filter = .all
-        window.setContentSize(NSSize(width: 960, height: 600))
+        window.setContentSize(
+            NSSize(
+                width: MainWindowView.minimumWindowWidth,
+                height: MainWindowView.minimumWindowHeight
+            )
+        )
         relayout(window)
 
         let compactAll = try #require(frameBox.frames[.all])
@@ -497,19 +600,19 @@ struct MainWindowLayoutAlignmentTests {
         let compactTags = try #require(frameBox.frames[.tags])
         #expect(
             compactAll.width >= allChip.width - 2,
-            "All Highlights chip at 960pt (\(compactAll.width)pt) must not crush below its intrinsic width (\(allChip.width)pt)"
+            "All Highlights chip at minWidth (\(compactAll.width)pt) must not crush below its intrinsic width (\(allChip.width)pt)"
         )
         #expect(
             compactUnannotated.width >= unannotatedChip.width - 2,
-            "Unannotated chip at 960pt (\(compactUnannotated.width)pt) must not crush below its intrinsic width (\(unannotatedChip.width)pt)"
+            "Unannotated chip at minWidth (\(compactUnannotated.width)pt) must not crush below its intrinsic width (\(unannotatedChip.width)pt)"
         )
         #expect(
             compactSources.width >= sourcesChip.width - 2,
-            "Sources chip at 960pt (\(compactSources.width)pt) must not crush below its intrinsic width (\(sourcesChip.width)pt)"
+            "Sources chip at minWidth (\(compactSources.width)pt) must not crush below its intrinsic width (\(sourcesChip.width)pt)"
         )
         #expect(
             compactTags.width >= tagsChip.width - 2,
-            "Tags chip at 960pt (\(compactTags.width)pt) must not crush below its intrinsic width (\(tagsChip.width)pt)"
+            "Tags chip at minWidth (\(compactTags.width)pt) must not crush below its intrinsic width (\(tagsChip.width)pt)"
         )
     }
 
@@ -770,6 +873,25 @@ struct MainWindowLayoutAlignmentTests {
             hotkeyService: LayoutStubHotkeyService()
         )
         return (appState, detail, { defaults.removePersistentDomain(forName: suiteName) })
+    }
+}
+
+@MainActor
+private final class StubAttachedSheetWindow: NSWindow {
+    private let stubbedAttachedSheet: NSWindow?
+
+    init(stubbedAttachedSheet: NSWindow?) {
+        self.stubbedAttachedSheet = stubbedAttachedSheet
+        super.init(
+            contentRect: NSRect(x: 0, y: 0, width: 1000, height: 600),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+    }
+
+    override var attachedSheet: NSWindow? {
+        stubbedAttachedSheet
     }
 }
 
