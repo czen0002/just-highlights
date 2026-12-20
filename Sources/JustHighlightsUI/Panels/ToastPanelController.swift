@@ -5,6 +5,19 @@ import CoreModel
 import KeyboardShortcuts
 import SwiftUI
 
+internal extension SourceKind {
+    var panelIconName: String {
+        switch self {
+        case .web:
+            return "globe"
+        case .pdf:
+            return "doc.richtext"
+        case .app:
+            return "app.dashed"
+        }
+    }
+}
+
 internal final class NonActivatingToastPanel: NSPanel {
     init(contentRect: NSRect) {
         super.init(
@@ -64,17 +77,6 @@ public final class ToastPanelController {
         }
         let text = shortcut.description.trimmingCharacters(in: .whitespacesAndNewlines)
         return text.isEmpty ? fallbackCaptureShortcut : text
-    }
-
-    internal static func sourceIconName(for kind: SourceKind) -> String {
-        switch kind {
-        case .web:
-            return "globe"
-        case .pdf:
-            return "doc.richtext"
-        case .app:
-            return "app.dashed"
-        }
     }
 
     public func showSaved(
@@ -367,7 +369,7 @@ internal struct ToastSavedView: View {
                 .multilineTextAlignment(.leading)
 
             HStack(spacing: SageSpacing.gutterXS) {
-                Image(systemName: ToastPanelController.sourceIconName(for: sourceKind))
+                Image(systemName: sourceKind.panelIconName)
                     .font(.system(size: 13))
                     .foregroundStyle(SageColors.onSurfaceVariant)
 
@@ -467,6 +469,7 @@ internal struct ToastNoticeView: View {
                 .padding(.horizontal, SageSpacing.gutterLG)
                 .padding(.vertical, SageSpacing.gutterMD)
                 .frame(width: ToastPanelController.panelWidth, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
                 .background(shape.fill(SageColors.surface))
                 .overlay(shape.strokeBorder(SageColors.outlineVariant, lineWidth: SageBorder.hairline))
                 .onHover(perform: onHoverChanged)

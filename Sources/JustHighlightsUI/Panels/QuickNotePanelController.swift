@@ -3,6 +3,7 @@ import AppLocalization
 import CaptureEngine
 import CoreModel
 import KeyboardShortcuts
+import os
 import SwiftUI
 
 public enum QuickNoteSaveMode: Equatable, Sendable {
@@ -41,6 +42,11 @@ private final class QuickNotePanel: NSPanel {
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         isMovableByWindowBackground = true
+        minSize = NSSize(width: 1, height: 1)
+        maxSize = NSSize(
+            width: CGFloat.greatestFiniteMagnitude,
+            height: CGFloat.greatestFiniteMagnitude
+        )
         standardWindowButton(.closeButton)?.isHidden = true
         standardWindowButton(.miniaturizeButton)?.isHidden = true
         standardWindowButton(.zoomButton)?.isHidden = true
@@ -88,6 +94,7 @@ internal final class QuickNoteDraft: ObservableObject {
     @Published var note: String
     @Published var tagInput = ""
     @Published var selectedTags: [String]
+    @Published var isQuoteExpanded = false
 
     let quote: String
     let sourceKind: SourceKind
@@ -170,17 +177,6 @@ public final class QuickNotePanelController: NSObject, NSWindowDelegate {
         return text.isEmpty ? fallbackCaptureWithNoteShortcut : text
     }
 
-    internal static func sourceIconName(for kind: SourceKind) -> String {
-        switch kind {
-        case .web:
-            return "globe"
-        case .pdf:
-            return "doc.richtext"
-        case .app:
-            return "app.dashed"
-        }
-    }
-
     internal static func clampedPanelFrame(
         for desiredSize: NSSize,
         in visibleFrame: NSRect,
@@ -238,6 +234,13 @@ public final class QuickNotePanelController: NSObject, NSWindowDelegate {
     private var draft: QuickNoteDraft?
     private var onSaveHandler: ((_ title: String, _ note: String, _ tags: [String], _ mode: QuickNoteSaveMode) -> Void)?
     private var didFinish = false
+    private var presentationToken = UUID()
+
+    internal var visibleFrameProvider: ((NSPanel) -> NSRect)?
+
+    internal var currentPanel: NSPanel? {
+        panel
+    }
 
     public override init() {
         super.init()
@@ -298,6 +301,10 @@ public final class QuickNotePanelController: NSObject, NSWindowDelegate {
         draft?.quote
     }
 
+    internal var isQuoteExpanded: Bool {
+        draft?.isQuoteExpanded ?? false
+    }
+
     internal func updateDraft(
         sourceTitle: String? = nil,
         note: String? = nil,
@@ -333,6 +340,8 @@ public final class QuickNotePanelController: NSObject, NSWindowDelegate {
         _ newDraft: QuickNoteDraft,
         onSave: @escaping (_ title: String, _ note: String, _ tags: [String], _ mode: QuickNoteSaveMode) -> Void
     ) {
+        let token = UUID()
+        presentationToken = token
         draft = newDraft
         onSaveHandler = onSave
         didFinish = false
@@ -364,27 +373,36 @@ public final class QuickNotePanelController: NSObject, NSWindowDelegate {
             onCancel: { [weak self] in
                 self?.dismiss()
             },
-            onLayoutNeedsUpdate: { [weak self] in
-                DispatchQueue.main.async {
-                    self?.resizePanelToFit(animated: true)
+            onPreferredHeightChange: { [weak self] desiredHeight in
+                guard let controller = self else { return }
+                RunLoop.main.perform(inModes: [.common]) {
+                    MainActor.assumeIsolated {
+                        guard controller.presentationToken == token else { return }
+                        controller.resizePanel(toDesiredHeight: desiredHeight, animated: true)
+                    }
                 }
             }
         )
         .environment(\.appLanguage, language)
 
         let hostingView = NSHostingView(rootView: rootView)
+        hostingView.safeAreaRegions = []
+        hostingView.sizingOptions = [.intrinsicContentSize]
         hostingView.frame = NSRect(
             origin: .zero,
-            size: NSSize(width: Self.panelWidth, height: Self.defaultPanelHeight)
+            size: NSSize(width: Self.panelWidth, height: 2000)
         )
         hostingView.layoutSubtreeIfNeeded()
         let fittedHeight = ceil(hostingView.fittingSize.height)
+        hostingView.sizingOptions = []
+
         let desiredSize = NSSize(
             width: Self.panelWidth,
             height: max(Self.defaultPanelHeight, fittedHeight)
         )
         let visibleFrame = currentVisibleFrame(for: targetPanel)
         let frame = Self.clampedPanelFrame(for: desiredSize, in: visibleFrame)
+        targetPanel.minSize = NSSize(width: 1, height: 1)
         hostingView.frame = NSRect(origin: .zero, size: frame.size)
         targetPanel.contentView = hostingView
         targetPanel.setFrame(frame, display: true)
@@ -394,13 +412,11 @@ public final class QuickNotePanelController: NSObject, NSWindowDelegate {
         targetPanel.makeKeyAndOrderFront(nil)
     }
 
-    private func resizePanelToFit(animated: Bool) {
-        guard !didFinish, let panel, let contentView = panel.contentView else { return }
-        contentView.layoutSubtreeIfNeeded()
-        let fittedHeight = ceil(contentView.fittingSize.height)
+    private func resizePanel(toDesiredHeight desiredHeight: CGFloat, animated: Bool) {
+        guard !didFinish, let panel else { return }
         let desiredSize = NSSize(
             width: Self.panelWidth,
-            height: max(Self.defaultPanelHeight, fittedHeight)
+            height: max(Self.defaultPanelHeight, ceil(desiredHeight))
         )
         let visibleFrame = currentVisibleFrame(for: panel)
         let nextFrame = Self.clampedPanelFrame(
@@ -446,7 +462,10 @@ public final class QuickNotePanelController: NSObject, NSWindowDelegate {
     }
 
     private func currentVisibleFrame(for panel: NSPanel) -> NSRect {
-        panel.screen?.visibleFrame
+        if let visibleFrameProvider {
+            return visibleFrameProvider(panel)
+        }
+        return (panel.isVisible ? panel.screen?.visibleFrame : nil)
             ?? NSScreen.main?.visibleFrame
             ?? NSScreen.screens.first?.visibleFrame
             ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
@@ -454,6 +473,77 @@ public final class QuickNotePanelController: NSObject, NSWindowDelegate {
 }
 
 // MARK: - SwiftUI Content View
+
+private struct QuickNoteHeightReporterLayout: Layout {
+    let minExpectedWidth: CGFloat
+    let onMeasure: @Sendable (CGFloat) -> Void
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let size = child.sizeThatFits(proposal)
+        if size.width >= minExpectedWidth && size.height > 0 {
+            onMeasure(size.height)
+        }
+        return size
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        subviews.first?.place(
+            at: bounds.origin,
+            proposal: ProposedViewSize(bounds.size)
+        )
+    }
+}
+
+private final class QuickNoteHeightTracker: Sendable {
+    private struct Measurements {
+        var header: CGFloat = 0
+        var body: CGFloat = 0
+        var footer: CGFloat = 0
+        var lastReportedTotal: CGFloat = 0
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: Measurements())
+
+    func update(
+        header: CGFloat? = nil,
+        body: CGFloat? = nil,
+        footer: CGFloat? = nil
+    ) -> CGFloat? {
+        state.withLock { measurements in
+            if let header, header > 0 {
+                measurements.header = header
+            }
+            if let body, body > 0 {
+                measurements.body = body
+            }
+            if let footer, footer > 0 {
+                measurements.footer = footer
+            }
+            guard measurements.header > 0, measurements.body > 0, measurements.footer > 0 else {
+                return nil
+            }
+            let total = measurements.header
+                + measurements.body
+                + measurements.footer
+                + SageBorder.hairline * 2
+            guard abs(total - measurements.lastReportedTotal) > 0.5 else {
+                return nil
+            }
+            measurements.lastReportedTotal = total
+            return total
+        }
+    }
+}
 
 internal struct QuickNoteContentView: View {
     private static let expandedQuoteMaxHeight: CGFloat = 148
@@ -465,12 +555,12 @@ internal struct QuickNoteContentView: View {
     let onSave: () -> Void
     let onSaveAndOpen: () -> Void
     let onCancel: () -> Void
-    let onLayoutNeedsUpdate: (() -> Void)?
+    let onPreferredHeightChange: (@Sendable (CGFloat) -> Void)?
 
     @Environment(\.appLanguage) private var language
     @FocusState private var focusedField: FocusField?
-    @State private var isQuoteExpanded: Bool
     @State private var shortcutText: String
+    @State private var heightTracker = QuickNoteHeightTracker()
 
     private enum FocusField: Hashable {
         case sourceTitle
@@ -486,14 +576,14 @@ internal struct QuickNoteContentView: View {
         onSave: @escaping () -> Void,
         onSaveAndOpen: @escaping () -> Void,
         onCancel: @escaping () -> Void,
-        onLayoutNeedsUpdate: (() -> Void)? = nil
+        onPreferredHeightChange: (@Sendable (CGFloat) -> Void)? = nil
     ) {
         self.draft = draft
         self.onSave = onSave
         self.onSaveAndOpen = onSaveAndOpen
         self.onCancel = onCancel
-        self.onLayoutNeedsUpdate = onLayoutNeedsUpdate
-        _isQuoteExpanded = State(initialValue: initialQuoteExpanded)
+        self.onPreferredHeightChange = onPreferredHeightChange
+        draft.isQuoteExpanded = initialQuoteExpanded
         _shortcutText = State(
             initialValue: shortcutText ?? QuickNotePanelController.resolvedCaptureWithNoteShortcutDisplay()
         )
@@ -501,42 +591,59 @@ internal struct QuickNoteContentView: View {
 
     var body: some View {
         let cardShape = RoundedRectangle(cornerRadius: SageRadius.lg, style: .continuous)
+        let tracker = heightTracker
+        let callback = onPreferredHeightChange
+        let expectedWidth = QuickNotePanelController.panelWidth - 1
 
         VStack(alignment: .leading, spacing: 0) {
-            headerSection
-
-            Rectangle()
-                .fill(SageColors.outlineVariant)
-                .frame(height: SageBorder.hairline)
-
-            VStack(alignment: .leading, spacing: SageSpacing.gutterLG) {
-                sourceTitleSection
-                capturedPassageSection
-                noteSection
-                tagsSection
+            QuickNoteHeightReporterLayout(
+                minExpectedWidth: 1,
+                onMeasure: { newHeight in
+                    if let total = tracker.update(header: newHeight) {
+                        callback?(total)
+                    }
+                }
+            ) {
+                headerSection
             }
-            .padding(SageSpacing.gutterXL)
-            .background(SageColors.surface)
 
             Rectangle()
                 .fill(SageColors.outlineVariant)
                 .frame(height: SageBorder.hairline)
 
-            footerSection
+            middleBodyContainer(
+                tracker: tracker,
+                callback: callback,
+                expectedWidth: expectedWidth
+            )
+
+            Rectangle()
+                .fill(SageColors.outlineVariant)
+                .frame(height: SageBorder.hairline)
+
+            QuickNoteHeightReporterLayout(
+                minExpectedWidth: 1,
+                onMeasure: { newHeight in
+                    if let total = tracker.update(footer: newHeight) {
+                        callback?(total)
+                    }
+                }
+            ) {
+                footerSection
+            }
         }
         .frame(width: QuickNotePanelController.panelWidth)
+        .frame(maxHeight: .infinity, alignment: .top)
         .background(cardShape.fill(SageColors.surface))
         .clipShape(cardShape)
         .overlay(
             cardShape.strokeBorder(SageColors.outlineVariant, lineWidth: SageBorder.hairline)
         )
+        .ignoresSafeArea()
         .onAppear {
             DispatchQueue.main.async {
                 focusedField = .note
             }
-        }
-        .onChange(of: draft.selectedTags) { _, _ in
-            onLayoutNeedsUpdate?()
         }
         .onReceive(
             NotificationCenter.default.publisher(for: Self.shortcutDidChangeNotification)
@@ -546,6 +653,45 @@ internal struct QuickNoteContentView: View {
     }
 
     // MARK: - Sections
+
+    private func middleBodyContainer(
+        tracker: QuickNoteHeightTracker,
+        callback: (@Sendable (CGFloat) -> Void)?,
+        expectedWidth: CGFloat
+    ) -> some View {
+        let measuredBody = QuickNoteHeightReporterLayout(
+            minExpectedWidth: expectedWidth,
+            onMeasure: { newHeight in
+                if let total = tracker.update(body: newHeight) {
+                    callback?(total)
+                }
+            }
+        ) {
+            bodyFields
+                .fixedSize(horizontal: false, vertical: true)
+        }
+
+        return ViewThatFits(in: .vertical) {
+            measuredBody
+
+            ScrollView(.vertical, showsIndicators: true) {
+                measuredBody
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(SageColors.surface)
+    }
+
+    private var bodyFields: some View {
+        VStack(alignment: .leading, spacing: SageSpacing.gutterLG) {
+            sourceTitleSection
+            capturedPassageSection
+            noteSection
+            tagsSection
+        }
+        .padding(SageSpacing.gutterXL)
+        .frame(width: QuickNotePanelController.panelWidth, alignment: .leading)
+    }
 
     private var headerSection: some View {
         let closeShape = RoundedRectangle(cornerRadius: SageRadius.defaultRadius, style: .continuous)
@@ -593,7 +739,7 @@ internal struct QuickNoteContentView: View {
             SageSectionHeader(L10n.QuickNote.sourceTitleLabel(language: language))
 
             HStack(spacing: SageSpacing.gutterSM) {
-                Image(systemName: QuickNotePanelController.sourceIconName(for: draft.sourceKind))
+                Image(systemName: draft.sourceKind.panelIconName)
                     .font(.system(size: 14))
                     .foregroundStyle(isFocused ? SageColors.primary : SageColors.onSurfaceVariant)
 
@@ -632,28 +778,28 @@ internal struct QuickNoteContentView: View {
 
                 Button {
                     withAnimation(SageMotion.stateChange) {
-                        isQuoteExpanded.toggle()
+                        draft.isQuoteExpanded.toggle()
                     }
-                    onLayoutNeedsUpdate?()
                 } label: {
                     HStack(spacing: SageSpacing.gutterXS) {
                         Text(
-                            isQuoteExpanded
+                            draft.isQuoteExpanded
                                 ? L10n.QuickNote.quoteCollapse(language: language)
                                 : L10n.QuickNote.quoteShowFull(language: language)
                         )
                         .sageText(.labelSm, color: SageColors.primary)
 
-                        Image(systemName: isQuoteExpanded ? "chevron.up" : "chevron.down")
+                        Image(systemName: draft.isQuoteExpanded ? "chevron.up" : "chevron.down")
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(SageColors.primary)
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("quick-note-toggle-quote")
             }
 
-            if isQuoteExpanded {
+            if draft.isQuoteExpanded {
                 ViewThatFits(in: .vertical) {
                     Text(expandedQuote)
                         .sageText(.quoteMd, color: SageColors.onSurface)
@@ -701,7 +847,7 @@ internal struct QuickNoteContentView: View {
                     .lineSpacing(SageTextStyle.bodyMd.lineSpacing)
                     .scrollContentBackground(.hidden)
                     .focused($focusedField, equals: .note)
-                    .frame(minHeight: 76, maxHeight: .infinity)
+                    .frame(height: 76)
                     .padding(SageSpacing.gutterMD)
 
                 if draft.note.isEmpty {

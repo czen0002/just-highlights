@@ -25,9 +25,9 @@ struct FloatingPanelsRedesignTests {
         let hostingView = FirstMouseHostingView(rootView: EmptyView())
         #expect(hostingView.acceptsFirstMouse(for: nil) == true)
 
-        #expect(ToastPanelController.sourceIconName(for: .web) == "globe")
-        #expect(ToastPanelController.sourceIconName(for: .pdf) == "doc.richtext")
-        #expect(ToastPanelController.sourceIconName(for: .app) == "app.dashed")
+        #expect(SourceKind.web.panelIconName == "globe")
+        #expect(SourceKind.pdf.panelIconName == "doc.richtext")
+        #expect(SourceKind.app.panelIconName == "app.dashed")
 
         #expect(ToastPanelController.resolvedCaptureShortcutDisplay(shortcut: nil) == "⌥⇧H")
         let customShortcut = KeyboardShortcuts.Shortcut(.k, modifiers: [.command, .shift])
@@ -107,6 +107,40 @@ struct FloatingPanelsRedesignTests {
             #expect(plainStrings.contains(subtitle))
             #expect(!plainStrings.contains(L10n.Toast.noticeReveal(language: lang)))
         }
+    }
+
+    @Test("Non-clickable ToastNoticeView expands vertically for two-line messages from initial 10pt hosting height")
+    func nonClickableToastNoticeViewExpandsVerticallyForMultiLineMessage() {
+        let singleLineView = ToastNoticeView(
+            message: "Saved",
+            subtitle: nil,
+            isError: true,
+            onTap: nil,
+            onHoverChanged: { _ in }
+        )
+        .environment(\.appLanguage, .en)
+
+        let twoLineView = ToastNoticeView(
+            message: "Failed to save highlight because the local SQLite database is temporarily locked by another operation.",
+            subtitle: nil,
+            isError: true,
+            onTap: nil,
+            onHoverChanged: { _ in }
+        )
+        .environment(\.appLanguage, .en)
+
+        let singleHost = FirstMouseHostingView(rootView: singleLineView)
+        singleHost.frame = NSRect(x: 0, y: 0, width: ToastPanelController.panelWidth, height: 10)
+        singleHost.layoutSubtreeIfNeeded()
+
+        let twoLineHost = FirstMouseHostingView(rootView: twoLineView)
+        twoLineHost.frame = NSRect(x: 0, y: 0, width: ToastPanelController.panelWidth, height: 10)
+        twoLineHost.layoutSubtreeIfNeeded()
+
+        #expect(
+            twoLineHost.fittingSize.height > singleHost.fittingSize.height + 10,
+            "Expected 2-line non-clickable notice (\(twoLineHost.fittingSize.height)pt) to grow taller than 1-line notice (\(singleHost.fittingSize.height)pt)"
+        )
     }
 
     // MARK: - Hosted Toast Hit-Testing
@@ -223,9 +257,6 @@ struct FloatingPanelsRedesignTests {
         #expect(QuickNotePanelController.maxPanelHeight == 580)
 
         #expect(QuickNotePanelController.resolvedCaptureWithNoteShortcutDisplay(shortcut: nil) == "⌥⇧N")
-        #expect(QuickNotePanelController.sourceIconName(for: .web) == "globe")
-        #expect(QuickNotePanelController.sourceIconName(for: .pdf) == "doc.richtext")
-        #expect(QuickNotePanelController.sourceIconName(for: .app) == "app.dashed")
 
         // 1. Standard display: oversized expanded height clamps to maxPanelHeight and stays inside visibleFrame
         let standardScreen = NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -306,11 +337,10 @@ struct FloatingPanelsRedesignTests {
         let workflowTag = CoreModel.Tag(id: UUID(), name: "workflow", normalizedName: "workflow")
         let typographyTag = CoreModel.Tag(id: UUID(), name: "typography", normalizedName: "typography")
         let detail = HighlightDetail(highlight: highlight, source: source, tags: [workflowTag])
-        let draft = QuickNoteDraft(detail: detail, availableTags: [workflowTag, typographyTag])
-
         for lang in [ResolvedLanguage.en, .zhHans, .zhHant] {
+            let collapsedDraft = QuickNoteDraft(detail: detail, availableTags: [workflowTag, typographyTag])
             let collapsedView = QuickNoteContentView(
-                draft: draft,
+                draft: collapsedDraft,
                 shortcutText: "⌥⇧N",
                 onSave: {},
                 onSaveAndOpen: {},
@@ -332,8 +362,9 @@ struct FloatingPanelsRedesignTests {
             #expect(collapsedStrings.contains("#workflow"))
             #expect(collapsedStrings.contains("#typography"))
 
+            let expandedDraft = QuickNoteDraft(detail: detail, availableTags: [workflowTag, typographyTag])
             let expandedView = QuickNoteContentView(
-                draft: draft,
+                draft: expandedDraft,
                 shortcutText: "⌥⇧N",
                 initialQuoteExpanded: true,
                 onSave: {},
@@ -366,7 +397,14 @@ struct FloatingPanelsRedesignTests {
             ),
             capturedAt: Date(timeIntervalSince1970: 1_700_000_000)
         )
-        let draft = QuickNoteDraft(
+        let collapsedDraft = QuickNoteDraft(
+            payload: payload,
+            initialSourceTitle: "Quiet Margins.pdf",
+            availableTags: [
+                CoreModel.Tag(id: UUID(), name: "typography", normalizedName: "typography")
+            ]
+        )
+        let expandedDraft = QuickNoteDraft(
             payload: payload,
             initialSourceTitle: "Quiet Margins.pdf",
             availableTags: [
@@ -376,7 +414,7 @@ struct FloatingPanelsRedesignTests {
 
         let collapsedController = NSHostingController(
             rootView: QuickNoteContentView(
-                draft: draft,
+                draft: collapsedDraft,
                 shortcutText: "⌥⇧N",
                 initialQuoteExpanded: false,
                 onSave: {},
@@ -387,7 +425,7 @@ struct FloatingPanelsRedesignTests {
         )
         let expandedController = NSHostingController(
             rootView: QuickNoteContentView(
-                draft: draft,
+                draft: expandedDraft,
                 shortcutText: "⌥⇧N",
                 initialQuoteExpanded: true,
                 onSave: {},
@@ -406,6 +444,262 @@ struct FloatingPanelsRedesignTests {
             expandedSize.height > collapsedSize.height + 20,
             "Expected expanded quote view height (\(expandedSize.height)pt) to exceed collapsed height (\(collapsedSize.height)pt)"
         )
+    }
+
+    // MARK: - Live QuickNotePanel Safe-Area, Clamping & Dynamic Resize Regressions
+
+    @Test("Live QuickNotePanel clears titlebar safe-area inset so header sits flush at top and close button dismisses")
+    func liveQuickNotePanelHasNoTitlebarSafeAreaGapAndCloseButtonWorks() throws {
+        _ = NSApplication.shared
+        let controller = QuickNotePanelController()
+        defer { controller.dismiss() }
+
+        let baseOrigin = NSScreen.main?.visibleFrame.origin ?? NSPoint(x: 100, y: 100)
+        let standardFrame = NSRect(origin: baseOrigin, size: NSSize(width: 1440, height: 900))
+        controller.visibleFrameProvider = { _ in standardFrame }
+
+        let (detail, tags) = makeRichQuickNoteDetail(longQuote: false)
+        controller.present(for: detail, availableTags: tags) { _, _, _, _ in }
+
+        let panel = try #require(controller.currentPanel)
+        let contentView = try #require(panel.contentView)
+        renderWindow(panel)
+
+        // Header close button sits at top-right of the card (12pt top padding, 32pt height) —
+        // NOT pushed down by an extra 32pt transparent titlebar safe-area dead strip (~44pt).
+        let closeProxy = try #require(
+            hostedTopRightActionProxy(in: panel),
+            "Expected header close button proxy in live QuickNotePanel"
+        )
+        let closeFrame = closeProxy.convert(closeProxy.bounds, to: nil)
+        let topInset = contentView.bounds.maxY - closeFrame.maxY
+        #expect(
+            topInset <= 20,
+            "Expected header close button flush near panel top (<= 20pt), got \(topInset)pt (indicates titlebar safe-area gap)"
+        )
+        #expect(closeFrame.minY >= contentView.bounds.minY)
+        #expect(closeFrame.maxY <= contentView.bounds.maxY)
+
+        // Clicking header close button cleanly dismisses the panel
+        clickViewCenter(closeProxy, in: panel)
+        renderWindow(panel)
+        #expect(controller.isPresented == false)
+    }
+
+    @Test("Live QuickNotePanel clamps expanded long quote and wrapping tags to maxPanelHeight and shrinks back on collapse")
+    func liveQuickNotePanelClampsExpansionToMaxHeightAndShrinksOnCollapse() throws {
+        _ = NSApplication.shared
+        let baseOrigin = NSScreen.main?.visibleFrame.origin ?? NSPoint(x: 100, y: 100)
+        let standardFrame = NSRect(origin: baseOrigin, size: NSSize(width: 1440, height: 900))
+
+        // Part 1: Typical tag count + long quote starts below maxPanelHeight, grows and clamps on expand, shrinks back on collapse
+        do {
+            let controller = QuickNotePanelController()
+            defer { controller.dismiss() }
+            controller.visibleFrameProvider = { _ in standardFrame }
+
+            let (detail, tags) = makeRichQuickNoteDetail(longQuote: true, heavyWrappingTags: false)
+            controller.present(for: detail, availableTags: tags) { _, _, _, _ in }
+
+            let panel = try #require(controller.currentPanel)
+            let contentView = try #require(panel.contentView)
+            renderWindow(panel)
+
+            let collapsedHeight = panel.frame.height
+            #expect(
+                collapsedHeight < QuickNotePanelController.maxPanelHeight,
+                "Expected collapsed panel with standard tags (\(collapsedHeight)pt) to fit below maxPanelHeight (\(QuickNotePanelController.maxPanelHeight)pt)"
+            )
+            #expect(standardFrame.contains(panel.frame))
+
+            let toggleProxy = try #require(
+                hostedQuoteToggleProxy(in: panel),
+                "Expected Show full toggle button proxy in live QuickNotePanel"
+            )
+
+            // Expand the long quote
+            clickViewCenter(toggleProxy, in: panel)
+            renderWindow(panel)
+            renderWindow(panel)
+            #expect(
+                controller.isQuoteExpanded == true,
+                "Expected clicking Show full toggle (frame: \(toggleProxy.convert(toggleProxy.bounds, to: nil))) to set isQuoteExpanded = true"
+            )
+
+            let expandedHeight = panel.frame.height
+            #expect(
+                expandedHeight <= QuickNotePanelController.maxPanelHeight,
+                "Expected expanded QuickNotePanel height (\(expandedHeight)pt) to clamp at <= \(QuickNotePanelController.maxPanelHeight)pt"
+            )
+            #expect(
+                expandedHeight > collapsedHeight,
+                "Expected expanded height (\(expandedHeight)pt) to grow beyond collapsed height (\(collapsedHeight)pt)"
+            )
+            #expect(standardFrame.contains(panel.frame))
+
+            // Header close button and footer Save button must remain strictly inside panel bounds (unclipped)
+            let closeProxy = try #require(hostedTopRightActionProxy(in: panel))
+            let saveProxy = try #require(hostedBottomRightActionProxy(in: panel))
+            let closeFrame = closeProxy.convert(closeProxy.bounds, to: nil)
+            let saveFrame = saveProxy.convert(saveProxy.bounds, to: nil)
+            #expect(contentView.bounds.contains(closeFrame), "Header close button clipped: \(closeFrame) vs \(contentView.bounds)")
+            #expect(contentView.bounds.contains(saveFrame), "Footer save button clipped: \(saveFrame) vs \(contentView.bounds)")
+
+            // Collapse the quote back and verify panel shrinks cleanly
+            let collapseProxy = try #require(hostedQuoteToggleProxy(in: panel))
+            clickViewCenter(collapseProxy, in: panel)
+            renderWindow(panel)
+            renderWindow(panel)
+
+            let recollapsedHeight = panel.frame.height
+            #expect(
+                recollapsedHeight < expandedHeight,
+                "Expected re-collapsed QuickNotePanel height (\(recollapsedHeight)pt) to shrink below expanded height (\(expandedHeight)pt)"
+            )
+            #expect(abs(recollapsedHeight - collapsedHeight) <= 2)
+        }
+
+        // Part 2: Heavy wrapping tags + expanded long quote must stay strictly clamped <= maxPanelHeight without clipping header/footer
+        do {
+            let controller = QuickNotePanelController()
+            defer { controller.dismiss() }
+            controller.visibleFrameProvider = { _ in standardFrame }
+
+            let (detail, tags) = makeRichQuickNoteDetail(longQuote: true, heavyWrappingTags: true)
+            controller.present(for: detail, availableTags: tags) { _, _, _, _ in }
+
+            let panel = try #require(controller.currentPanel)
+            let contentView = try #require(panel.contentView)
+            renderWindow(panel)
+
+            #expect(panel.frame.height <= QuickNotePanelController.maxPanelHeight)
+            #expect(standardFrame.contains(panel.frame))
+
+            let toggleProxy = try #require(hostedQuoteToggleProxy(in: panel))
+            clickViewCenter(toggleProxy, in: panel)
+            renderWindow(panel)
+            renderWindow(panel)
+
+            #expect(panel.frame.height <= QuickNotePanelController.maxPanelHeight)
+            #expect(standardFrame.contains(panel.frame))
+
+            let closeProxy = try #require(hostedTopRightActionProxy(in: panel))
+            let saveProxy = try #require(hostedBottomRightActionProxy(in: panel))
+            #expect(contentView.bounds.contains(closeProxy.convert(closeProxy.bounds, to: nil)))
+            #expect(contentView.bounds.contains(saveProxy.convert(saveProxy.bounds, to: nil)))
+        }
+    }
+
+    @Test("Live QuickNotePanel clamps strictly within compact 460pt visibleFrame without clipping header or footer")
+    func liveQuickNotePanelClampsToCompactVisibleFrameWithoutClippingChrome() throws {
+        _ = NSApplication.shared
+        let controller = QuickNotePanelController()
+        defer { controller.dismiss() }
+
+        let baseOrigin = NSScreen.main?.visibleFrame.origin ?? NSPoint(x: 100, y: 100)
+        let compactFrame = NSRect(
+            x: baseOrigin.x + 40,
+            y: baseOrigin.y + 40,
+            width: 800,
+            height: 460
+        )
+        controller.visibleFrameProvider = { _ in compactFrame }
+
+        var savedCount = 0
+        let (detail, tags) = makeRichQuickNoteDetail(longQuote: true)
+        controller.present(for: detail, availableTags: tags) { _, _, _, mode in
+            if mode == .saveOnly {
+                savedCount += 1
+            }
+        }
+
+        let panel = try #require(controller.currentPanel)
+        let contentView = try #require(panel.contentView)
+        renderWindow(panel)
+
+        #expect(
+            panel.frame.height <= compactFrame.height,
+            "Expected panel height (\(panel.frame.height)pt) <= compact visibleFrame height (\(compactFrame.height)pt)"
+        )
+        #expect(
+            compactFrame.contains(panel.frame),
+            "Expected panel frame \(panel.frame) strictly inside compact visibleFrame \(compactFrame)"
+        )
+
+        let closeProxy = try #require(hostedTopRightActionProxy(in: panel))
+        let saveProxy = try #require(hostedBottomRightActionProxy(in: panel))
+        let closeFrame = closeProxy.convert(closeProxy.bounds, to: nil)
+        let saveFrame = saveProxy.convert(saveProxy.bounds, to: nil)
+
+        #expect(contentView.bounds.contains(closeFrame), "Header close button clipped on compact screen")
+        #expect(contentView.bounds.contains(saveFrame), "Footer Save button clipped on compact screen")
+
+        // Verify footer Save button is actually clickable on the compact clamped panel
+        clickViewCenter(saveProxy, in: panel)
+        renderWindow(panel)
+        #expect(savedCount == 1)
+    }
+
+    private func makeRichQuickNoteDetail(
+        longQuote: Bool,
+        heavyWrappingTags: Bool = true
+    ) -> (HighlightDetail, [CoreModel.Tag]) {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let source = Source(
+            id: UUID(),
+            kind: .web,
+            canonicalKey: "web:https://quietmargins.org/essays/tools-for-thought",
+            title: "Tools for Thought & Quiet Margins",
+            url: "https://quietmargins.org/essays/tools-for-thought",
+            filePath: nil,
+            appName: "Safari",
+            appBundleID: "com.apple.Safari",
+            createdAt: now,
+            updatedAt: now
+        )
+        let quoteText: String
+        if longQuote {
+            quoteText = Array(
+                repeating: "Good tools disappear into the rhythm of thought; they preserve the spark of a passage without demanding your attention or polluting your clipboard across deep archival sessions.",
+                count: 6
+            ).joined(separator: " ")
+        } else {
+            quoteText = "Good tools disappear into the rhythm of thought."
+        }
+        let highlight = Highlight(
+            id: UUID(),
+            sourceID: source.id,
+            quote: quoteText,
+            note: "Silent capture by default.",
+            createdAt: now,
+            updatedAt: now
+        )
+        let selectedTags = [
+            CoreModel.Tag(id: UUID(), name: "workflow", normalizedName: "workflow"),
+            CoreModel.Tag(id: UUID(), name: "calm-ui", normalizedName: "calm-ui"),
+            CoreModel.Tag(id: UUID(), name: "archival-design", normalizedName: "archival-design"),
+            CoreModel.Tag(id: UUID(), name: "typography", normalizedName: "typography"),
+            CoreModel.Tag(id: UUID(), name: "reading-notes", normalizedName: "reading-notes"),
+            CoreModel.Tag(id: UUID(), name: "local-first", normalizedName: "local-first"),
+        ]
+        let suggestedTags = [
+            CoreModel.Tag(id: UUID(), name: "zettelkasten", normalizedName: "zettelkasten"),
+            CoreModel.Tag(id: UUID(), name: "research", normalizedName: "research"),
+            CoreModel.Tag(id: UUID(), name: "marginalia", normalizedName: "marginalia"),
+            CoreModel.Tag(id: UUID(), name: "swiftui", normalizedName: "swiftui"),
+            CoreModel.Tag(id: UUID(), name: "macos-native", normalizedName: "macos-native"),
+            CoreModel.Tag(id: UUID(), name: "evergreen", normalizedName: "evergreen"),
+        ]
+        let activeSelected = heavyWrappingTags ? selectedTags : Array(selectedTags.prefix(2))
+        let activeAvailable = heavyWrappingTags
+            ? (selectedTags + suggestedTags)
+            : (activeSelected + Array(suggestedTags.prefix(3)))
+        let detail = HighlightDetail(
+            highlight: highlight,
+            source: source,
+            tags: activeSelected
+        )
+        return (detail, activeAvailable)
     }
 
     // MARK: - Hosting & Inspection Helpers
@@ -487,6 +781,60 @@ struct FloatingPanelsRedesignTests {
                 && view.bounds.width > 0
                 && view.bounds.height > 0
         }
+    }
+
+    private func isInsideScrollView(_ view: NSView) -> Bool {
+        var cursor = view.superview
+        while let current = cursor {
+            if current is NSScrollView {
+                return true
+            }
+            cursor = current.superview
+        }
+        return false
+    }
+
+    private func hostedTopRightActionProxy(in window: NSWindow) -> NSView? {
+        hostedActionProxies(in: window)
+            .filter { !isInsideScrollView($0) }
+            .max { lhs, rhs in
+                let lhsFrame = lhs.convert(lhs.bounds, to: nil)
+                let rhsFrame = rhs.convert(rhs.bounds, to: nil)
+                if abs(lhsFrame.maxY - rhsFrame.maxY) > 10 {
+                    return lhsFrame.maxY < rhsFrame.maxY
+                }
+                return lhsFrame.maxX < rhsFrame.maxX
+            }
+    }
+
+    private func hostedBottomRightActionProxy(in window: NSWindow) -> NSView? {
+        hostedActionProxies(in: window)
+            .filter { !isInsideScrollView($0) }
+            .max { lhs, rhs in
+                let lhsFrame = lhs.convert(lhs.bounds, to: nil)
+                let rhsFrame = rhs.convert(rhs.bounds, to: nil)
+                if abs(lhsFrame.minY - rhsFrame.minY) > 10 {
+                    return lhsFrame.minY > rhsFrame.minY
+                }
+                return lhsFrame.maxX < rhsFrame.maxX
+            }
+    }
+
+    private func hostedQuoteToggleProxy(in window: NSWindow) -> NSView? {
+        guard let contentView = window.contentView else { return nil }
+        let topLimit = contentView.bounds.maxY - 56
+        let bottomLimit = contentView.bounds.minY + 120
+        return hostedActionProxies(in: window)
+            .filter { view in
+                let frame = view.convert(view.bounds, to: nil)
+                return frame.maxY < topLimit
+                    && frame.minY > bottomLimit
+                    && frame.midX > contentView.bounds.midX
+                    && frame.height <= 30
+            }
+            .max { lhs, rhs in
+                lhs.convert(lhs.bounds, to: nil).maxY < rhs.convert(rhs.bounds, to: nil).maxY
+            }
     }
 
     private func clickViewCenter(_ view: NSView, in window: NSWindow) {
@@ -573,7 +921,7 @@ struct FloatingPanelsRedesignTests {
                 || child.label == "onSaveAndOpen"
                 || child.label == "onCancel"
                 || child.label == "onRemove"
-                || child.label == "onLayoutNeedsUpdate" {
+                || child.label == "onPreferredHeightChange" {
                 continue
             }
             walkSwiftUIValue(child.value, depth: depth + 1, into: &result)
