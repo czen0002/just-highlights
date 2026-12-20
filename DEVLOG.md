@@ -547,7 +547,11 @@
   * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**276 / 276 全部通过**（`CoreModelTests` 18、`StorageTests` 48、`CaptureEngineTests` 33、`CaptureCoordinatorTests` 31、`JustHighlightsUITests` 138、`AppLocalizationTests` 8），零项目 Swift 编译警告。
   * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.11.0` build `19`），`JustHighlights_JustHighlightsUI.bundle` 内 7 个字体 `.ttf` 与三语资源完整，并通过 `codesign --verify --deep --strict`。
 
-### 修复与打磨：List 视图移除系统选中高亮底色并提亮亮色模式主色（`1657f13`、`5e92375`、`1582beb`）
+---
+
+## v1.11.1 修复与打磨记录（2026-12-20）
+
+### 变更：List 视图移除系统选中高亮底色并提亮亮色模式主色（`1657f13`、`5e92375`、`1582beb`）
 
 * **问题根因**：
   * `HighlightListView` 中栏卡片流使用原生 SwiftUI `List(vm.highlights, selection: $vm.selectedHighlightIDs)`，尽管已配置 `.listRowBackground(Color.clear)`，macOS 底层 `NSTableView`（`SwiftUIOutlineListView`）默认的 `selectionHighlightStyle = .regular` 仍会在亮色与暗色模式下由 `NSTableRowView` 绘制系统整行选中底色。
@@ -562,4 +566,4 @@
 * **审查与验证状态**：
   * 按项目轻量 Bug 修复规范在独立 worktree（`.worktrees/fix-list-selection-bg`，分支 `fix/list-selection-bg`）完成 TDD Implementer + 独立 Reviewer 双轮闭环审查（列表选中修复经 2 项 Important 打回修改后复核 `APPROVE`；亮色主色替换由全新独立 Reviewer 审核 `APPROVE`，0 Critical / 0 Important），经真机实测确认后快进合入 `main` 并清理临时 worktree 与分支。
   * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**281 / 281 全部通过**（`CoreModelTests` 18、`StorageTests` 48、`CaptureEngineTests` 33、`CaptureCoordinatorTests` 31、`JustHighlightsUITests` 143、`AppLocalizationTests` 8），零项目 Swift 编译警告。
-  * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`，并通过 `codesign --verify --deep --strict`。
+  * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.11.1` build `20`），并通过 `codesign --verify --deep --strict`。
