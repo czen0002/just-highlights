@@ -12,6 +12,7 @@ public struct MenuBarView: View {
     @Environment(\.appLanguage) private var language
 
     @State private var copiedHighlightID: UUID?
+    @State private var copyFeedbackTask: Task<Void, Never>?
 
     public init(appState: AppState) {
         self.appState = appState
@@ -29,6 +30,10 @@ public struct MenuBarView: View {
         .background(SageColors.surface)
         .onAppear {
             appState.refreshAccessibilityTrust()
+        }
+        .onDisappear {
+            copyFeedbackTask?.cancel()
+            copyFeedbackTask = nil
         }
     }
 
@@ -126,9 +131,11 @@ public struct MenuBarView: View {
         return Button {
             appState.copyQuoteToPasteboard(detail.highlight.quote)
             copiedHighlightID = detail.id
+            copyFeedbackTask?.cancel()
             let targetID = detail.id
-            Task { @MainActor in
+            copyFeedbackTask = Task { @MainActor in
                 try? await Task.sleep(for: .seconds(1.2))
+                guard !Task.isCancelled else { return }
                 if copiedHighlightID == targetID {
                     copiedHighlightID = nil
                 }

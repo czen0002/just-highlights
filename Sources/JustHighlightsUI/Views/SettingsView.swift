@@ -82,6 +82,7 @@ public struct SettingsView: View {
                 }
             }
             .buttonStyle(SageSecondaryButtonStyle(compact: true))
+            .fixedSize()
         }
         .padding(.horizontal, SageSpacing.gutterXL)
         .padding(.vertical, SageSpacing.gutterLG)
@@ -185,6 +186,7 @@ public struct SettingsView: View {
                                     }
                                 }
                                 .buttonStyle(SageSecondaryButtonStyle(compact: true))
+                                .fixedSize()
                             }
                         }
                         .padding(.horizontal, SageSpacing.gutterMD)
@@ -315,6 +317,7 @@ public struct SettingsView: View {
                         }
                     }
                     .buttonStyle(SageSecondaryButtonStyle(compact: true))
+                    .fixedSize()
                 }
                 .padding(.horizontal, SageSpacing.gutterLG)
                 .padding(.vertical, SageSpacing.gutterMD)
@@ -335,6 +338,7 @@ public struct SettingsView: View {
                             .sageText(.labelMd, color: SageColors.primary)
                     }
                     .buttonStyle(.plain)
+                    .fixedSize()
                 }
                 .padding(.horizontal, SageSpacing.gutterLG)
                 .padding(.vertical, 10)
@@ -378,6 +382,7 @@ public struct SettingsView: View {
                         }
                     }
                     .buttonStyle(SageSecondaryButtonStyle(compact: true))
+                    .fixedSize()
                 }
                 .padding(.horizontal, SageSpacing.gutterLG)
                 .padding(.vertical, SageSpacing.gutterMD)

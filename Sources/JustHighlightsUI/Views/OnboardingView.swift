@@ -35,14 +35,18 @@ public struct OnboardingView: View {
             stepIndicator
             hairlineDivider
 
-            Group {
-                switch currentStep {
-                case .accessibility:
-                    accessibilityStepView
-                case .shortcutsAndPractice:
-                    shortcutsPracticeStepView
+            ScrollView(.vertical) {
+                Group {
+                    switch currentStep {
+                    case .accessibility:
+                        accessibilityStepView
+                    case .shortcutsAndPractice:
+                        shortcutsPracticeStepView
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
             }
+            .scrollBounceBehavior(.basedOnSize)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
             hairlineDivider
@@ -98,7 +102,7 @@ public struct OnboardingView: View {
             languageSwitcherMenu
         }
         .padding(.horizontal, SageSpacing.gutterXL)
-        .padding(.vertical, SageSpacing.gutterLG)
+        .padding(.vertical, SageSpacing.gutterMD)
         .background(SageColors.surfaceContainerLow)
     }
 
@@ -161,7 +165,7 @@ public struct OnboardingView: View {
             Spacer()
         }
         .padding(.horizontal, SageSpacing.gutterXL)
-        .padding(.vertical, SageSpacing.gutterMD)
+        .padding(.vertical, SageSpacing.gutterSM)
         .background(SageColors.surface)
     }
 
@@ -170,9 +174,7 @@ public struct OnboardingView: View {
         let foreground = isActive ? SageColors.onPrimary : SageColors.onSurfaceVariant
 
         return Button {
-            withAnimation(SageMotion.stateChange) {
-                currentStep = step
-            }
+            currentStep = step
         } label: {
             HStack(spacing: 6) {
                 if isComplete {
@@ -279,6 +281,7 @@ public struct OnboardingView: View {
                         }
                     }
                     .buttonStyle(SagePrimaryButtonStyle(compact: true))
+                    .fixedSize()
                 }
             }
             .padding(SageSpacing.gutterLG)
@@ -306,42 +309,46 @@ public struct OnboardingView: View {
     // MARK: - Step 2: Shortcuts & Sample Passage
 
     private var shortcutsPracticeStepView: some View {
-        VStack(alignment: .leading, spacing: SageSpacing.gutterMD) {
+        VStack(alignment: .leading, spacing: 10) {
             Text(L10n.Onboarding.shortcutsTitle(language: language))
                 .sageText(.titleMd, color: SageColors.onSurface)
 
             VStack(spacing: 0) {
                 HStack(spacing: SageSpacing.gutterMD) {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 1) {
                         Text(L10n.Onboarding.quickSaveTitle(language: language))
                             .sageText(.bodyMd, color: SageColors.onSurface)
                         Text(L10n.Onboarding.quickSaveDescription(language: language))
-                            .sageText(.bodySm, color: SageColors.onSurfaceVariant)
+                            .font(SageTypography.font(for: .bodySm))
+                            .foregroundStyle(SageColors.onSurfaceVariant)
+                            .lineSpacing(2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: SageSpacing.gutterSM)
                     KeyboardShortcuts.Recorder(for: .captureSilent)
                         .id("onboarding-captureSilent-\(language.rawValue)")
                 }
-                .padding(.horizontal, SageSpacing.gutterLG)
-                .padding(.vertical, SageSpacing.gutterMD)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
 
                 hairlineDivider
 
                 HStack(spacing: SageSpacing.gutterMD) {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 1) {
                         Text(L10n.Onboarding.captureWithNoteTitle(language: language))
                             .sageText(.bodyMd, color: SageColors.onSurface)
                         Text(L10n.Onboarding.captureWithNoteDescription(language: language))
-                            .sageText(.bodySm, color: SageColors.onSurfaceVariant)
+                            .font(SageTypography.font(for: .bodySm))
+                            .foregroundStyle(SageColors.onSurfaceVariant)
+                            .lineSpacing(2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: SageSpacing.gutterSM)
                     KeyboardShortcuts.Recorder(for: .captureWithNote)
                         .id("onboarding-captureWithNote-\(language.rawValue)")
                 }
-                .padding(.horizontal, SageSpacing.gutterLG)
-                .padding(.vertical, SageSpacing.gutterMD)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
             }
             .background(
                 RoundedRectangle(cornerRadius: SageRadius.md, style: .continuous)
@@ -352,7 +359,7 @@ public struct OnboardingView: View {
                     .strokeBorder(SageColors.outlineVariant, lineWidth: SageBorder.hairline)
             )
 
-            VStack(alignment: .leading, spacing: SageSpacing.gutterXS) {
+            VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: SageSpacing.gutterSM) {
                     Text(L10n.Onboarding.samplePrompt(language: language))
                         .sageText(.labelSm, color: SageColors.onSurfaceVariant)
@@ -372,8 +379,9 @@ public struct OnboardingView: View {
                 }
 
                 SelectableSampleTextView(text: L10n.Onboarding.samplePassage(language: language))
-                    .frame(height: 86)
-                    .padding(SageSpacing.gutterMD)
+                    .frame(height: 68)
+                    .padding(.horizontal, SageSpacing.gutterMD)
+                    .padding(.vertical, SageSpacing.gutterSM)
                     .background(
                         RoundedRectangle(cornerRadius: SageRadius.md, style: .continuous)
                             .fill(SageColors.surfaceContainerLowest)
@@ -390,7 +398,7 @@ public struct OnboardingView: View {
             }
         }
         .padding(.horizontal, SageSpacing.gutterXL)
-        .padding(.vertical, 20)
+        .padding(.vertical, 12)
     }
 
     // MARK: - Footer
@@ -399,9 +407,7 @@ public struct OnboardingView: View {
         HStack(spacing: SageSpacing.gutterMD) {
             if currentStep == .shortcutsAndPractice {
                 Button {
-                    withAnimation(SageMotion.stateChange) {
-                        currentStep = .accessibility
-                    }
+                    currentStep = .accessibility
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "arrow.left")
@@ -410,6 +416,7 @@ public struct OnboardingView: View {
                     }
                 }
                 .buttonStyle(SageSecondaryButtonStyle())
+                .fixedSize()
             }
 
             Spacer()
@@ -417,9 +424,7 @@ public struct OnboardingView: View {
             if currentStep == .accessibility {
                 Button {
                     baselineLibraryRevision = appState.libraryRevision
-                    withAnimation(SageMotion.stateChange) {
-                        currentStep = .shortcutsAndPractice
-                    }
+                    currentStep = .shortcutsAndPractice
                 } label: {
                     HStack(spacing: 5) {
                         Text(L10n.Onboarding.nextButton(language: language))
@@ -428,6 +433,7 @@ public struct OnboardingView: View {
                     }
                 }
                 .buttonStyle(SagePrimaryButtonStyle())
+                .fixedSize()
             } else {
                 Button {
                     appState.completeOnboarding()
@@ -440,10 +446,11 @@ public struct OnboardingView: View {
                     }
                 }
                 .buttonStyle(SagePrimaryButtonStyle())
+                .fixedSize()
             }
         }
         .padding(.horizontal, SageSpacing.gutterXL)
-        .padding(.vertical, SageSpacing.gutterMD)
+        .padding(.vertical, 10)
         .background(SageColors.surfaceContainerLow)
     }
 

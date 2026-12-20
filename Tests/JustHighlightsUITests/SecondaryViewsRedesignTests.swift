@@ -131,43 +131,154 @@ struct SecondaryViewsRedesignTests {
             #expect(!step1Strings.contains("just-highlights"))
         }
 
-        // Hosted Step 1 -> Step 2 transition: verify Newsreader font & adaptive onSurface color on NSTextView
-        appState.settings.languagePreference = .en
-        let window = makeHostedWindow(
-            rootView: OnboardingView(appState: appState)
-                .environment(\.appLanguage, .en),
-            size: NSSize(width: 576, height: 520)
-        )
-        defer { window.close() }
+        // Hosted Step 1 -> Step 2 transition across ALL 3 languages:
+        // verify Newsreader font, adaptive onSurface color, unclipped header/footer/sample bounds, and Finish action.
+        for lang in [ResolvedLanguage.en, .zhHans, .zhHant] {
+            let (langState, _, cleanupLang) = try makeAppState(isAccessibilityTrusted: false)
+            defer { cleanupLang() }
 
-        let nextButtonProxy = try #require(
-            hostedBottomRightActionProxy(in: window),
-            "Expected Next button in hosted OnboardingView footer"
-        )
-        clickViewCenter(nextButtonProxy, in: window)
-        renderWindow(window)
+            switch lang {
+            case .en:
+                langState.settings.languagePreference = .en
+            case .zhHans:
+                langState.settings.languagePreference = .zhHans
+            case .zhHant:
+                langState.settings.languagePreference = .zhHant
+            }
 
-        let sampleTextView = try #require(
-            hostedSampleTextView(in: window),
-            "Expected SelectableSampleTextView NSTextView in OnboardingView Step 2"
-        )
-        #expect(sampleTextView.string == L10n.Onboarding.samplePassage(language: .en))
+            var didDismiss = false
+            let window = makeHostedWindow(
+                rootView: OnboardingView(appState: langState, onDismiss: {
+                    didDismiss = true
+                })
+                .environment(\.appLanguage, lang),
+                size: NSSize(width: 576, height: 520)
+            )
+            defer { window.close() }
 
-        let fontName = sampleTextView.font?.fontName ?? ""
-        #expect(
-            fontName.localizedCaseInsensitiveContains("Newsreader"),
-            "Expected SelectableSampleTextView font to use bundled Newsreader, got '\(fontName)'"
-        )
-        #expect(sampleTextView.textColor == SageNSColors.onSurface)
-        #expect(hostedRecorderCount(in: window) == 2)
+            let nextButtonProxy = try #require(
+                hostedBottomRightActionProxy(in: window),
+                "Expected Next button in hosted OnboardingView footer (\(lang.rawValue))"
+            )
+            clickViewCenter(nextButtonProxy, in: window)
+            renderWindow(window, duration: 0.12)
 
-        // Verify Step 2 footer Finish button and sample passage remain strictly unclipped inside 576×520 bounds
-        let contentBounds = try #require(window.contentView).bounds
-        let finishButtonProxy = try #require(hostedBottomRightActionProxy(in: window))
-        let finishFrame = finishButtonProxy.convert(finishButtonProxy.bounds, to: nil)
-        let sampleFrame = sampleTextView.convert(sampleTextView.bounds, to: nil)
-        #expect(contentBounds.contains(finishFrame), "Step 2 Finish button clipped: \(finishFrame) vs \(contentBounds)")
-        #expect(sampleFrame.minY >= finishFrame.maxY, "Step 2 sample passage overlaps footer: \(sampleFrame) vs \(finishFrame)")
+            let sampleTextView = try #require(
+                hostedSampleTextView(in: window),
+                "Expected SelectableSampleTextView NSTextView in OnboardingView Step 2 (\(lang.rawValue))"
+            )
+            #expect(sampleTextView.string == L10n.Onboarding.samplePassage(language: lang))
+
+            let fontName = sampleTextView.font?.fontName ?? ""
+            #expect(
+                fontName.localizedCaseInsensitiveContains("Newsreader"),
+                "Expected SelectableSampleTextView font to use bundled Newsreader, got '\(fontName)' (\(lang.rawValue))"
+            )
+            #expect(sampleTextView.textColor == SageNSColors.onSurface)
+            #expect(hostedRecorderCount(in: window) == 2)
+
+            let contentView = try #require(window.contentView)
+            let contentBounds = contentView.bounds
+
+            // 1. Header language switcher control stays strictly inside 576×520 bounds
+            let headerControl = try #require(
+                descendants(of: contentView, matching: NSPopUpButton.self).first(where: {
+                    $0.bounds.width > 0 && $0.bounds.height > 0
+                }),
+                "Expected header language NSPopUpButton in OnboardingView Step 2 (\(lang.rawValue))"
+            )
+            let headerControlFrame = headerControl.convert(headerControl.bounds, to: nil)
+            #expect(
+                contentBounds.contains(headerControlFrame),
+                "Step 2 header control clipped in \(lang.rawValue): \(headerControlFrame) vs \(contentBounds)"
+            )
+
+            // 2. Step 2 footer has two distinct visible bottom-row buttons (Back on left, Finish on right),
+            //    both strictly inside contentBounds.
+            let footerCandidateProxies = hostedActionProxies(in: window).filter { view in
+                String(describing: type(of: view)).contains("KeyViewProxy")
+                    && view.convert(view.bounds, to: nil).maxY < contentBounds.midY
+            }
+            let lowestMinY = try #require(
+                footerCandidateProxies.map { $0.convert($0.bounds, to: nil).minY }.min(),
+                "Expected footer action proxies in Step 2 (\(lang.rawValue))"
+            )
+            let bottomRowProxies = footerCandidateProxies
+                .filter { abs($0.convert($0.bounds, to: nil).minY - lowestMinY) <= 10 }
+                .sorted { lhs, rhs in
+                    lhs.convert(lhs.bounds, to: nil).minX < rhs.convert(rhs.bounds, to: nil).minX
+                }
+            #expect(
+                bottomRowProxies.count == 2,
+                "Expected exactly 2 buttons (Back & Finish) on Step 2 footer row in \(lang.rawValue), found \(bottomRowProxies.count): \(bottomRowProxies.map { $0.convert($0.bounds, to: nil) })"
+            )
+            let backProxy = try #require(bottomRowProxies.first)
+            let finishProxy = try #require(bottomRowProxies.last)
+            let backFrame = backProxy.convert(backProxy.bounds, to: nil)
+            let finishFrame = finishProxy.convert(finishProxy.bounds, to: nil)
+
+            #expect(
+                abs(backFrame.minY - finishFrame.minY) <= 4,
+                "Expected Back and Finish on the same footer row in \(lang.rawValue): back=\(backFrame), finish=\(finishFrame)"
+            )
+            #expect(
+                finishFrame.minX > backFrame.maxX + 100,
+                "Expected distinct Back (left) and Finish (right) buttons in \(lang.rawValue): back=\(backFrame), finish=\(finishFrame)"
+            )
+            #expect(
+                contentBounds.contains(backFrame),
+                "Step 2 Back button clipped in \(lang.rawValue): \(backFrame) vs \(contentBounds)"
+            )
+            #expect(
+                contentBounds.contains(finishFrame),
+                "Step 2 Finish button clipped in \(lang.rawValue): \(finishFrame) vs \(contentBounds)"
+            )
+
+            // 3. Sample passage enclosingScrollView sits strictly inside contentBounds,
+            //    cleanly above footer buttons and below header control.
+            let sampleScrollView = try #require(
+                sampleTextView.enclosingScrollView,
+                "Expected enclosing NSScrollView for SelectableSampleTextView (\(lang.rawValue))"
+            )
+            let sampleScrollFrame = sampleScrollView.convert(sampleScrollView.bounds, to: nil)
+            #expect(
+                contentBounds.contains(sampleScrollFrame),
+                "Step 2 sample scroll view clipped in \(lang.rawValue): \(sampleScrollFrame) vs \(contentBounds)"
+            )
+            #expect(
+                sampleScrollFrame.minY >= finishFrame.maxY + 12,
+                "Step 2 sample scroll view too close to or overlapping footer in \(lang.rawValue): sample=\(sampleScrollFrame), finish=\(finishFrame)"
+            )
+            #expect(
+                sampleScrollFrame.maxY <= headerControlFrame.minY,
+                "Step 2 sample scroll view overlaps header in \(lang.rawValue): sample=\(sampleScrollFrame), header=\(headerControlFrame)"
+            )
+
+            // If an outer ScrollView wraps the middle step content, verify Step 2 fits without needing to scroll.
+            for scrollView in descendants(of: contentView, matching: NSScrollView.self)
+                where scrollView !== sampleScrollView {
+                if let documentView = scrollView.documentView {
+                    #expect(
+                        documentView.bounds.height <= scrollView.contentView.bounds.height + 1,
+                        "Step 2 middle content overflows outer ScrollView in \(lang.rawValue): docHeight=\(documentView.bounds.height) vs viewportHeight=\(scrollView.contentView.bounds.height)"
+                    )
+                }
+            }
+
+            // 4. Clicking Step 2 Finish completes onboarding and invokes onDismiss
+            #expect(langState.settings.hasCompletedOnboarding == false)
+            #expect(didDismiss == false)
+            clickViewCenter(finishProxy, in: window)
+            renderWindow(window)
+            #expect(
+                langState.settings.hasCompletedOnboarding == true,
+                "Expected clicking Step 2 Finish to set hasCompletedOnboarding = true (\(lang.rawValue))"
+            )
+            #expect(
+                didDismiss == true,
+                "Expected clicking Step 2 Finish to invoke onDismiss (\(lang.rawValue))"
+            )
+        }
     }
 
     @Test("AppState.presentOnboarding creates a 576×520 window with SageNSColors.surface background")
@@ -350,15 +461,16 @@ struct SecondaryViewsRedesignTests {
         return window
     }
 
-    private func renderWindow(_ window: NSWindow) {
+    private func renderWindow(_ window: NSWindow, duration: TimeInterval = 0.06) {
         window.layoutIfNeeded()
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.06))
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: duration))
         if let contentView = window.contentView,
            let rep = contentView.bitmapImageRepForCachingDisplay(in: contentView.bounds) {
             contentView.cacheDisplay(in: contentView.bounds, to: rep)
         }
+        window.recalculateKeyViewLoop()
         window.layoutIfNeeded()
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.06))
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: duration))
     }
 
     private func descendants<T: NSView>(of view: NSView, matching type: T.Type) -> [T] {
