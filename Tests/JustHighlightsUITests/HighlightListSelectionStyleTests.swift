@@ -312,7 +312,7 @@ struct HighlightListSelectionStyleTests {
 
         let lightPrimaryHex = try resolveHexRGB(SageNSColors.primary, in: lightAppearance)
         let darkPrimaryHex = try resolveHexRGB(SageNSColors.primary, in: darkAppearance)
-        #expect(lightPrimaryHex == 0x14422D)
+        #expect(lightPrimaryHex == 0x1F6B48)
         #expect(darkPrimaryHex == 0xA1D1B4)
 
         let lightCardFillHex = try resolveHexRGB(SageNSColors.surfaceContainerLowest, in: lightAppearance)

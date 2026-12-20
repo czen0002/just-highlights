@@ -8,7 +8,7 @@ public enum SageNSColors {
     public static let accent = dynamic(name: "accent", light: 0xC27D38, dark: 0xC27D38)
 
     // Primary (Forest Sage)
-    public static let primary = dynamic(name: "primary", light: 0x14422D, dark: 0xA1D1B4)
+    public static let primary = dynamic(name: "primary", light: 0x1F6B48, dark: 0xA1D1B4)
     public static let onPrimary = dynamic(name: "onPrimary", light: 0xFFFFFF, dark: 0x063824)
     public static let primaryContainer = dynamic(name: "primaryContainer", light: 0x2D5A43, dark: 0x2D5A43)
     public static let onPrimaryContainer = dynamic(name: "onPrimaryContainer", light: 0x9FCFB2, dark: 0x9FCFB2)

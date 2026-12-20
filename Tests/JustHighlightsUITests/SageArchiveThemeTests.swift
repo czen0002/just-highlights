@@ -112,7 +112,7 @@ struct SageArchiveThemeTests {
 
         let expectations: [(name: String, color: NSColor, lightHex: String, darkHex: String)] = [
             ("accent", SageNSColors.accent, "#C27D38", "#C27D38"),
-            ("primary", SageNSColors.primary, "#14422D", "#A1D1B4"),
+            ("primary", SageNSColors.primary, "#1F6B48", "#A1D1B4"),
             ("onPrimary", SageNSColors.onPrimary, "#FFFFFF", "#063824"),
             ("primaryContainer", SageNSColors.primaryContainer, "#2D5A43", "#2D5A43"),
             ("onPrimaryContainer", SageNSColors.onPrimaryContainer, "#9FCFB2", "#9FCFB2"),
