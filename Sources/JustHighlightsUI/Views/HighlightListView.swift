@@ -308,7 +308,7 @@ public struct HighlightListView: View {
     }
 }
 
-private struct HighlightListCardView: View {
+internal struct HighlightListCardView: View {
     let detail: HighlightDetail
     let isSelected: Bool
 
@@ -318,15 +318,40 @@ private struct HighlightListCardView: View {
         detail.highlight.note.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private var borderColor: Color {
+    internal static func resolvedBorderColor(isSelected: Bool, isHovered: Bool) -> Color {
         if isSelected || isHovered {
             return SageColors.primary
         }
         return SageColors.outlineVariant
     }
 
-    private var borderWidth: CGFloat {
+    internal static func resolvedBorderWidth(isSelected: Bool) -> CGFloat {
         isSelected ? SageBorder.selectedCard : SageBorder.hairline
+    }
+
+    internal static func resolvedSourceAccentColor(isSelected: Bool) -> Color {
+        isSelected ? SageColors.primary : SageColors.onSurfaceVariant
+    }
+
+    internal static func resolvedCardBackgroundColor(isSelected: Bool) -> Color {
+        _ = isSelected
+        return SageColors.surfaceContainerLowest
+    }
+
+    private var borderColor: Color {
+        Self.resolvedBorderColor(isSelected: isSelected, isHovered: isHovered)
+    }
+
+    private var borderWidth: CGFloat {
+        Self.resolvedBorderWidth(isSelected: isSelected)
+    }
+
+    private var sourceAccentColor: Color {
+        Self.resolvedSourceAccentColor(isSelected: isSelected)
+    }
+
+    private var cardBackgroundColor: Color {
+        Self.resolvedCardBackgroundColor(isSelected: isSelected)
     }
 
     var body: some View {
@@ -337,13 +362,13 @@ private struct HighlightListCardView: View {
                 HStack(spacing: SageSpacing.gutterXS) {
                     Image(systemName: detail.source.kind.sidebarSymbolName)
                         .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(isSelected ? SageColors.primary : SageColors.onSurfaceVariant)
+                        .foregroundStyle(sourceAccentColor)
                         .fixedSize()
 
                     Text(detail.source.title)
                         .sageText(
                             .labelMd,
-                            color: isSelected ? SageColors.primary : SageColors.onSurfaceVariant
+                            color: sourceAccentColor
                         )
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -385,7 +410,7 @@ private struct HighlightListCardView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(SageSpacing.gutterLG)
-        .background(shape.fill(SageColors.surfaceContainerLowest))
+        .background(shape.fill(cardBackgroundColor))
         .overlay(shape.strokeBorder(borderColor, lineWidth: borderWidth))
         .contentShape(shape)
         .onHover { hovering in
@@ -408,22 +433,38 @@ private struct HighlightListCardView: View {
     }
 }
 
-/// Invalidates AppKit's automatic row-height cache for newly inserted rows in the middle `List`
-/// without replacing SwiftUI's native `List` selection, focus, or context menu behavior.
+/// Configures the middle `List`'s backing `NSTableView` (disabling system selection highlight chrome
+/// and invalidating AppKit's automatic row-height cache for newly inserted rows) without replacing
+/// SwiftUI's native `List` selection, focus, or context menu behavior.
 private struct HighlightListRowHeightRefresher: NSViewRepresentable {
     let rowIDs: [UUID]
+
+    final class AnchorView: NSView {
+        var onWindowAttached: ((NSView) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil else { return }
+            onWindowAttached?(self)
+        }
+    }
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
     }
 
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView(frame: .zero)
+    func makeNSView(context: Context) -> AnchorView {
+        let view = AnchorView(frame: .zero)
         view.isHidden = true
+        let coordinator = context.coordinator
+        view.onWindowAttached = { [weak coordinator] anchorView in
+            coordinator?.configureSelectionStyle(anchorView: anchorView, scheduleFollowUp: true)
+        }
         return view
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) {
+    func updateNSView(_ nsView: AnchorView, context: Context) {
+        context.coordinator.configureSelectionStyle(anchorView: nsView, scheduleFollowUp: false)
         context.coordinator.recordRowIDs(rowIDs, anchorView: nsView)
     }
 
@@ -432,6 +473,44 @@ private struct HighlightListRowHeightRefresher: NSViewRepresentable {
         private var lastRowIDs: [UUID] = []
         private var pendingInsertedIDs: Set<UUID> = []
         private var isRefreshScheduled = false
+        private var isSelectionStylePassScheduled = false
+
+        func configureSelectionStyle(anchorView: NSView, scheduleFollowUp: Bool) {
+            let applied = applySelectionStyleIfAvailable(anchorView: anchorView)
+            guard (scheduleFollowUp || !applied), !isSelectionStylePassScheduled else {
+                return
+            }
+            isSelectionStylePassScheduled = true
+
+            DispatchQueue.main.async { [weak self, weak anchorView] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.isSelectionStylePassScheduled = false
+                    guard let anchorView else { return }
+                    _ = self.applySelectionStyleIfAvailable(anchorView: anchorView)
+                }
+            }
+        }
+
+        @discardableResult
+        private func applySelectionStyleIfAvailable(anchorView: NSView) -> Bool {
+            guard anchorView.window != nil,
+                  let tableView = HighlightListRowHeightHelper.locateEnclosingTableView(from: anchorView) else {
+                return false
+            }
+
+            if tableView.selectionHighlightStyle != .none {
+                tableView.selectionHighlightStyle = .none
+            }
+
+            tableView.enumerateAvailableRowViews { rowView, _ in
+                if rowView.selectionHighlightStyle != .none {
+                    rowView.selectionHighlightStyle = .none
+                }
+            }
+
+            return true
+        }
 
         func recordRowIDs(_ rowIDs: [UUID], anchorView: NSView) {
             guard rowIDs != lastRowIDs else { return }
