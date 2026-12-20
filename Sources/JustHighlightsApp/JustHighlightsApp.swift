@@ -55,6 +55,7 @@ struct JustHighlightsApp: App {
                     .onAppear(perform: registerOpenMainWindowHandler)
             }
         }
+        .windowResizability(.contentSize)
     }
 
     @MainActor

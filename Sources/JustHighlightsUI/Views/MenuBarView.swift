@@ -4,6 +4,8 @@ import CoreModel
 import SwiftUI
 
 public struct MenuBarView: View {
+    public static let popoverWidth: CGFloat = 360
+
     @ObservedObject private var appState: AppState
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
@@ -18,12 +20,13 @@ public struct MenuBarView: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             headerSection
-            Divider()
+            hairlineDivider
             recentHighlightsSection
-            Divider()
+            hairlineDivider
             actionsSection
         }
-        .frame(width: 320)
+        .frame(width: Self.popoverWidth)
+        .background(SageColors.surface)
         .onAppear {
             appState.refreshAccessibilityTrust()
         }
@@ -32,46 +35,55 @@ public struct MenuBarView: View {
     // MARK: - Sections
 
     private var headerSection: some View {
-        HStack(spacing: 8) {
-            Label("JustHighlights", systemImage: "highlighter")
-                .font(.system(size: 13, weight: .semibold))
+        HStack(spacing: SageSpacing.gutterSM) {
+            ZStack {
+                RoundedRectangle(cornerRadius: SageRadius.defaultRadius, style: .continuous)
+                    .fill(SageColors.primary)
+                Image(systemName: "highlighter")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(SageColors.onPrimary)
+            }
+            .frame(width: 24, height: 24)
 
-            Spacer()
+            Text("JustHighlights")
+                .sageText(.titleMd, color: SageColors.onSurface)
+
+            Spacer(minLength: SageSpacing.gutterSM)
 
             accessibilityBadge
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.horizontal, SageSpacing.gutterLG)
+        .padding(.vertical, SageSpacing.gutterMD)
+        .background(SageColors.surfaceContainerLow)
     }
 
     @ViewBuilder
     private var accessibilityBadge: some View {
         if appState.isAccessibilityTrusted {
-            HStack(spacing: 4) {
-                Circle()
-                    .fill(Color.green)
-                    .frame(width: 6, height: 6)
+            HStack(spacing: SageSpacing.gutterXS) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 12, weight: .medium))
                 Text(L10n.MenuBar.accessibilityGranted(language: language))
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
+                    .sageText(.labelSm, color: SageColors.primary)
             }
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(Color.green.opacity(0.12), in: Capsule())
+            .foregroundStyle(SageColors.primary)
+            .padding(.horizontal, SageSpacing.gutterSM)
+            .padding(.vertical, SageSpacing.gutterXS)
+            .background(SageColors.surfaceVariant, in: Capsule())
         } else {
             Button {
                 appState.presentOnboarding()
             } label: {
-                HStack(spacing: 4) {
+                HStack(spacing: SageSpacing.gutterXS) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 10))
-                    Text(L10n.MenuBar.accessibilityNotGranted(language: language))
                         .font(.system(size: 11, weight: .medium))
+                    Text(L10n.MenuBar.accessibilityNotGranted(language: language))
+                        .sageText(.labelSm, color: SageColors.onSecondaryContainer)
                 }
-                .foregroundStyle(.orange)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background(Color.orange.opacity(0.14), in: Capsule())
+                .foregroundStyle(SageColors.onSecondaryContainer)
+                .padding(.horizontal, SageSpacing.gutterSM)
+                .padding(.vertical, SageSpacing.gutterXS)
+                .background(SageColors.secondaryContainer, in: Capsule())
             }
             .buttonStyle(.plain)
             .help(L10n.MenuBar.accessibilityNotGrantedHelp(language: language))
@@ -79,39 +91,34 @@ public struct MenuBarView: View {
     }
 
     private var recentHighlightsSection: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(L10n.MenuBar.recentHighlightsTitle(language: language))
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: SageSpacing.gutterXS) {
+            HStack(spacing: SageSpacing.gutterSM) {
+                SageSectionHeader(L10n.MenuBar.recentHighlightsTitle(language: language))
                 Spacer()
                 if !appState.recentHighlights.isEmpty {
                     Text(L10n.MenuBar.clickToCopyHint(language: language))
-                        .font(.system(size: 10))
-                        .foregroundStyle(.tertiary)
+                        .sageText(.labelSm, color: SageColors.onSurfaceVariant)
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 8)
-            .padding(.bottom, 2)
+            .padding(.horizontal, SageSpacing.gutterSM)
+            .padding(.vertical, SageSpacing.gutterXS)
 
             if appState.recentHighlights.isEmpty {
                 Text(L10n.MenuBar.recentHighlightsEmpty(language: language))
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                    .sageText(.bodySm, color: SageColors.onSurfaceVariant)
+                    .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.vertical, 18)
-                    .padding(.horizontal, 12)
+                    .padding(.vertical, 20)
+                    .padding(.horizontal, SageSpacing.gutterMD)
             } else {
-                VStack(spacing: 2) {
+                VStack(spacing: SageSpacing.gutterXS) {
                     ForEach(appState.recentHighlights.prefix(5)) { detail in
                         recentHighlightRow(detail)
                     }
                 }
-                .padding(.horizontal, 6)
-                .padding(.bottom, 6)
             }
         }
+        .padding(SageSpacing.gutterSM)
     }
 
     private func recentHighlightRow(_ detail: HighlightDetail) -> some View {
@@ -127,100 +134,119 @@ public struct MenuBarView: View {
                 }
             }
         } label: {
-            HStack(alignment: .top, spacing: 8) {
-                RoundedRectangle(cornerRadius: 1.5)
-                    .fill(Color.orange)
-                    .frame(width: 2.5)
-                    .padding(.vertical, 2)
+            VStack(alignment: .leading, spacing: SageSpacing.gutterXS) {
+                Text(Self.collapsedPreview(detail.highlight.quote))
+                    .sageText(.quoteMd, color: SageColors.onSurface)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
 
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(Self.collapsedPreview(detail.highlight.quote))
-                        .font(.system(size: 12))
-                        .foregroundStyle(.primary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
+                HStack(spacing: SageSpacing.gutterSM) {
+                    Text(detail.source.title)
+                        .sageText(.labelSm, color: SageColors.onSurfaceVariant)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
 
-                    HStack(spacing: 4) {
-                        Text(detail.source.title)
-                            .font(.system(size: 10))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
+                    Spacer(minLength: SageSpacing.gutterXS)
 
-                        Spacer(minLength: 4)
-
-                        if isCopied {
-                            Text(L10n.MenuBar.copied(language: language))
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(.green)
-                        }
+                    if isCopied {
+                        Text(L10n.MenuBar.copied(language: language))
+                            .sageText(.labelSm, color: SageColors.primary)
+                            .fixedSize()
                     }
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .padding(.horizontal, SageSpacing.gutterMD)
+            .padding(.vertical, SageSpacing.gutterSM)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
+            .contentShape(RoundedRectangle(cornerRadius: SageRadius.md, style: .continuous))
         }
-        .buttonStyle(MenuBarItemButtonStyle())
+        .buttonStyle(
+            MenuBarRowButtonStyle(
+                cornerRadius: SageRadius.md,
+                hoverColor: SageColors.surfaceContainerLow,
+                pressedColor: SageColors.surfaceContainer
+            )
+        )
     }
 
     private var actionsSection: some View {
-        VStack(spacing: 2) {
-            Button {
-                NSApp?.activate(ignoringOtherApps: true)
-                openWindow(id: "main")
-            } label: {
-                HStack {
-                    Label(L10n.MenuBar.openMainWindow(language: language), systemImage: "macwindow")
-                        .font(.system(size: 13))
-                    Spacer()
-                    Text("⌘0")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+        VStack(spacing: SageSpacing.gutterXS) {
+            actionRow(
+                title: L10n.MenuBar.openMainWindow(language: language),
+                systemImage: "macwindow",
+                shortcut: "⌘0"
+            ) {
+                if let openMain = appState.onOpenMainWindow {
+                    openMain()
+                } else {
+                    NSApp?.activate(ignoringOtherApps: true)
+                    openWindow(id: "main")
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(MenuBarItemButtonStyle())
 
-            Button {
+            actionRow(
+                title: L10n.MenuBar.settings(language: language),
+                systemImage: "gearshape",
+                shortcut: "⌘,"
+            ) {
                 NSApp?.activate(ignoringOtherApps: true)
                 openSettings()
-            } label: {
-                HStack {
-                    Label(L10n.MenuBar.settings(language: language), systemImage: "gearshape")
-                        .font(.system(size: 13))
-                    Spacer()
-                    Text("⌘,")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(MenuBarItemButtonStyle())
 
-            Divider()
-                .padding(.vertical, 4)
+            hairlineDivider
+                .padding(.vertical, SageSpacing.gutterXS)
 
-            Button {
+            actionRow(
+                title: L10n.MenuBar.quit(language: language),
+                systemImage: "power",
+                shortcut: "⌘Q"
+            ) {
                 NSApp?.terminate(nil)
-            } label: {
-                HStack {
-                    Label(L10n.MenuBar.quit(language: language), systemImage: "power")
-                        .font(.system(size: 13))
-                    Spacer()
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(MenuBarItemButtonStyle())
         }
-        .padding(6)
+        .padding(SageSpacing.gutterSM)
+        .background(SageColors.surfaceContainerLow)
+    }
+
+    private func actionRow(
+        title: String,
+        systemImage: String,
+        shortcut: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: SageSpacing.gutterMD) {
+                HStack(spacing: SageSpacing.gutterSM) {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(SageColors.onSurfaceVariant)
+                        .frame(width: 18, alignment: .center)
+                    Text(title)
+                        .sageText(.bodyMd, color: SageColors.onSurface)
+                }
+
+                Spacer()
+
+                Text(shortcut)
+                    .sageText(.monoSm, color: SageColors.onSurfaceVariant, tabularNums: true)
+            }
+            .padding(.horizontal, SageSpacing.gutterMD)
+            .padding(.vertical, SageSpacing.gutterSM)
+            .contentShape(RoundedRectangle(cornerRadius: SageRadius.defaultRadius, style: .continuous))
+        }
+        .buttonStyle(
+            MenuBarRowButtonStyle(
+                cornerRadius: SageRadius.defaultRadius,
+                hoverColor: SageColors.surfaceContainer,
+                pressedColor: SageColors.surfaceContainerHigh
+            )
+        )
+    }
+
+    private var hairlineDivider: some View {
+        Rectangle()
+            .fill(SageColors.outlineVariant)
+            .frame(height: SageBorder.hairline)
     }
 
     private static func collapsedPreview(_ quote: String) -> String {
@@ -231,28 +257,43 @@ public struct MenuBarView: View {
     }
 }
 
-private struct MenuBarItemButtonStyle: ButtonStyle {
+private struct MenuBarRowButtonStyle: ButtonStyle {
+    let cornerRadius: CGFloat
+    let hoverColor: Color
+    let pressedColor: Color
+
     func makeBody(configuration: Configuration) -> some View {
-        BodyView(configuration: configuration)
+        BodyView(
+            configuration: configuration,
+            cornerRadius: cornerRadius,
+            hoverColor: hoverColor,
+            pressedColor: pressedColor
+        )
     }
 
     private struct BodyView: View {
         let configuration: Configuration
+        let cornerRadius: CGFloat
+        let hoverColor: Color
+        let pressedColor: Color
         @State private var isHovered = false
 
         var body: some View {
             configuration.label
                 .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                         .fill(
                             configuration.isPressed
-                                ? Color.accentColor.opacity(0.22)
-                                : (isHovered ? Color.primary.opacity(0.08) : Color.clear)
+                                ? pressedColor
+                                : (isHovered ? hoverColor : Color.clear)
                         )
                 )
                 .onHover { hovering in
-                    isHovered = hovering
+                    withAnimation(SageMotion.stateChange) {
+                        isHovered = hovering
+                    }
                 }
+                .animation(SageMotion.stateChange, value: configuration.isPressed)
         }
     }
 }

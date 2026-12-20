@@ -6,6 +6,8 @@ import KeyboardShortcuts
 import SwiftUI
 
 public struct OnboardingView: View {
+    public static let windowSize = NSSize(width: 576, height: 520)
+
     public enum Step: Int, CaseIterable {
         case accessibility = 1
         case shortcutsAndPractice = 2
@@ -27,10 +29,11 @@ public struct OnboardingView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 0) {
             headerSection
+            hairlineDivider
             stepIndicator
-            Divider()
+            hairlineDivider
 
             Group {
                 switch currentStep {
@@ -42,11 +45,11 @@ public struct OnboardingView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
-            Divider()
+            hairlineDivider
             footerSection
         }
-        .padding(24)
-        .frame(width: 540, height: 470)
+        .frame(width: Self.windowSize.width, height: Self.windowSize.height)
+        .background(SageColors.surface)
         .onAppear {
             baselineLibraryRevision = appState.libraryRevision
             appState.refreshAccessibilityTrust()
@@ -72,259 +75,382 @@ public struct OnboardingView: View {
     // MARK: - Header & Step Indicator
 
     private var headerSection: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "highlighter")
-                .font(.system(size: 28, weight: .semibold))
-                .foregroundStyle(.orange)
-                .frame(width: 44, height: 44)
-                .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        HStack(alignment: .top, spacing: SageSpacing.gutterMD) {
+            ZStack {
+                RoundedRectangle(cornerRadius: SageRadius.md, style: .continuous)
+                    .fill(SageColors.primary)
+                Image(systemName: "highlighter")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(SageColors.onPrimary)
+            }
+            .frame(width: 44, height: 44)
 
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(L10n.Onboarding.windowTitle(language: language))
-                    .font(.title2.weight(.semibold))
+                    .sageText(.titleLg, color: SageColors.onSurface)
                 Text(L10n.Onboarding.subtitle(language: language))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .sageText(.bodySm, color: SageColors.onSurfaceVariant)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
-            Spacer(minLength: 8)
+            Spacer(minLength: SageSpacing.gutterSM)
 
-            Menu {
-                ForEach(AppLanguagePreference.allCases) { option in
-                    Button {
-                        settings.languagePreference = option
-                    } label: {
-                        if settings.languagePreference == option {
-                            Label(option.displayName(in: language), systemImage: "checkmark")
-                        } else {
-                            Text(option.displayName(in: language))
-                        }
+            languageSwitcherMenu
+        }
+        .padding(.horizontal, SageSpacing.gutterXL)
+        .padding(.vertical, SageSpacing.gutterLG)
+        .background(SageColors.surfaceContainerLow)
+    }
+
+    private var languageSwitcherMenu: some View {
+        Menu {
+            ForEach(AppLanguagePreference.allCases) { option in
+                Button {
+                    settings.languagePreference = option
+                } label: {
+                    if settings.languagePreference == option {
+                        Label(option.displayName(in: language), systemImage: "checkmark")
+                    } else {
+                        Text(option.displayName(in: language))
                     }
                 }
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "globe")
-                        .font(.system(size: 11))
-                    Text(settings.languagePreference.displayName(in: language))
-                        .font(.system(size: 11.5))
-                }
-                .foregroundStyle(.secondary)
             }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .help(L10n.Onboarding.languageMenuTooltip(language: language))
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "globe")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(SageColors.onSurfaceVariant)
+                Text(settings.languagePreference.displayName(in: language))
+                    .sageText(.labelSm, color: SageColors.onSurface)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(SageColors.onSurfaceVariant)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: SageRadius.defaultRadius, style: .continuous)
+                    .fill(SageColors.surfaceContainerLowest)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: SageRadius.defaultRadius, style: .continuous)
+                    .strokeBorder(SageColors.outlineVariant, lineWidth: SageBorder.hairline)
+            )
         }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(L10n.Onboarding.languageMenuTooltip(language: language))
     }
 
     private var stepIndicator: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: SageSpacing.gutterSM) {
             stepBadge(
                 step: .accessibility,
-                title: L10n.Onboarding.stepAccessibility(language: language),
+                title: Self.stepBadgeTitle(for: .accessibility, language: language),
                 isComplete: appState.isAccessibilityTrusted
             )
             Image(systemName: "chevron.right")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(SageColors.onSurfaceVariant)
             stepBadge(
                 step: .shortcutsAndPractice,
-                title: L10n.Onboarding.stepShortcutsAndPractice(language: language),
+                title: Self.stepBadgeTitle(for: .shortcutsAndPractice, language: language),
                 isComplete: practiceCapturedQuote != nil
             )
             Spacer()
         }
+        .padding(.horizontal, SageSpacing.gutterXL)
+        .padding(.vertical, SageSpacing.gutterMD)
+        .background(SageColors.surface)
     }
 
     private func stepBadge(step: Step, title: String, isComplete: Bool) -> some View {
         let isActive = currentStep == step
+        let foreground = isActive ? SageColors.onPrimary : SageColors.onSurfaceVariant
+
         return Button {
-            currentStep = step
+            withAnimation(SageMotion.stateChange) {
+                currentStep = step
+            }
         } label: {
             HStack(spacing: 6) {
                 if isComplete {
                     Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(isActive ? SageColors.onPrimary : SageColors.primary)
                 } else {
-                    Image(systemName: "\(step.rawValue).circle.fill")
-                        .foregroundStyle(isActive ? Color.accentColor : Color.secondary)
+                    Text("\(step.rawValue)")
+                        .sageText(.monoSm, color: foreground, tabularNums: true)
                 }
                 Text(title)
-                    .font(.system(size: 12, weight: isActive ? .semibold : .regular))
-                    .foregroundStyle(isActive ? .primary : .secondary)
+                    .sageText(.labelMd, color: foreground)
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, SageSpacing.gutterMD)
             .padding(.vertical, 5)
             .background(
-                isActive ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.05),
-                in: Capsule()
+                Capsule()
+                    .fill(isActive ? SageColors.primary : SageColors.surfaceContainerLow)
             )
+            .overlay(
+                Capsule()
+                    .strokeBorder(
+                        isActive ? SageColors.primary : SageColors.outlineVariant,
+                        lineWidth: SageBorder.hairline
+                    )
+            )
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+    }
+
+    internal static func stepBadgeTitle(for step: Step, language: ResolvedLanguage) -> String {
+        let rawTitle: String = switch step {
+        case .accessibility:
+            L10n.Onboarding.stepAccessibility(language: language)
+        case .shortcutsAndPractice:
+            L10n.Onboarding.stepShortcutsAndPractice(language: language)
+        }
+        let prefix = "\(step.rawValue). "
+        if rawTitle.hasPrefix(prefix) {
+            return String(rawTitle.dropFirst(prefix.count))
+        }
+        return rawTitle
     }
 
     // MARK: - Step 1: Accessibility Permission
 
     private var accessibilityStepView: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(L10n.Onboarding.accessibilityTitle(language: language))
-                .font(.headline)
+        VStack(alignment: .leading, spacing: SageSpacing.gutterLG) {
+            VStack(alignment: .leading, spacing: SageSpacing.gutterXS) {
+                Text(L10n.Onboarding.accessibilityTitle(language: language))
+                    .sageText(.titleMd, color: SageColors.onSurface)
 
-            Text(L10n.Onboarding.accessibilityDescription(language: language))
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+                Text(L10n.Onboarding.accessibilityDescription(language: language))
+                    .sageText(.bodyMd, color: SageColors.onSurfaceVariant)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
-            HStack(spacing: 12) {
-                Image(systemName: appState.isAccessibilityTrusted ? "checkmark.seal.fill" : "lock.shield")
-                    .font(.system(size: 24))
-                    .foregroundStyle(appState.isAccessibilityTrusted ? .green : .orange)
+            HStack(spacing: SageSpacing.gutterMD) {
+                ZStack {
+                    Circle()
+                        .fill(
+                            appState.isAccessibilityTrusted
+                                ? SageColors.surfaceVariant
+                                : SageColors.secondaryContainer
+                        )
+                    Image(systemName: appState.isAccessibilityTrusted ? "checkmark.circle.fill" : "lock.fill")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(
+                            appState.isAccessibilityTrusted
+                                ? SageColors.primary
+                                : SageColors.onSecondaryContainer
+                        )
+                }
+                .frame(width: 40, height: 40)
 
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(
                         appState.isAccessibilityTrusted
                             ? L10n.Onboarding.accessibilityGrantedTitle(language: language)
                             : L10n.Onboarding.accessibilityNotGrantedTitle(language: language)
                     )
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(appState.isAccessibilityTrusted ? .green : .primary)
+                    .sageText(.titleMd, color: SageColors.onSurface)
 
                     Text(
                         appState.isAccessibilityTrusted
                             ? L10n.Onboarding.accessibilityGrantedDescription(language: language)
                             : L10n.Onboarding.accessibilityNotGrantedDescription(language: language)
                     )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .sageText(.bodySm, color: SageColors.onSurfaceVariant)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
 
-                Spacer()
+                Spacer(minLength: SageSpacing.gutterSM)
 
                 if !appState.isAccessibilityTrusted {
-                    Button(L10n.Onboarding.openSystemSettingsButton(language: language)) {
+                    Button {
                         appState.openAccessibilitySettings()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "arrow.up.forward.square")
+                                .font(.system(size: 12, weight: .medium))
+                            Text(L10n.Onboarding.openSystemSettingsButton(language: language))
+                        }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(SagePrimaryButtonStyle(compact: true))
                 }
             }
-            .padding(14)
-            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .padding(SageSpacing.gutterLG)
+            .background(
+                RoundedRectangle(cornerRadius: SageRadius.md, style: .continuous)
+                    .fill(SageColors.surfaceContainerLowest)
+            )
             .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: SageRadius.md, style: .continuous)
                     .strokeBorder(
                         appState.isAccessibilityTrusted
-                            ? Color.green.opacity(0.35)
-                            : Color.orange.opacity(0.3),
-                        lineWidth: 1
+                            ? SageColors.primary
+                            : SageColors.outlineVariant,
+                        lineWidth: SageBorder.hairline
                     )
             )
 
             Text(L10n.Onboarding.automationTip(language: language))
-                .font(.caption)
-                .foregroundStyle(.tertiary)
+                .sageText(.bodySm, color: SageColors.onSurfaceVariant)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .padding(SageSpacing.gutterXL)
     }
 
     // MARK: - Step 2: Shortcuts & Sample Passage
 
     private var shortcutsPracticeStepView: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: SageSpacing.gutterMD) {
             Text(L10n.Onboarding.shortcutsTitle(language: language))
-                .font(.headline)
+                .sageText(.titleMd, color: SageColors.onSurface)
 
-            VStack(spacing: 8) {
-                HStack {
+            VStack(spacing: 0) {
+                HStack(spacing: SageSpacing.gutterMD) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L10n.Onboarding.quickSaveTitle(language: language))
-                            .font(.system(size: 13, weight: .medium))
+                            .sageText(.bodyMd, color: SageColors.onSurface)
                         Text(L10n.Onboarding.quickSaveDescription(language: language))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .sageText(.bodySm, color: SageColors.onSurfaceVariant)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    Spacer()
+                    Spacer(minLength: SageSpacing.gutterSM)
                     KeyboardShortcuts.Recorder(for: .captureSilent)
                         .id("onboarding-captureSilent-\(language.rawValue)")
                 }
+                .padding(.horizontal, SageSpacing.gutterLG)
+                .padding(.vertical, SageSpacing.gutterMD)
 
-                Divider()
+                hairlineDivider
 
-                HStack {
+                HStack(spacing: SageSpacing.gutterMD) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L10n.Onboarding.captureWithNoteTitle(language: language))
-                            .font(.system(size: 13, weight: .medium))
+                            .sageText(.bodyMd, color: SageColors.onSurface)
                         Text(L10n.Onboarding.captureWithNoteDescription(language: language))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .sageText(.bodySm, color: SageColors.onSurfaceVariant)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    Spacer()
+                    Spacer(minLength: SageSpacing.gutterSM)
                     KeyboardShortcuts.Recorder(for: .captureWithNote)
                         .id("onboarding-captureWithNote-\(language.rawValue)")
                 }
+                .padding(.horizontal, SageSpacing.gutterLG)
+                .padding(.vertical, SageSpacing.gutterMD)
             }
-            .padding(12)
-            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(
+                RoundedRectangle(cornerRadius: SageRadius.md, style: .continuous)
+                    .fill(SageColors.surfaceContainerLowest)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: SageRadius.md, style: .continuous)
+                    .strokeBorder(SageColors.outlineVariant, lineWidth: SageBorder.hairline)
+            )
 
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
+            VStack(alignment: .leading, spacing: SageSpacing.gutterXS) {
+                HStack(spacing: SageSpacing.gutterSM) {
                     Text(L10n.Onboarding.samplePrompt(language: language))
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
+                        .sageText(.labelSm, color: SageColors.onSurfaceVariant)
                     Spacer()
                     if practiceCapturedQuote != nil {
-                        Label(
-                            L10n.Onboarding.capturedBadge(language: language),
-                            systemImage: "checkmark.circle.fill"
-                        )
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.green)
+                        HStack(spacing: SageSpacing.gutterXS) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text(L10n.Onboarding.capturedBadge(language: language))
+                                .sageText(.labelSm, color: SageColors.primary)
+                        }
+                        .foregroundStyle(SageColors.primary)
+                        .padding(.horizontal, SageSpacing.gutterSM)
+                        .padding(.vertical, 3)
+                        .background(SageColors.surfaceVariant, in: Capsule())
                     }
                 }
 
                 SelectableSampleTextView(text: L10n.Onboarding.samplePassage(language: language))
-                    .frame(height: 82)
-                    .padding(8)
+                    .frame(height: 86)
+                    .padding(SageSpacing.gutterMD)
                     .background(
-                        Color(nsColor: .textBackgroundColor),
-                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        RoundedRectangle(cornerRadius: SageRadius.md, style: .continuous)
+                            .fill(SageColors.surfaceContainerLowest)
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        RoundedRectangle(cornerRadius: SageRadius.md, style: .continuous)
                             .strokeBorder(
                                 practiceCapturedQuote != nil
-                                    ? Color.green.opacity(0.45)
-                                    : Color.primary.opacity(0.12),
-                                lineWidth: 1
+                                    ? SageColors.primary
+                                    : SageColors.outlineVariant,
+                                lineWidth: SageBorder.hairline
                             )
                     )
             }
         }
+        .padding(.horizontal, SageSpacing.gutterXL)
+        .padding(.vertical, 20)
     }
 
     // MARK: - Footer
 
     private var footerSection: some View {
-        HStack {
+        HStack(spacing: SageSpacing.gutterMD) {
             if currentStep == .shortcutsAndPractice {
-                Button(L10n.Onboarding.backButton(language: language)) {
-                    currentStep = .accessibility
+                Button {
+                    withAnimation(SageMotion.stateChange) {
+                        currentStep = .accessibility
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.left")
+                            .font(.system(size: 11, weight: .medium))
+                        Text(L10n.Onboarding.backButton(language: language))
+                    }
                 }
+                .buttonStyle(SageSecondaryButtonStyle())
             }
 
             Spacer()
 
             if currentStep == .accessibility {
-                Button(L10n.Onboarding.nextButton(language: language)) {
+                Button {
                     baselineLibraryRevision = appState.libraryRevision
-                    currentStep = .shortcutsAndPractice
+                    withAnimation(SageMotion.stateChange) {
+                        currentStep = .shortcutsAndPractice
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(L10n.Onboarding.nextButton(language: language))
+                        Image(systemName: "arrow.right")
+                            .font(.system(size: 11, weight: .medium))
+                    }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(SagePrimaryButtonStyle())
             } else {
-                Button(L10n.Onboarding.finishButton(language: language)) {
+                Button {
                     appState.completeOnboarding()
                     onDismiss?()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(L10n.Onboarding.finishButton(language: language))
+                    }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(SagePrimaryButtonStyle())
             }
         }
+        .padding(.horizontal, SageSpacing.gutterXL)
+        .padding(.vertical, SageSpacing.gutterMD)
+        .background(SageColors.surfaceContainerLow)
+    }
+
+    private var hairlineDivider: some View {
+        Rectangle()
+            .fill(SageColors.outlineVariant)
+            .frame(height: SageBorder.hairline)
     }
 }
 
@@ -333,7 +459,8 @@ private struct SelectableSampleTextView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSScrollView {
         let scrollView = NSScrollView()
-        scrollView.hasVerticalScroller = false
+        scrollView.hasVerticalScroller = true
+        scrollView.autohidesScrollers = true
         scrollView.hasHorizontalScroller = false
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
@@ -342,8 +469,8 @@ private struct SelectableSampleTextView: NSViewRepresentable {
         textView.isEditable = false
         textView.isSelectable = true
         textView.drawsBackground = false
-        textView.font = NSFont.systemFont(ofSize: 13)
-        textView.textColor = .labelColor
+        textView.font = SageTypography.nsFont(for: .quoteMd)
+        textView.textColor = SageNSColors.onSurface
         textView.string = text
         textView.textContainerInset = NSSize(width: 2, height: 2)
         textView.isVerticallyResizable = true
@@ -357,6 +484,13 @@ private struct SelectableSampleTextView: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSScrollView, context: Context) {
         guard let textView = nsView.documentView as? NSTextView else { return }
+        let targetFont = SageTypography.nsFont(for: .quoteMd)
+        if textView.font != targetFont {
+            textView.font = targetFont
+        }
+        if textView.textColor != SageNSColors.onSurface {
+            textView.textColor = SageNSColors.onSurface
+        }
         if textView.string != text {
             textView.string = text
         }

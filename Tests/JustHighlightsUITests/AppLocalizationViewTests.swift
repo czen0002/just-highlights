@@ -34,7 +34,7 @@ struct AppLocalizationViewTests {
             rootView: LocalizedAppStateHost(appState: appState) {
                 SettingsView(appState: appState)
             },
-            size: NSSize(width: 500, height: 470)
+            size: NSSize(width: 600, height: 580)
         )
         defer { window.close() }
 
@@ -46,6 +46,8 @@ struct AppLocalizationViewTests {
             for: SettingsView(appState: appState),
             language: appState.resolvedLanguage
         )
+        #expect(zhHansStrings.contains("偏好设置"))
+        #expect(zhHansStrings.contains("返回资料库"))
         #expect(zhHansStrings.contains("通用与外观"))
         #expect(zhHansStrings.contains("界面语言"))
         #expect(zhHansStrings.contains("在 Finder 中显示"))
@@ -64,6 +66,8 @@ struct AppLocalizationViewTests {
             for: SettingsView(appState: appState),
             language: appState.resolvedLanguage
         )
+        #expect(enStrings.contains("Settings"))
+        #expect(enStrings.contains("Back to Library"))
         #expect(enStrings.contains("General & Appearance"))
         #expect(enStrings.contains("Language"))
         #expect(enStrings.contains("Reveal in Finder"))
@@ -83,6 +87,8 @@ struct AppLocalizationViewTests {
             for: SettingsView(appState: appState),
             language: appState.resolvedLanguage
         )
+        #expect(zhHantStrings.contains("偏好設定"))
+        #expect(zhHantStrings.contains("返回資料庫"))
         #expect(zhHantStrings.contains("一般與外觀"))
         #expect(zhHantStrings.contains("介面語言"))
         #expect(zhHantStrings.contains("在 Finder 中顯示"))
@@ -125,7 +131,7 @@ struct AppLocalizationViewTests {
             rootView: LocalizedAppStateHost(appState: appState) {
                 OnboardingView(appState: appState)
             },
-            size: NSSize(width: 540, height: 470)
+            size: NSSize(width: 576, height: 520)
         )
         defer { window.close() }
 
