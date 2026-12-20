@@ -46,16 +46,29 @@ public struct QuickEditHighlightSheet: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            headerRow
-            quoteSection
-            noteSection
-            tagsSection
-            Divider()
-            footerRow
+        VStack(alignment: .leading, spacing: 0) {
+            headerSection
+
+            Rectangle()
+                .fill(SageColors.outlineVariant)
+                .frame(height: SageBorder.hairline)
+
+            VStack(alignment: .leading, spacing: SageSpacing.gutterXL) {
+                quoteSection
+                noteSection
+                tagsSection
+            }
+            .padding(SageSpacing.gutterXL)
+            .background(SageColors.surface)
+
+            Rectangle()
+                .fill(SageColors.outlineVariant)
+                .frame(height: SageBorder.hairline)
+
+            footerSection
         }
-        .padding(18)
-        .frame(width: 480)
+        .frame(width: 560)
+        .background(SageColors.surface)
         .onAppear {
             DispatchQueue.main.async {
                 focusedField = .note
@@ -65,174 +78,197 @@ public struct QuickEditHighlightSheet: View {
 
     // MARK: - Sections
 
-    private var headerRow: some View {
-        HStack(spacing: 8) {
-            Image(systemName: detail.source.kind.sidebarSymbolName)
-                .font(.system(size: 13))
-                .foregroundStyle(Color.justHighlightsAmber)
+    private var headerSection: some View {
+        let closeShape = RoundedRectangle(cornerRadius: SageRadius.defaultRadius, style: .continuous)
 
-            VStack(alignment: .leading, spacing: 1) {
+        return HStack(spacing: SageSpacing.gutterMD) {
+            RoundedRectangle(cornerRadius: SageRadius.defaultRadius, style: .continuous)
+                .fill(SageColors.primary)
+                .frame(width: 32, height: 32)
+                .overlay {
+                    Image(systemName: detail.source.kind.sidebarSymbolName)
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(SageColors.onPrimary)
+                }
+
+            VStack(alignment: .leading, spacing: 2) {
                 Text(L10n.QuickEdit.title(language: language))
-                    .font(.system(size: 14, weight: .semibold))
-
-                Text(detail.source.title)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
+                    .sageText(.titleMd, color: SageColors.onSurface)
                     .lineLimit(1)
-                    .truncationMode(.tail)
+
+                HStack(spacing: SageSpacing.gutterXS) {
+                    Text(detail.source.title)
+                        .sageText(.labelSm, color: SageColors.onSurfaceVariant)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    Text("· \(Self.formatTimestamp(detail.highlight.createdAt))")
+                        .sageText(.monoSm, color: SageColors.onSurfaceVariant, tabularNums: true)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
             }
 
-            Spacer(minLength: 8)
+            Spacer(minLength: SageSpacing.gutterSM)
 
-            Text(Self.formatTimestamp(detail.highlight.createdAt))
-                .font(.system(size: 11))
-                .foregroundStyle(.tertiary)
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .medium))
+            }
+            .buttonStyle(SageIconButtonStyle(size: 32))
+            .background(closeShape.fill(SageColors.surfaceContainerLowest))
+            .overlay(closeShape.strokeBorder(SageColors.outlineVariant, lineWidth: SageBorder.hairline))
+            .help(Text(verbatim: L10n.App.close(language: language)))
+            .accessibilityLabel(Text(verbatim: L10n.App.close(language: language)))
         }
+        .padding(.horizontal, SageSpacing.gutterXL)
+        .padding(.vertical, SageSpacing.gutterLG)
+        .background(SageColors.surfaceContainerLow)
     }
 
     private var quoteSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(L10n.Inspector.quoteTitle(language: language))
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
+        let shape = RoundedRectangle(cornerRadius: SageRadius.md, style: .continuous)
+        let isFocused = focusedField == .quote
 
-            HStack(alignment: .top, spacing: 0) {
-                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                    .fill(Color.justHighlightsAmber)
-                    .frame(width: 3)
-                    .padding(.vertical, 6)
-                    .padding(.leading, 6)
+        return VStack(alignment: .leading, spacing: SageSpacing.gutterSM) {
+            SageSectionHeader(L10n.Inspector.quoteTitle(language: language))
 
-                TextEditor(text: $quoteDraft)
-                    .font(.system(size: 13))
-                    .scrollContentBackground(.hidden)
-                    .focused($focusedField, equals: .quote)
-                    .frame(minHeight: 96, maxHeight: 150)
-                    .padding(6)
-            }
-            .background(
-                Color(nsColor: .textBackgroundColor),
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
-            )
+            TextEditor(text: $quoteDraft)
+                .font(SageTypography.font(for: .quoteMd))
+                .foregroundStyle(SageColors.onSurface)
+                .lineSpacing(SageTextStyle.quoteMd.lineSpacing)
+                .scrollContentBackground(.hidden)
+                .focused($focusedField, equals: .quote)
+                .frame(minHeight: 108, maxHeight: 164)
+                .padding(SageSpacing.gutterLG)
+                .background(shape.fill(SageColors.surfaceContainerLowest))
+                .overlay(
+                    shape.strokeBorder(
+                        isFocused ? SageColors.primary : SageColors.outlineVariant,
+                        lineWidth: SageBorder.hairline
+                    )
+                )
+                .animation(SageMotion.stateChange, value: isFocused)
         }
     }
 
     private var noteSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(L10n.Inspector.noteTitle(language: language))
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
+        let shape = RoundedRectangle(cornerRadius: SageRadius.md, style: .continuous)
+        let isFocused = focusedField == .note
+
+        return VStack(alignment: .leading, spacing: SageSpacing.gutterSM) {
+            HStack(spacing: SageSpacing.gutterSM) {
+                SageSectionHeader(L10n.Inspector.noteTitle(language: language))
+
+                Spacer(minLength: SageSpacing.gutterSM)
+
+                Text(L10n.QuickEdit.noteOptional(language: language))
+                    .sageText(.monoSm, color: SageColors.onSurfaceVariant)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
 
             ZStack(alignment: .topLeading) {
                 TextEditor(text: $noteDraft)
-                    .font(.system(size: 13))
+                    .font(SageTypography.font(for: .bodyMd))
+                    .foregroundStyle(SageColors.onSurface)
+                    .lineSpacing(SageTextStyle.bodyMd.lineSpacing)
                     .scrollContentBackground(.hidden)
                     .focused($focusedField, equals: .note)
-                    .frame(minHeight: 72, maxHeight: 120)
-                    .padding(6)
+                    .frame(minHeight: 80, maxHeight: 132)
+                    .padding(SageSpacing.gutterLG)
 
                 if noteDraft.isEmpty {
                     Text(L10n.Inspector.notePlaceholder(language: language))
-                        .font(.system(size: 13))
-                        .foregroundStyle(.tertiary)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 7)
+                        .sageText(.bodyMd, color: SageColors.onSurfaceVariant.opacity(0.65))
+                        .padding(.horizontal, SageSpacing.gutterLG + 5)
+                        .padding(.vertical, SageSpacing.gutterLG + 1)
                         .allowsHitTesting(false)
                 }
             }
-            .background(
-                Color(nsColor: .textBackgroundColor),
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-            )
+            .background(shape.fill(SageColors.surfaceContainerLowest))
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                shape.strokeBorder(
+                    isFocused ? SageColors.primary : SageColors.outlineVariant,
+                    lineWidth: SageBorder.hairline
+                )
             )
+            .animation(SageMotion.stateChange, value: isFocused)
         }
     }
 
     private var tagsSection: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text(L10n.Inspector.tagsTitle(language: language))
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
+        let inputShape = RoundedRectangle(cornerRadius: SageRadius.defaultRadius, style: .continuous)
+        let isInputFocused = focusedField == .tagInput
+
+        return VStack(alignment: .leading, spacing: SageSpacing.gutterSM) {
+            SageSectionHeader(L10n.Inspector.tagsTitle(language: language))
 
             if !tagNamesDraft.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(tagNamesDraft, id: \.self) { tagName in
-                            HStack(spacing: 4) {
-                                Text("#\(tagName)")
-                                    .font(.system(size: 11, weight: .medium))
-
-                                Button {
-                                    removeTag(tagName)
-                                } label: {
-                                    Image(systemName: "xmark")
-                                        .font(.system(size: 8, weight: .bold))
-                                }
-                                .buttonStyle(.plain)
+                SageFlowLayout(
+                    horizontalSpacing: SageSpacing.gutterSM,
+                    verticalSpacing: SageSpacing.gutterSM
+                ) {
+                    ForEach(tagNamesDraft, id: \.self) { tagName in
+                        SageTagChip(
+                            name: tagName,
+                            onRemove: {
+                                removeTag(tagName)
                             }
-                            .foregroundStyle(Color.justHighlightsAmber)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(
-                                Color.justHighlightsAmber.opacity(0.14),
-                                in: Capsule()
-                            )
-                        }
+                        )
                     }
                 }
             }
 
-            HStack(spacing: 6) {
+            HStack(spacing: SageSpacing.gutterSM) {
                 Image(systemName: "plus")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(isInputFocused ? SageColors.primary : SageColors.onSurfaceVariant)
 
-                TextField(L10n.QuickEdit.tagsPlaceholder(language: language), text: $newTagInput)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12))
-                    .focused($focusedField, equals: .tagInput)
-                    .onSubmit {
+                TextField(
+                    L10n.QuickEdit.tagsPlaceholder(language: language),
+                    text: $newTagInput,
+                    prompt: Text(L10n.QuickEdit.tagsPlaceholder(language: language))
+                        .font(SageTypography.font(for: .bodySm))
+                        .foregroundStyle(SageColors.onSurfaceVariant.opacity(0.75))
+                )
+                .textFieldStyle(.plain)
+                .sageText(.bodySm, color: SageColors.onSurface)
+                .focused($focusedField, equals: .tagInput)
+                .onSubmit {
+                    commitPendingTagInput()
+                }
+                .onChange(of: newTagInput) { _, newValue in
+                    if newValue.contains(",") || newValue.contains("，") {
                         commitPendingTagInput()
                     }
-                    .onChange(of: newTagInput) { _, newValue in
-                        if newValue.contains(",") || newValue.contains("，") {
-                            commitPendingTagInput()
-                        }
-                    }
+                }
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 6)
-            .background(
-                Color(nsColor: .textBackgroundColor),
-                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-            )
+            .padding(.horizontal, SageSpacing.gutterMD)
+            .padding(.vertical, SageSpacing.gutterSM)
+            .background(inputShape.fill(SageColors.surfaceContainerLowest))
             .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                inputShape.strokeBorder(
+                    isInputFocused ? SageColors.primary : SageColors.outlineVariant,
+                    lineWidth: SageBorder.hairline
+                )
             )
+            .animation(SageMotion.stateChange, value: isInputFocused)
 
             if !unselectedSuggestions.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 5) {
-                        ForEach(unselectedSuggestions.prefix(8)) { tag in
-                            Button {
-                                addTag(tag.name)
-                            } label: {
-                                Text("+#\(tag.name)")
-                                    .font(.system(size: 10.5))
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2)
-                                    .background(Color.primary.opacity(0.06), in: Capsule())
-                            }
-                            .buttonStyle(.plain)
+                SageFlowLayout(
+                    horizontalSpacing: SageSpacing.gutterXS,
+                    verticalSpacing: SageSpacing.gutterXS
+                ) {
+                    Text(L10n.QuickEdit.tagsSuggestedLabel(language: language))
+                        .sageText(.labelSm, color: SageColors.onSurfaceVariant)
+                        .padding(.trailing, SageSpacing.gutterXS)
+
+                    ForEach(unselectedSuggestions.prefix(8)) { tag in
+                        SageSuggestionChip(name: tag.name) {
+                            addTag(tag.name)
                         }
                     }
                 }
@@ -240,49 +276,61 @@ public struct QuickEditHighlightSheet: View {
         }
     }
 
-    private var footerRow: some View {
-        HStack {
+    private var footerSection: some View {
+        HStack(spacing: SageSpacing.gutterMD) {
             Text(L10n.QuickEdit.footerHint(language: language))
-                .font(.system(size: 11))
-                .foregroundStyle(.tertiary)
+                .sageText(.monoSm, color: SageColors.onSurfaceVariant)
+                .lineLimit(1)
 
-            Spacer()
+            Spacer(minLength: SageSpacing.gutterSM)
 
-            Button(L10n.App.cancel(language: language)) {
-                dismiss()
+            HStack(spacing: SageSpacing.gutterSM) {
+                Button(L10n.App.cancel(language: language)) {
+                    dismiss()
+                }
+                .buttonStyle(SageSecondaryButtonStyle())
+                .keyboardShortcut(.cancelAction)
+
+                Button(L10n.QuickEdit.saveChanges(language: language)) {
+                    save()
+                }
+                .buttonStyle(SagePrimaryButtonStyle())
+                .keyboardShortcut(.return, modifiers: .command)
+                .disabled(!canSave)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.regular)
-            .keyboardShortcut(.cancelAction)
-
-            Button(L10n.App.save(language: language)) {
-                save()
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.regular)
-            .keyboardShortcut(.return, modifiers: .command)
-            .disabled(!canSave)
         }
+        .padding(.horizontal, SageSpacing.gutterXL)
+        .padding(.vertical, SageSpacing.gutterLG)
+        .background(SageColors.surfaceContainerLow)
     }
 
     // MARK: - Actions
 
-    private func commitPendingTagInput() {
+    internal static func mergePendingTagInput(
+        _ rawInput: String,
+        into existingTags: [String]
+    ) -> [String] {
         let separators = CharacterSet(charactersIn: ",，\n")
-        let pieces = newTagInput.components(separatedBy: separators)
+        let pieces = rawInput.components(separatedBy: separators)
+        var updated = existingTags
         for piece in pieces {
-            addTag(piece)
+            guard let normalized = Tag.normalize(piece) else { continue }
+            let exists = updated.contains {
+                Tag.normalize($0)?.normalized == normalized.normalized
+            }
+            guard !exists else { continue }
+            updated.append(normalized.name)
         }
+        return updated
+    }
+
+    private func commitPendingTagInput() {
+        tagNamesDraft = Self.mergePendingTagInput(newTagInput, into: tagNamesDraft)
         newTagInput = ""
     }
 
     private func addTag(_ raw: String) {
-        guard let normalized = Tag.normalize(raw) else { return }
-        let exists = tagNamesDraft.contains {
-            Tag.normalize($0)?.normalized == normalized.normalized
-        }
-        guard !exists else { return }
-        tagNamesDraft.append(normalized.name)
+        tagNamesDraft = Self.mergePendingTagInput(raw, into: tagNamesDraft)
     }
 
     private func removeTag(_ name: String) {

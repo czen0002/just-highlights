@@ -74,15 +74,6 @@ public struct LibraryBannerNotice: Equatable, Sendable {
     }
 }
 
-// Temporary until Task 5 completes
-extension Color {
-    static let justHighlightsAmber = Color(
-        red: 0xD9 / 255.0,
-        green: 0x77 / 255.0,
-        blue: 0x06 / 255.0
-    )
-}
-
 extension SourceKind {
     var sidebarSymbolName: String {
         switch self {

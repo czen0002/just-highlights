@@ -13,7 +13,7 @@ public struct BoardGridView: View {
     @State private var deletingHighlightID: UUID?
 
     private let columns = [
-        GridItem(.adaptive(minimum: 260, maximum: 360), spacing: 16)
+        GridItem(.adaptive(minimum: 280, maximum: 420), spacing: SageSpacing.gutterLG)
     ]
 
     public init(vm: LibraryViewModel) {
@@ -21,58 +21,24 @@ public struct BoardGridView: View {
     }
 
     public var body: some View {
-        Group {
-            if vm.highlights.isEmpty {
-                emptyStateView
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text(L10n.Board.dragHint(language: language))
-                            .font(.system(size: 11))
-                            .foregroundStyle(.tertiary)
+        VStack(spacing: 0) {
+            boardSubheader
 
-                        LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
-                            ForEach(vm.highlights) { detail in
-                                BoardCardView(
-                                    detail: detail,
-                                    showSourceBadge: !vm.isSingleSourceFilter,
-                                    isDropTargeted: targetedHighlightID == detail.id
-                                )
-                                .onTapGesture(count: 2) {
-                                    editingHighlight = detail
-                                }
-                                .contextMenu {
-                                    Button(L10n.Board.quickEdit(language: language)) {
-                                        editingHighlight = detail
-                                    }
+            Rectangle()
+                .fill(SageColors.outlineVariant)
+                .frame(height: SageBorder.hairline)
 
-                                    Button(L10n.HighlightList.copyText(language: language)) {
-                                        _ = vm.copyHighlightText(id: detail.id)
-                                    }
-
-                                    Divider()
-
-                                    Button(L10n.HighlightList.deleteHighlight(language: language), role: .destructive) {
-                                        deletingHighlightID = detail.id
-                                    }
-                                }
-                                .draggable(detail.id.uuidString)
-                                .dropDestination(for: String.self) { items, _ in
-                                    handleDrop(items: items, onto: detail.id)
-                                } isTargeted: { isTargeted in
-                                    if isTargeted {
-                                        targetedHighlightID = detail.id
-                                    } else if targetedHighlightID == detail.id {
-                                        targetedHighlightID = nil
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .padding(16)
+            Group {
+                if vm.highlights.isEmpty {
+                    emptyStateView
+                } else {
+                    boardGridScrollView
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(SageColors.surface)
         .sheet(item: $editingHighlight) { detail in
             QuickEditHighlightSheet(
                 detail: detail,
@@ -110,6 +76,79 @@ public struct BoardGridView: View {
         }
     }
 
+    private var boardSubheader: some View {
+        HStack(spacing: SageSpacing.gutterMD) {
+            HStack(alignment: .firstTextBaseline, spacing: SageSpacing.gutterSM) {
+                Text(L10n.Board.title(language: language))
+                    .sageText(.titleLg, color: SageColors.onSurface)
+                    .lineLimit(1)
+                    .fixedSize()
+
+                Text(L10n.Board.cardCount(vm.highlights.count, language: language))
+                    .sageText(.monoSm, color: SageColors.onSurfaceVariant, tabularNums: true)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+
+            Spacer(minLength: SageSpacing.gutterSM)
+
+            HStack(spacing: SageSpacing.gutterMD) {
+                Text(L10n.Board.dragHintShort(language: language))
+                    .sageText(.bodySm, color: SageColors.onSurfaceVariant)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                SageShortcutBadge(L10n.Board.undoBadge(language: language))
+                    .fixedSize()
+            }
+        }
+        .padding(.horizontal, SageSpacing.pageMargin)
+        .padding(.vertical, SageSpacing.gutterMD)
+        .background(SageColors.surface)
+    }
+
+    private var boardGridScrollView: some View {
+        ScrollView {
+            LazyVGrid(columns: columns, alignment: .leading, spacing: SageSpacing.gutterLG) {
+                ForEach(vm.highlights) { detail in
+                    BoardCardView(
+                        detail: detail,
+                        isDropTargeted: targetedHighlightID == detail.id
+                    )
+                    .onTapGesture(count: 2) {
+                        editingHighlight = detail
+                    }
+                    .contextMenu {
+                        Button(L10n.Board.quickEdit(language: language)) {
+                            editingHighlight = detail
+                        }
+
+                        Button(L10n.HighlightList.copyText(language: language)) {
+                            _ = vm.copyHighlightText(id: detail.id)
+                        }
+
+                        Divider()
+
+                        Button(L10n.HighlightList.deleteHighlight(language: language), role: .destructive) {
+                            deletingHighlightID = detail.id
+                        }
+                    }
+                    .draggable(detail.id.uuidString)
+                    .dropDestination(for: String.self) { items, _ in
+                        handleDrop(items: items, onto: detail.id)
+                    } isTargeted: { isTargeted in
+                        if isTargeted {
+                            targetedHighlightID = detail.id
+                        } else if targetedHighlightID == detail.id {
+                            targetedHighlightID = nil
+                        }
+                    }
+                }
+            }
+            .padding(SageSpacing.pageMargin)
+        }
+    }
+
     private func handleDrop(items: [String], onto targetID: UUID) -> Bool {
         targetedHighlightID = nil
         guard let raw = items.first,
@@ -125,161 +164,181 @@ public struct BoardGridView: View {
 
     private var emptyStateView: some View {
         let hasQuery = !vm.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return VStack(spacing: 12) {
-            Image(systemName: hasQuery ? "magnifyingglass" : "square.grid.2x2")
-                .font(.system(size: 32))
-                .foregroundStyle(hasQuery ? Color.secondary : Color.justHighlightsAmber)
 
-            Text(
-                hasQuery
-                    ? L10n.HighlightList.emptySearchTitle(language: language)
-                    : L10n.Board.emptyTitle(language: language)
-            )
-            .font(.headline)
+        return VStack(spacing: SageSpacing.gutterMD) {
+            Circle()
+                .fill(SageColors.surfaceContainerLow)
+                .overlay(
+                    Circle().strokeBorder(SageColors.outlineVariant, lineWidth: SageBorder.hairline)
+                )
+                .frame(width: 48, height: 48)
+                .overlay {
+                    Image(systemName: hasQuery ? "magnifyingglass" : "square.grid.2x2")
+                        .font(.system(size: 19, weight: .medium))
+                        .foregroundStyle(hasQuery ? SageColors.onSurfaceVariant : SageColors.primary)
+                }
 
-            Text(
-                hasQuery
-                    ? L10n.Board.emptySearchDescription(language: language)
-                    : L10n.HighlightList.emptyDescription(language: language)
-            )
-            .font(.callout)
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: 340)
+            VStack(spacing: SageSpacing.gutterXS) {
+                Text(
+                    hasQuery
+                        ? L10n.HighlightList.emptySearchTitle(language: language)
+                        : L10n.Board.emptyTitle(language: language)
+                )
+                .sageText(.titleMd, color: SageColors.onSurface)
 
-            HStack(spacing: 10) {
+                Text(
+                    hasQuery
+                        ? L10n.Board.emptySearchDescription(language: language)
+                        : L10n.HighlightList.emptyDescription(language: language)
+                )
+                .sageText(.bodySm, color: SageColors.onSurfaceVariant)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 340)
+            }
+
+            HStack(spacing: SageSpacing.gutterSM) {
                 if hasQuery {
                     Button(L10n.HighlightList.clearSearchButton(language: language)) {
                         vm.searchQuery = ""
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(SageSecondaryButtonStyle(compact: true))
                 }
 
                 Button(L10n.Board.returnToListButton(language: language)) {
                     vm.toggleBoardMode()
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                .buttonStyle(SagePrimaryButtonStyle(compact: true))
             }
+            .padding(.top, SageSpacing.gutterXS)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(32)
+        .padding(SageSpacing.section)
     }
 }
 
-private struct BoardCardView: View {
+internal struct BoardCardView: View {
     let detail: HighlightDetail
-    let showSourceBadge: Bool
     let isDropTargeted: Bool
+
     @Environment(\.appLanguage) private var language
+    @State private var isHovered: Bool = false
 
     private var trimmedNote: String {
         detail.highlight.note.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private var borderColor: Color {
+        if isDropTargeted || isHovered {
+            return SageColors.primary
+        }
+        return SageColors.outlineVariant
+    }
+
+    private var borderStyle: StrokeStyle {
+        StrokeStyle(
+            lineWidth: isDropTargeted ? SageBorder.dropTarget : SageBorder.hairline,
+            dash: isDropTargeted ? [6, 4] : []
+        )
+    }
+
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            RoundedRectangle(cornerRadius: 2, style: .continuous)
-                .fill(Color.justHighlightsAmber)
-                .frame(width: 3.5)
-                .padding(.vertical, 2)
+        let shape = RoundedRectangle(cornerRadius: SageRadius.md, style: .continuous)
 
-            VStack(alignment: .leading, spacing: 8) {
-                Text(detail.highlight.quote)
-                    .font(.system(size: 13))
-                    .foregroundStyle(.primary)
-                    .lineSpacing(3)
-                    .lineLimit(6)
-                    .multilineTextAlignment(.leading)
+        VStack(alignment: .leading, spacing: SageSpacing.gutterMD) {
+            HStack(spacing: SageSpacing.gutterSM) {
+                HStack(spacing: SageSpacing.gutterXS) {
+                    Image(systemName: detail.source.kind.sidebarSymbolName)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(isDropTargeted ? SageColors.primary : SageColors.onSurfaceVariant)
+                        .fixedSize()
 
-                if !trimmedNote.isEmpty {
-                    Text(trimmedNote)
-                        .font(.system(size: 11.5))
-                        .italic()
-                        .foregroundStyle(.secondary)
+                    Text(detail.source.title)
+                        .sageText(
+                            .labelMd,
+                            color: isDropTargeted ? SageColors.primary : SageColors.onSurfaceVariant
+                        )
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-                Spacer(minLength: 0)
+                if isDropTargeted {
+                    HStack(spacing: SageSpacing.gutterXS) {
+                        Image(systemName: "arrow.triangle.merge")
+                            .font(.system(size: 10, weight: .semibold))
 
-                if !detail.tags.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 5) {
+                        Text(L10n.Board.dropToMergeBadge(language: language))
+                            .sageText(.labelSm, color: SageColors.onPrimary)
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(SageColors.onPrimary)
+                    .padding(.horizontal, SageSpacing.gutterSM)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(SageColors.primary))
+                    .fixedSize()
+                } else {
+                    Image(systemName: "line.3.horizontal")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(SageColors.onSurfaceVariant.opacity(0.7))
+                        .fixedSize()
+                }
+            }
+            .frame(height: 24)
+
+            Text(detail.highlight.quote)
+                .sageText(.quoteMd, color: SageColors.onSurface)
+                .lineLimit(5)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if !trimmedNote.isEmpty {
+                Text(trimmedNote)
+                    .sageText(.bodySm, color: SageColors.onSurfaceVariant, italic: true)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .multilineTextAlignment(.leading)
+            }
+
+            Spacer(minLength: 0)
+
+            VStack(alignment: .leading, spacing: SageSpacing.gutterSM) {
+                Rectangle()
+                    .fill(SageColors.outlineVariant)
+                    .frame(height: SageBorder.hairline)
+
+                HStack(alignment: .center, spacing: SageSpacing.gutterSM) {
+                    if !detail.tags.isEmpty {
+                        SageFlowLayout(
+                            horizontalSpacing: SageSpacing.gutterXS,
+                            verticalSpacing: SageSpacing.gutterXS
+                        ) {
                             ForEach(detail.tags) { tag in
-                                Text("#\(tag.name)")
-                                    .font(.system(size: 10.5, weight: .medium))
-                                    .foregroundStyle(Color.justHighlightsAmber)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2)
-                                    .background(
-                                        Color.justHighlightsAmber.opacity(0.12),
-                                        in: Capsule()
-                                    )
+                                SageTagChip(name: tag.name)
                             }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        Spacer(minLength: 0)
                     }
-                }
-
-                HStack(spacing: 6) {
-                    if showSourceBadge {
-                        HStack(spacing: 4) {
-                            Image(systemName: detail.source.kind.sidebarSymbolName)
-                                .font(.system(size: 10))
-                                .foregroundStyle(.tertiary)
-
-                            Text(detail.source.title)
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                        }
-                    }
-
-                    Spacer(minLength: 6)
 
                     Text(Self.formatTimestamp(detail.highlight.createdAt))
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.tertiary)
+                        .sageText(.monoSm, color: SageColors.onSurfaceVariant, tabularNums: true)
+                        .lineLimit(1)
+                        .fixedSize()
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, minHeight: 148, maxHeight: .infinity, alignment: .topLeading)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(
-                    isDropTargeted
-                        ? Color.justHighlightsAmber.opacity(0.10)
-                        : Color(nsColor: .controlBackgroundColor)
-                )
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(
-                    isDropTargeted
-                        ? Color.justHighlightsAmber
-                        : Color.primary.opacity(0.08),
-                    lineWidth: isDropTargeted ? 2 : 1
-                )
-        )
-        .overlay(alignment: .topTrailing) {
-            if isDropTargeted {
-                Label(L10n.Board.dropToMergeBadge(language: language), systemImage: "arrow.triangle.merge")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(Color.justHighlightsAmber, in: Capsule())
-                    .shadow(color: .black.opacity(0.16), radius: 4, y: 1)
-                    .padding(8)
-                    .transition(.scale(scale: 0.92).combined(with: .opacity))
+        .padding(SageSpacing.gutterLG)
+        .frame(maxWidth: .infinity, minHeight: 168, maxHeight: .infinity, alignment: .topLeading)
+        .background(shape.fill(SageColors.surfaceContainerLowest))
+        .overlay(shape.strokeBorder(borderColor, style: borderStyle))
+        .contentShape(shape)
+        .onHover { hovering in
+            withAnimation(SageMotion.stateChange) {
+                isHovered = hovering
             }
         }
-        .animation(.easeInOut(duration: 0.14), value: isDropTargeted)
-        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .animation(SageMotion.stateChange, value: isDropTargeted)
     }
 
     private static let dateFormatter: DateFormatter = {
