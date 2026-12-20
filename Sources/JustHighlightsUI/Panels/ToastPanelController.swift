@@ -1,9 +1,11 @@
 import AppKit
 import AppLocalization
+import CaptureEngine
 import CoreModel
+import KeyboardShortcuts
 import SwiftUI
 
-private final class NonActivatingToastPanel: NSPanel {
+internal final class NonActivatingToastPanel: NSPanel {
     init(contentRect: NSRect) {
         super.init(
             contentRect: contentRect,
@@ -26,7 +28,7 @@ private final class NonActivatingToastPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+internal final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
         true
     }
@@ -37,8 +39,9 @@ public final class ToastPanelController {
     public static let autoDismissDuration: TimeInterval = 2.5
     public static let exportNoticeAutoDismissDuration: TimeInterval = 3.5
 
-    private static let panelWidth: CGFloat = 344
+    internal static let panelWidth: CGFloat = 380
     private static let screenMargin: CGFloat = 16
+    private static let fallbackCaptureShortcut = "⌥⇧H"
 
     internal private(set) var activeAutoDismissDuration: TimeInterval = ToastPanelController.autoDismissDuration
     internal private(set) var lastNotice: (message: String, isError: Bool)?
@@ -52,6 +55,27 @@ public final class ToastPanelController {
     private var activeUndoAction: (() -> Void)?
 
     public init() {}
+
+    internal static func resolvedCaptureShortcutDisplay(
+        shortcut: KeyboardShortcuts.Shortcut? = KeyboardShortcuts.getShortcut(for: .captureSilent)
+    ) -> String {
+        guard let shortcut else {
+            return fallbackCaptureShortcut
+        }
+        let text = shortcut.description.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? fallbackCaptureShortcut : text
+    }
+
+    internal static func sourceIconName(for kind: SourceKind) -> String {
+        switch kind {
+        case .web:
+            return "globe"
+        case .pdf:
+            return "doc.richtext"
+        case .app:
+            return "app.dashed"
+        }
+    }
 
     public func showSaved(
         _ detail: HighlightDetail,
@@ -70,6 +94,8 @@ public final class ToastPanelController {
         let content = ToastSavedView(
             quote: Self.collapsedPreview(detail.highlight.quote),
             sourceTitle: detail.source.title,
+            sourceKind: detail.source.kind,
+            shortcutText: Self.resolvedCaptureShortcutDisplay(),
             onOpen: { [weak self] in
                 self?.performOpenAction()
             },
@@ -250,31 +276,32 @@ private struct ToastCardButtonStyle: ButtonStyle {
     let isHovered: Bool
 
     func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: SageRadius.lg, style: .continuous)
+
         configuration.label
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(
-                .regularMaterial,
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .background(shape.fill(SageColors.surface))
+            .overlay(
+                shape.fill(SageColors.onSurface.opacity(configuration.isPressed ? 0.04 : 0))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.primary.opacity(configuration.isPressed ? 0.06 : 0))
+                shape.strokeBorder(
+                    isHovered ? SageColors.primary : SageColors.outlineVariant,
+                    lineWidth: SageBorder.hairline
+                )
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(
-                        Color.primary.opacity(isHovered ? 0.24 : 0.12),
-                        lineWidth: 1
-                    )
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(shape)
             .opacity(configuration.isPressed ? 0.96 : 1)
+            .animation(SageMotion.stateChange, value: isHovered)
+            .animation(SageMotion.stateChange, value: configuration.isPressed)
     }
 }
 
-private struct ToastSavedView: View {
+internal struct ToastSavedView: View {
     let quote: String
     let sourceTitle: String
+    let sourceKind: SourceKind
+    let shortcutText: String
     let onOpen: () -> Void
     let onAnnotate: () -> Void
     let onUndo: () -> Void
@@ -291,59 +318,108 @@ private struct ToastSavedView: View {
             .buttonStyle(ToastCardButtonStyle(isHovered: isHovered))
             .help(L10n.Toast.openHighlightHelp(language: language))
 
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .top, spacing: 10) {
-                    RoundedRectangle(cornerRadius: 2)
-                        .fill(Color.orange)
-                        .frame(width: 3)
+            VStack(alignment: .leading, spacing: SageSpacing.gutterMD) {
+                headerRow
+                    .allowsHitTesting(false)
 
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(quote)
-                            .font(.system(size: 13))
-                            .foregroundStyle(.primary)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
+                bodyContent
+                    .fixedSize(horizontal: false, vertical: true)
+                    .allowsHitTesting(false)
 
-                        Text(sourceTitle)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                .allowsHitTesting(false)
-
-                HStack(spacing: 8) {
-                    Spacer()
-
-                    Button(L10n.Toast.undoButton(language: language), action: onUndo)
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-
-                    Button(L10n.Toast.addNoteButton(language: language), action: onAnnotate)
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                }
+                footerRow
             }
-            .padding(12)
-            .frame(width: 344, alignment: .leading)
+            .padding(SageSpacing.gutterLG)
+            .frame(width: ToastPanelController.panelWidth, alignment: .leading)
         }
-        .frame(width: 344)
+        .frame(width: ToastPanelController.panelWidth)
         .onHover { hovering in
             isHovered = hovering
             onHoverChanged(hovering)
         }
     }
+
+    private var headerRow: some View {
+        HStack(spacing: SageSpacing.gutterSM) {
+            RoundedRectangle(cornerRadius: SageRadius.defaultRadius, style: .continuous)
+                .fill(SageColors.primary)
+                .frame(width: 24, height: 24)
+                .overlay {
+                    Image(systemName: "highlighter")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(SageColors.onPrimary)
+                }
+
+            Text(L10n.Toast.savedTitle(language: language))
+                .sageText(.titleMd, color: SageColors.onSurface)
+                .lineLimit(1)
+
+            Spacer(minLength: SageSpacing.gutterSM)
+
+            SageShortcutBadge(shortcutText)
+        }
+    }
+
+    private var bodyContent: some View {
+        VStack(alignment: .leading, spacing: SageSpacing.gutterXS) {
+            Text(quote)
+                .sageText(.quoteMd, color: SageColors.onSurface)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+
+            HStack(spacing: SageSpacing.gutterXS) {
+                Image(systemName: ToastPanelController.sourceIconName(for: sourceKind))
+                    .font(.system(size: 13))
+                    .foregroundStyle(SageColors.onSurfaceVariant)
+
+                Text(sourceTitle)
+                    .sageText(.labelSm, color: SageColors.onSurfaceVariant)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+        }
+    }
+
+    private var footerRow: some View {
+        VStack(spacing: 0) {
+            Rectangle()
+                .fill(SageColors.outlineVariant)
+                .frame(height: SageBorder.hairline)
+                .allowsHitTesting(false)
+
+            HStack(spacing: SageSpacing.gutterSM) {
+                Spacer(minLength: 0)
+
+                Button(action: onUndo) {
+                    HStack(spacing: SageSpacing.gutterXS) {
+                        Image(systemName: "arrow.uturn.backward")
+                            .font(.system(size: 12, weight: .medium))
+                        Text(L10n.Toast.undoButton(language: language))
+                    }
+                }
+                .buttonStyle(SageSecondaryButtonStyle(compact: true))
+
+                Button(action: onAnnotate) {
+                    HStack(spacing: SageSpacing.gutterXS) {
+                        Image(systemName: "square.and.pencil")
+                            .font(.system(size: 12, weight: .medium))
+                        Text(L10n.Toast.addNoteButton(language: language))
+                    }
+                }
+                .buttonStyle(SagePrimaryButtonStyle(compact: true))
+            }
+            .padding(.top, SageSpacing.gutterSM)
+        }
+    }
 }
 
-private struct ToastNoticeView: View {
+internal struct ToastNoticeView: View {
     let message: String
     let subtitle: String?
     let isError: Bool
     let onTap: (() -> Void)?
     let onHoverChanged: (Bool) -> Void
 
+    @Environment(\.appLanguage) private var language
     @State private var isHovered = false
 
     private var nonEmptySubtitle: String? {
@@ -360,52 +436,69 @@ private struct ToastNoticeView: View {
                 .buttonStyle(ToastCardButtonStyle(isHovered: isHovered))
                 .help(nonEmptySubtitle ?? message)
 
-                contentRow
-                    .fixedSize(horizontal: false, vertical: true)
-                    .allowsHitTesting(false)
+                HStack(spacing: SageSpacing.gutterMD) {
+                    leadingAndMessageContent
+                        .allowsHitTesting(false)
+
+                    Button(action: onTap) {
+                        HStack(spacing: SageSpacing.gutterXS) {
+                            Image(systemName: "folder")
+                                .font(.system(size: 12, weight: .medium))
+                            Text(L10n.Toast.noticeReveal(language: language))
+                        }
+                    }
+                    .buttonStyle(SageSecondaryButtonStyle(compact: true))
+                    .fixedSize()
+                }
+                .padding(.horizontal, SageSpacing.gutterLG)
+                .padding(.vertical, SageSpacing.gutterMD)
+                .frame(width: ToastPanelController.panelWidth, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(width: 344)
+            .frame(width: ToastPanelController.panelWidth)
             .onHover { hovering in
                 isHovered = hovering
                 onHoverChanged(hovering)
             }
         } else {
-            contentRow
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
-                )
+            let shape = RoundedRectangle(cornerRadius: SageRadius.lg, style: .continuous)
+
+            leadingAndMessageContent
+                .padding(.horizontal, SageSpacing.gutterLG)
+                .padding(.vertical, SageSpacing.gutterMD)
+                .frame(width: ToastPanelController.panelWidth, alignment: .leading)
+                .background(shape.fill(SageColors.surface))
+                .overlay(shape.strokeBorder(SageColors.outlineVariant, lineWidth: SageBorder.hairline))
                 .onHover(perform: onHoverChanged)
         }
     }
 
-    private var contentRow: some View {
-        HStack(spacing: 10) {
-            Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                .font(.system(size: 15))
-                .foregroundStyle(isError ? Color.orange : Color.accentColor)
+    private var leadingAndMessageContent: some View {
+        HStack(spacing: SageSpacing.gutterSM) {
+            Circle()
+                .fill(isError ? SageColors.errorContainer : SageColors.surfaceVariant)
+                .frame(width: 24, height: 24)
+                .overlay {
+                    Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                        .font(.system(size: isError ? 12 : 13, weight: .semibold))
+                        .foregroundStyle(isError ? SageColors.onErrorContainer : SageColors.primary)
+                }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(message)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.primary)
+                    .sageText(.labelLg, color: SageColors.onSurface)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
 
                 if let subtitle = nonEmptySubtitle {
                     Text(subtitle)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .sageText(.monoSm, color: SageColors.onSurfaceVariant)
                         .lineLimit(1)
-                        .truncationMode(.tail)
+                        .truncationMode(.middle)
                 }
             }
 
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .frame(width: 344, alignment: .leading)
     }
 }
