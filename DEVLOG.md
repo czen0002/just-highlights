@@ -570,7 +570,7 @@
 
 ---
 
-## v1.11.x 修复记录（2026-12-21）
+## v1.11.2 修复与图标接入记录（2026-12-21）
 
 ### 修复：解决中文摘录在 Newsreader 摘录容器中首行顶部被裁切（`baa6dcd`）
 
@@ -589,3 +589,25 @@
   * 按项目轻量 Bug 修复规范在独立 worktree（`.worktrees/fix-cjk-quote-top-clipping`，分支 `fix/cjk-quote-top-clipping`）完成 TDD Implementer + 独立 Reviewer 闭环审查（`APPROVED`，0 Critical / 0 Important / 0 Minor），经真机实测确认后快进合入 `main` 并清理临时 worktree 与分支。
   * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**287 / 287 全部通过**（`CoreModelTests` 18、`StorageTests` 48、`CaptureEngineTests` 33、`CaptureCoordinatorTests` 31、`JustHighlightsUITests` 149、`AppLocalizationTests` 8），零项目 Swift 编译警告。
   * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`，并通过 `codesign --verify --deep --strict`。
+
+
+### 变更：接入 macOS 品牌应用图标 `AppIcon.icns`（`42e5b22`、`27405b9`、`fbc0350`、`5906ebe`、`2a70c6a`）
+
+* **设计规格与计划**：
+  * `docs/superpowers/specs/2026-12-21-macos-app-icon-design.md`、`docs/superpowers/plans/2026-12-21-macos-app-icon.md`
+  * 采用单一明亮版满幅 `1024 × 1024` 原稿，零 Xcode / 零第三方依赖、纯 Command Line Tools 预生成提交方案，统一覆盖 Finder、Dock、Spotlight、`Cmd+Tab` 与关于窗口（菜单栏继续保持单色模板 SF Symbol `highlighter`，应用内现有 UI 不变）。
+* **核心实现**：
+  * **Task 1 — 源素材、CLT 生成脚本与预生成 `AppIcon.icns`（`fbc0350`）**：
+    * 入库 `AppSupport/AppIconSource.png`（`1024 × 1024` 满幅明亮版 PNG）并编写零外部依赖脚本 `scripts/generate-app-icon.sh`（基于 macOS 原生 Swift `CoreGraphics`/`QuartzCore`/`ImageIO` + `/usr/bin/iconutil`），按 Apple macOS HIG 网格渲染 `1024 × 1024` sRGB 透明底画布（`824 × 824` 居中连续圆角超椭圆、`100 px` 安全边距、`185 px` 连续圆角半径、向下投影）并下采样生成全部 10 档 `.iconset` 分辨率，产出 `AppSupport/AppIcon.icns`（`590,007` 字节，含全部 10 档 Apple 标准块与 `info` 元数据块）。
+    * 新增 `Tests/AppLocalizationTests/AppIconPackagingTests.swift`（4 项测试），覆盖源图规格、`.icns` 透明边距、含空格路径、向下投影方向及异常输入/非法参数拦截。
+  * **Task 2 — `Info.plist` 与 `bundle-app.sh` 接入（`5906ebe`）**：
+    * `AppSupport/Info.plist` 新增 `CFBundleIconFile = AppIcon`。
+    * `scripts/bundle-app.sh` 新增构建前 `AppSupport/AppIcon.icns` 存在校验、组装阶段复制至 `Contents/Resources/AppIcon.icns`，以及 `codesign` 前的产物校验。
+    * `AppIconPackagingTests.swift` 补齐 `Info.plist` 声明与 `bundle-app.sh` 复制/校验顺序断言（共 6 项测试）。
+  * **全局审查 Minor 打磨（`2a70c6a`）**：
+    * `scripts/generate-app-icon.sh` 改为先将 `.icns` 输出到临时目录 `${TMP_DIR}/AppIcon.icns`，打包成功后再创建目标父目录并原子移动至目标路径；在 `iconutil` 触发沙盒回退时向 stderr 输出明确警告。
+  * **版本升级**：`AppSupport/Info.plist` 版本号升级至 `1.11.2`（`CFBundleVersion` 升至 `21`）。
+* **审查与验证状态**：
+  * 按项目规范在独立 worktree（`.worktrees/macos-app-icon`，分支 `feat/macos-app-icon`）串行完成 Task 1 → Task 2 双独立 Subagent（Implementer + Task Reviewer）闭环审查；随后经全新独立 **Final Global Reviewer** 端到端像素与二进制核验（`Ready to merge: Yes`，0 Critical / 0 Important），修复 2 项 Minor 并经定向复核 `Approved` 后快进合入 `main` 并清理临时 worktree 与分支。
+  * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**293 / 293 全部通过**（`CoreModelTests` 18、`StorageTests` 48、`CaptureEngineTests` 33、`CaptureCoordinatorTests` 31、`JustHighlightsUITests` 149、`AppLocalizationTests` 14），零项目 Swift 编译警告。
+  * `plutil -lint AppSupport/Info.plist` 通过；`./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.11.2` build `21`），确认 `CFBundleIconFile = AppIcon`、`Contents/Resources/AppIcon.icns` 与源产物逐字节一致，并通过 `codesign --verify --deep --strict`。
