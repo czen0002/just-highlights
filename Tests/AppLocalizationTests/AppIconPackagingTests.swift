@@ -295,4 +295,52 @@ struct AppIconPackagingTests {
             )
         }
     }
+
+    @Test("AppSupport/Info.plist declares CFBundleIconFile as AppIcon")
+    func infoPlistDeclaresAppIconFile() throws {
+        let infoPlistURL = Self.repositoryRoot
+            .appendingPathComponent("AppSupport", isDirectory: true)
+            .appendingPathComponent("Info.plist", isDirectory: false)
+        let data = try Data(contentsOf: infoPlistURL)
+        let plistObject = try PropertyListSerialization.propertyList(
+            from: data,
+            options: [],
+            format: nil
+        )
+        let plist = try #require(plistObject as? [String: Any])
+
+        #expect(plist["CFBundleIconFile"] as? String == "AppIcon")
+    }
+
+    @Test("scripts/bundle-app.sh copies and validates AppIcon.icns before signing")
+    func bundleScriptCopiesAndValidatesAppIconICNS() throws {
+        let scriptURL = Self.repositoryRoot
+            .appendingPathComponent("scripts", isDirectory: true)
+            .appendingPathComponent("bundle-app.sh", isDirectory: false)
+        let contents = try String(contentsOf: scriptURL, encoding: .utf8)
+
+        let sourceReference = "AppSupport/AppIcon.icns"
+        let copyStatement = #"cp "${APP_ICON_FILE}" "${RESOURCES_DIR}/AppIcon.icns""#
+        let verifyStatement = #"if [[ ! -f "${RESOURCES_DIR}/AppIcon.icns" ]]; then"#
+        let codesignCommand = "codesign --force --deep --sign"
+
+        #expect(contents.contains(sourceReference))
+        #expect(contents.contains(#"if [[ ! -f "${APP_ICON_FILE}" ]]; then"#))
+
+        let copyRange = try #require(
+            contents.range(of: copyStatement),
+            "Expected bundle-app.sh to copy APP_ICON_FILE to ${RESOURCES_DIR}/AppIcon.icns"
+        )
+        let verifyRange = try #require(
+            contents.range(of: verifyStatement),
+            "Expected bundle-app.sh to verify ${RESOURCES_DIR}/AppIcon.icns before signing"
+        )
+        let codesignRange = try #require(
+            contents.range(of: codesignCommand),
+            "Expected bundle-app.sh to invoke codesign"
+        )
+
+        #expect(copyRange.lowerBound < verifyRange.lowerBound)
+        #expect(verifyRange.lowerBound < codesignRange.lowerBound)
+    }
 }

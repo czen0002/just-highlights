@@ -14,6 +14,7 @@ MACOS_DIR="${CONTENTS_DIR}/MacOS"
 RESOURCES_DIR="${CONTENTS_DIR}/Resources"
 INFO_PLIST="${ROOT_DIR}/AppSupport/Info.plist"
 LOCALIZATIONS_DIR="${ROOT_DIR}/AppSupport/Localizations"
+APP_ICON_FILE="${ROOT_DIR}/AppSupport/AppIcon.icns"
 
 PRINT_PLATFORM_VERSION=0
 for arg in "$@"; do
@@ -82,6 +83,11 @@ if [[ ! -d "${LOCALIZATIONS_DIR}" ]]; then
     exit 1
 fi
 
+if [[ ! -f "${APP_ICON_FILE}" ]]; then
+    echo "Error: AppIcon.icns not found at ${APP_ICON_FILE}" >&2
+    exit 1
+fi
+
 # Allow callers to pass extra SwiftPM flags (e.g. sandbox/offline cache flags) via SWIFT_BUILD_ARGS.
 SWIFT_ARGS=(-c "${BUILD_CONFIG}")
 if [[ -n "${SDK_VERSION}" ]]; then
@@ -117,6 +123,7 @@ mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
 
 cp "${EXECUTABLE_PATH}" "${MACOS_DIR}/${EXECUTABLE_NAME}"
 cp "${INFO_PLIST}" "${CONTENTS_DIR}/Info.plist"
+cp "${APP_ICON_FILE}" "${RESOURCES_DIR}/AppIcon.icns"
 
 if [[ -n "${SDK_VERSION}" ]]; then
     EMBEDDED_BUILD_VERSION="$(
@@ -152,7 +159,7 @@ for lproj in "${LPROJ_DIRS[@]}"; do
     cp -R "${lproj}" "${RESOURCES_DIR}/"
 done
 
-# Verify required localization and UI font assets were bundled before signing.
+# Verify required localization, UI font, and app icon assets were bundled before signing.
 if [[ ! -d "${RESOURCES_DIR}/JustHighlights_AppLocalization.bundle" ]]; then
     echo "Error: required SwiftPM resource bundle missing at ${RESOURCES_DIR}/JustHighlights_AppLocalization.bundle" >&2
     exit 1
@@ -181,6 +188,10 @@ for locale in en zh-Hans zh-Hant; do
         exit 1
     fi
 done
+if [[ ! -f "${RESOURCES_DIR}/AppIcon.icns" ]]; then
+    echo "Error: required AppIcon.icns missing at ${RESOURCES_DIR}/AppIcon.icns" >&2
+    exit 1
+fi
 
 echo "==> Signing ${APP_BUNDLE} with identity '${CODESIGN_IDENTITY}'..."
 codesign --force --deep --sign "${CODESIGN_IDENTITY}" "${APP_BUNDLE}"
