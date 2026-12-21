@@ -313,18 +313,21 @@ else
     /usr/bin/swift "${RENDER_SCRIPT}" "${INPUT_PATH}" "${ICONSET_DIR}"
 fi
 
-OUTPUT_DIR="$(dirname "${OUTPUT_PATH}")"
-mkdir -p "${OUTPUT_DIR}"
-
+STAGED_OUTPUT="${TMP_DIR}/AppIcon.icns"
 ICONUTIL_ERR="${TMP_DIR}/iconutil.stderr"
-if ! /usr/bin/iconutil -c icns "${ICONSET_DIR}" -o "${OUTPUT_PATH}" 2>"${ICONUTIL_ERR}"; then
+if ! /usr/bin/iconutil -c icns "${ICONSET_DIR}" -o "${STAGED_OUTPUT}" 2>"${ICONUTIL_ERR}"; then
     # In LaunchServices-restricted sandboxes, iconutil cannot resolve the com.apple.iconset UTI
     # and reports "Invalid Iconset." even for a complete 10-file iconset. Fall back to packing
     # the same rendered PNGs directly into a standard Apple ICNS container.
     if grep -q "Invalid Iconset\." "${ICONUTIL_ERR}"; then
-        /usr/bin/swift "${RENDER_SCRIPT}" --pack-icns "${ICONSET_DIR}" "${OUTPUT_PATH}"
+        echo "Warning: iconutil failed with 'Invalid Iconset.'; falling back to built-in ICNS packer." >&2
+        /usr/bin/swift "${RENDER_SCRIPT}" --pack-icns "${ICONSET_DIR}" "${STAGED_OUTPUT}"
     else
         cat "${ICONUTIL_ERR}" >&2
         exit 1
     fi
 fi
+
+OUTPUT_DIR="$(dirname "${OUTPUT_PATH}")"
+mkdir -p "${OUTPUT_DIR}"
+mv -f "${STAGED_OUTPUT}" "${OUTPUT_PATH}"
