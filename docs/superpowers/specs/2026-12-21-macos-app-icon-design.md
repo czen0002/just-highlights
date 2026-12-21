@@ -75,7 +75,7 @@
    - `icon_512x512@2x.png`（`1024 × 1024`）
 
 #### CLT 环境兼容性
-- 与 `scripts/bundle-app.sh` 保持一致：当 `SDKROOT` 未设置且 `xcode-select -p` 为 `/Library/Developer/CommandLineTools` 时，自动探测已安装的 CLT `MacOSX*.sdk`（优先 `MacOSX26.5.sdk`，否则回退 `xcrun --show-sdk-path`），避免纯 CLT 环境下 `swift` 解释执行脚本找不到系统框架。
+- 当 `SDKROOT` 未设置时，通过 `xcrun --show-sdk-path` 解析与当前 Swift 工具链匹配的 macOS SDK（避免硬编码旧版 SDK 导致 Swift 编译器版本不匹配）。
 
 ### 3.3 `Info.plist` 与打包脚本接入
 
