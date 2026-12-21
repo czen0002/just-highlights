@@ -131,6 +131,7 @@ public struct QuickEditHighlightSheet: View {
     private var quoteSection: some View {
         let shape = RoundedRectangle(cornerRadius: SageRadius.md, style: .continuous)
         let isFocused = focusedField == .quote
+        let verticalInset = SageTextStyle.quoteMd.cjkTopOverflowInset
 
         return VStack(alignment: .leading, spacing: SageSpacing.gutterSM) {
             SageSectionHeader(L10n.Inspector.quoteTitle(language: language))
@@ -141,8 +142,10 @@ public struct QuickEditHighlightSheet: View {
                 .lineSpacing(SageTextStyle.quoteMd.lineSpacing)
                 .scrollContentBackground(.hidden)
                 .focused($focusedField, equals: .quote)
-                .frame(minHeight: 108, maxHeight: 164)
-                .padding(SageSpacing.gutterLG)
+                .frame(minHeight: 108 + verticalInset * 2, maxHeight: 164 + verticalInset * 2)
+                .sageTextEditorVerticalInset(verticalInset)
+                .padding(.horizontal, SageSpacing.gutterLG)
+                .padding(.vertical, max(0, SageSpacing.gutterLG - verticalInset))
                 .background(shape.fill(SageColors.surfaceContainerLowest))
                 .overlay(
                     shape.strokeBorder(

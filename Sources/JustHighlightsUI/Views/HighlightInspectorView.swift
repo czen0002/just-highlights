@@ -325,6 +325,7 @@ public struct HighlightInspectorView: View {
     private func quoteSection(for detail: HighlightDetail) -> some View {
         let shape = RoundedRectangle(cornerRadius: SageRadius.md, style: .continuous)
         let isFocused = focusedField == .quote
+        let verticalInset = SageTextStyle.quoteLg.cjkTopOverflowInset
 
         return VStack(alignment: .leading, spacing: SageSpacing.gutterSM) {
             HStack(spacing: SageSpacing.gutterSM) {
@@ -344,9 +345,10 @@ public struct HighlightInspectorView: View {
                 .lineSpacing(SageTextStyle.quoteLg.lineSpacing)
                 .scrollContentBackground(.hidden)
                 .focused($focusedField, equals: .quote)
-                .frame(minHeight: 96, maxHeight: 240)
+                .frame(minHeight: 96 + verticalInset * 2, maxHeight: 240 + verticalInset * 2)
+                .sageTextEditorVerticalInset(verticalInset)
                 .padding(.horizontal, 20)
-                .padding(.vertical, 18)
+                .padding(.vertical, max(0, 18 - verticalInset))
                 .background(shape.fill(SageColors.surfaceContainerLowest))
                 .overlay(
                     shape.strokeBorder(

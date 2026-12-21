@@ -475,7 +475,10 @@ private struct SelectableSampleTextView: NSViewRepresentable {
         textView.font = SageTypography.nsFont(for: .quoteMd)
         textView.textColor = SageNSColors.onSurface
         textView.string = text
-        textView.textContainerInset = NSSize(width: 2, height: 2)
+        textView.textContainerInset = NSSize(
+            width: 2,
+            height: SageTextStyle.quoteMd.cjkTopOverflowInset
+        )
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
@@ -493,6 +496,13 @@ private struct SelectableSampleTextView: NSViewRepresentable {
         }
         if textView.textColor != SageNSColors.onSurface {
             textView.textColor = SageNSColors.onSurface
+        }
+        let targetInset = NSSize(
+            width: 2,
+            height: SageTextStyle.quoteMd.cjkTopOverflowInset
+        )
+        if textView.textContainerInset != targetInset {
+            textView.textContainerInset = targetInset
         }
         if textView.string != text {
             textView.string = text

@@ -123,6 +123,20 @@ public enum SageTextStyle: CaseIterable, Sendable {
         max(0, lineHeight - naturalLineHeight)
     }
 
+    /// Vertical top breathing room needed inside clipped/scrollable containers when
+    /// CoreText's CJK fallback font has a taller ascender than the primary font
+    /// (e.g. PingFang SC fallback alongside Newsreader), preventing first-line top clipping.
+    public var cjkTopOverflowInset: CGFloat {
+        let primaryFont = SageTypography.nsFont(for: self)
+        let fallbackFont = CTFontCreateForString(
+            primaryFont as CTFont,
+            "汉" as CFString,
+            CFRange(location: 0, length: 1)
+        ) as NSFont
+        let overflow = max(0, fallbackFont.ascender - primaryFont.ascender)
+        return overflow > 0 ? ceil(overflow) + 1 : 0
+    }
+
     public var tracking: CGFloat {
         switch self {
         case .headlineLg: return -0.4

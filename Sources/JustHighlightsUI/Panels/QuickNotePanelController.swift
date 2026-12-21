@@ -813,6 +813,7 @@ internal struct QuickNoteContentView: View {
                             .multilineTextAlignment(.leading)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, SageTextStyle.quoteMd.cjkTopOverflowInset)
                     }
                     .frame(height: Self.expandedQuoteMaxHeight)
                 }

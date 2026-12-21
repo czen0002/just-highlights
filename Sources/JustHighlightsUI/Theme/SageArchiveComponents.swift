@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 // MARK: - Button Styles
@@ -749,5 +750,180 @@ public struct SageFlowLayout: Layout {
             rows.append(currentRow)
         }
         return rows
+    }
+}
+
+// MARK: - TextEditor Vertical Inset
+
+@MainActor
+internal enum SageTextEditorInsetHelper {
+    static let frameMatchTolerance: CGFloat = 2.0
+
+    /// Locates the specific `NSTextView` backing the SwiftUI `TextEditor` whose enclosing
+    /// `NSScrollView` matches `anchorView`'s window-space frame, avoiding accidental mutation
+    /// of sibling `TextEditor`s in the same view hierarchy.
+    static func locateMatchingTextView(for anchorView: NSView) -> NSTextView? {
+        guard anchorView.window != nil else { return nil }
+        let anchorRect = anchorView.convert(anchorView.bounds, to: nil)
+        guard anchorRect.width > 1, anchorRect.height > 1 else { return nil }
+
+        var current: NSView? = anchorView.superview
+        while let container = current {
+            if let matched = firstMatchingTextView(in: container, matching: anchorRect) {
+                return matched
+            }
+            current = container.superview
+        }
+        return nil
+    }
+
+    private static func firstMatchingTextView(
+        in root: NSView,
+        matching targetWindowRect: NSRect
+    ) -> NSTextView? {
+        if let scrollView = root as? NSScrollView,
+           let textView = scrollView.documentView as? NSTextView {
+            let scrollRect = scrollView.convert(scrollView.bounds, to: nil)
+            if rectsMatch(scrollRect, targetWindowRect, tolerance: frameMatchTolerance) {
+                return textView
+            }
+        }
+        for subview in root.subviews {
+            if let matched = firstMatchingTextView(in: subview, matching: targetWindowRect) {
+                return matched
+            }
+        }
+        return nil
+    }
+
+    private static func rectsMatch(_ lhs: NSRect, _ rhs: NSRect, tolerance: CGFloat) -> Bool {
+        abs(lhs.minX - rhs.minX) <= tolerance
+            && abs(lhs.minY - rhs.minY) <= tolerance
+            && abs(lhs.width - rhs.width) <= tolerance
+            && abs(lhs.height - rhs.height) <= tolerance
+    }
+}
+
+private struct SageTextEditorVerticalInsetAnchor: NSViewRepresentable {
+    let verticalInset: CGFloat
+
+    final class AnchorView: NSView {
+        var onWindowAttached: ((NSView) -> Void)?
+        var onLayoutPass: ((NSView) -> Void)?
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            nil
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil else { return }
+            onWindowAttached?(self)
+        }
+
+        override func layout() {
+            super.layout()
+            guard window != nil else { return }
+            onLayoutPass?(self)
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(verticalInset: max(0, verticalInset))
+    }
+
+    func makeNSView(context: Context) -> AnchorView {
+        let view = AnchorView(frame: .zero)
+        let coordinator = context.coordinator
+        view.onWindowAttached = { [weak coordinator] anchorView in
+            coordinator?.configure(anchorView: anchorView, scheduleFollowUp: true)
+        }
+        view.onLayoutPass = { [weak coordinator] anchorView in
+            coordinator?.handleLayoutPass(anchorView: anchorView)
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: AnchorView, context: Context) {
+        context.coordinator.update(verticalInset: max(0, verticalInset), anchorView: nsView)
+    }
+
+    @MainActor
+    final class Coordinator {
+        private var verticalInset: CGFloat
+        private var isFollowUpScheduled = false
+        private weak var configuredTextView: NSTextView?
+
+        init(verticalInset: CGFloat) {
+            self.verticalInset = verticalInset
+        }
+
+        func update(verticalInset: CGFloat, anchorView: NSView) {
+            let insetChanged = abs(self.verticalInset - verticalInset) > 0.5
+            self.verticalInset = verticalInset
+            configure(anchorView: anchorView, scheduleFollowUp: insetChanged)
+        }
+
+        func handleLayoutPass(anchorView: NSView) {
+            if let textView = configuredTextView,
+               textView.window === anchorView.window,
+               abs(textView.textContainerInset.height - verticalInset) <= 0.5 {
+                return
+            }
+            configure(anchorView: anchorView, scheduleFollowUp: false)
+        }
+
+        func configure(anchorView: NSView, scheduleFollowUp: Bool) {
+            let applied = applyInsetIfAvailable(anchorView: anchorView)
+            guard scheduleFollowUp || !applied else {
+                return
+            }
+            scheduleFollowUpPass(anchorView: anchorView)
+        }
+
+        private func scheduleFollowUpPass(anchorView: NSView) {
+            guard !isFollowUpScheduled else { return }
+            isFollowUpScheduled = true
+
+            DispatchQueue.main.async { [weak self, weak anchorView] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.isFollowUpScheduled = false
+                    guard let anchorView else { return }
+                    _ = self.applyInsetIfAvailable(anchorView: anchorView)
+                }
+            }
+        }
+
+        @discardableResult
+        private func applyInsetIfAvailable(anchorView: NSView) -> Bool {
+            guard let textView = SageTextEditorInsetHelper.locateMatchingTextView(for: anchorView) else {
+                return false
+            }
+
+            configuredTextView = textView
+            let current = textView.textContainerInset
+            if abs(current.height - verticalInset) > 0.5 {
+                textView.textContainerInset = NSSize(width: current.width, height: verticalInset)
+                textView.invalidateTextContainerOrigin()
+                if let textLayoutManager = textView.textLayoutManager {
+                    textLayoutManager.ensureLayout(for: textLayoutManager.documentRange)
+                } else if let layoutManager = textView.layoutManager,
+                          let textContainer = textView.textContainer {
+                    layoutManager.ensureLayout(for: textContainer)
+                }
+                textView.needsLayout = true
+                textView.needsDisplay = true
+            }
+            return true
+        }
+    }
+}
+
+public extension View {
+    /// Applies a vertical `textContainerInset.height` directly to this SwiftUI `TextEditor`'s
+    /// backing `NSTextView` without affecting sibling `TextEditor`s. Attach before outer padding.
+    func sageTextEditorVerticalInset(_ inset: CGFloat) -> some View {
+        background(SageTextEditorVerticalInsetAnchor(verticalInset: inset))
     }
 }
