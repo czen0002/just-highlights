@@ -567,3 +567,25 @@
   * 按项目轻量 Bug 修复规范在独立 worktree（`.worktrees/fix-list-selection-bg`，分支 `fix/list-selection-bg`）完成 TDD Implementer + 独立 Reviewer 双轮闭环审查（列表选中修复经 2 项 Important 打回修改后复核 `APPROVE`；亮色主色替换由全新独立 Reviewer 审核 `APPROVE`，0 Critical / 0 Important），经真机实测确认后快进合入 `main` 并清理临时 worktree 与分支。
   * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**281 / 281 全部通过**（`CoreModelTests` 18、`StorageTests` 48、`CaptureEngineTests` 33、`CaptureCoordinatorTests` 31、`JustHighlightsUITests` 143、`AppLocalizationTests` 8），零项目 Swift 编译警告。
   * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.11.1` build `20`），并通过 `codesign --verify --deep --strict`。
+
+---
+
+## v1.11.x 修复记录（2026-12-21）
+
+### 修复：解决中文摘录在 Newsreader 摘录容器中首行顶部被裁切（`baa6dcd`）
+
+* **问题根因**：
+  * 摘录正文样式 `SageTextStyle.quoteLg`（`19pt`）与 `SageTextStyle.quoteMd`（`15pt`）采用内嵌西文衬线字体 `Newsreader16pt-Regular`，其 `ascender` 较小（`19pt` 下 `13.97pt`，`15pt` 下 `11.03pt`）；当摘录内容含中文时，CoreText 自动回退到系统字体 `PingFangSC-Regular`（`ascender` 分别为 `20.14pt` 与 `15.90pt`，高出 `+6.18pt` / `+4.88pt`）。
+  * TextKit 2（SwiftUI `TextEditor` 与 AppKit `NSTextView`）仍按主字体 `ascender` 计算首行基线，导致中文首行绘制溢出至负 Y 坐标（`renderingSurfaceBounds.minY` 约 `-7pt` / `-5pt`），被默认 `textContainerInset.height = 0` 的 `NSClipView` 或 SwiftUI `ScrollView` 在 `y = 0` 处硬裁切。
+* **修复与调整**：
+  * **动态中文顶部溢出度量（`Sources/JustHighlightsUI/Theme/SageArchiveTypography.swift`）**：新增 `SageTextStyle.cjkTopOverflowInset`，基于 CoreText 实际回退字体（`CTFontCreateForString` 查询 `"汉"`）与主字体 `ascender` 差值计算安全内边距（`overflow > 0 ? ceil(overflow) + 1 : 0`，`.quoteLg` 为 `8pt`、`.quoteMd` 为 `6pt`），保留全部既有西文字体与行高 token 不变。
+  * **精确隔离的 `TextEditor` 垂直内边距修饰器（`Sources/JustHighlightsUI/Theme/SageArchiveComponents.swift`）**：新增 `SageTextEditorInsetHelper` 与 `View.sageTextEditorVerticalInset(_:)`，按窗口坐标（`2pt` 容差）仅定位当前 `TextEditor` 的底层 `NSTextView` 设置 `textContainerInset.height`，不误改同级批注 `TextEditor`、保留水平内边距、避免触发 TextKit 1 回退且不拦截点击事件。
+  * **统一覆盖 4 处同源裁剪/滚动摘录容器**：
+    * `HighlightInspectorView.quoteSection` 与 `QuickEditHighlightSheet.quoteSection`：分别应用 `.quoteLg` / `.quoteMd` 安全内边距，并等量扣减外层垂直 padding、微调 `minHeight`/`maxHeight` 以保持卡片视觉高度一致。
+    * `QuickNotePanelController.capturedPassageSection`：展开全文 `ScrollView` 内为 `Text(expandedQuote)` 补充 `.padding(.top, SageTextStyle.quoteMd.cjkTopOverflowInset)`。
+    * `OnboardingView.SelectableSampleTextView`：`textContainerInset.height` 由 `2pt` 提升至 `SageTextStyle.quoteMd.cjkTopOverflowInset` 并在 `updateNSView` 保持同步。
+  * **回归测试覆盖（`Tests/JustHighlightsUITests/CJKQuoteTopClippingTests.swift`）**：新增 6 项回归测试，覆盖 `cjkTopOverflowInset` 度量、多编辑器同级隔离，以及托管窗口下 4 处容器的 TextKit 2 首行 `topRenderY >= 0` 与 `ScrollView` 顶边像素无裁切校验。
+* **审查与验证状态**：
+  * 按项目轻量 Bug 修复规范在独立 worktree（`.worktrees/fix-cjk-quote-top-clipping`，分支 `fix/cjk-quote-top-clipping`）完成 TDD Implementer + 独立 Reviewer 闭环审查（`APPROVED`，0 Critical / 0 Important / 0 Minor），经真机实测确认后快进合入 `main` 并清理临时 worktree 与分支。
+  * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**287 / 287 全部通过**（`CoreModelTests` 18、`StorageTests` 48、`CaptureEngineTests` 33、`CaptureCoordinatorTests` 31、`JustHighlightsUITests` 149、`AppLocalizationTests` 8），零项目 Swift 编译警告。
+  * `./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`，并通过 `codesign --verify --deep --strict`。
