@@ -91,6 +91,10 @@
 "main_window.header.tag_fallback" = "Tag";
 "main_window.header.selected_sources_one" = "%d Selected Source";
 "main_window.header.selected_sources_other" = "%d Selected Sources";
+"main_window.header.selected_tags_one" = "%d Selected Tag";
+"main_window.header.selected_tags_other" = "%d Selected Tags";
+"main_window.filter.clear_all" = "Clear";
+"main_window.filter.remove_accessibility" = "Remove filter %@";
 "main_window.collapsed.all_sources" = "All Sources";
 "main_window.collapsed.filter_sources_placeholder" = "Filter sources…";
 "main_window.collapsed.all_tags" = "All Tags";
@@ -151,6 +155,9 @@
 "highlight_list.empty.search_description" = "Try a different search query or switch to another filter.";
 "highlight_list.empty.description" = "Select text in any app and press ⌥⇧H to quick save, or ⌥⇧N to capture with a note.";
 "highlight_list.empty.clear_search" = "Clear Search";
+"highlight_list.empty.filtered_title" = "No Matching Highlights";
+"highlight_list.empty.filtered_description" = "Try removing a source, tag, or unannotated filter to see more highlights.";
+"highlight_list.empty.clear_filters" = "Clear Filters";
 
 /* Board */
 "board.title" = "Board View";

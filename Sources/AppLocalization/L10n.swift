@@ -352,6 +352,21 @@ public enum L10n {
             return AppLocalization.formatted(key, language: language, count)
         }
 
+        public static func selectedTagsHeader(_ count: Int, language: ResolvedLanguage? = nil) -> String {
+            let key = count == 1
+                ? "main_window.header.selected_tags_one"
+                : "main_window.header.selected_tags_other"
+            return AppLocalization.formatted(key, language: language, count)
+        }
+
+        public static func clearAllFilters(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("main_window.filter.clear_all", language: language)
+        }
+
+        public static func removeFilterAccessibility(_ label: String, language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.formatted("main_window.filter.remove_accessibility", language: language, label)
+        }
+
         public static func collapsedAllSources(language: ResolvedLanguage? = nil) -> String {
             AppLocalization.string("main_window.collapsed.all_sources", language: language)
         }
@@ -591,6 +606,18 @@ public enum L10n {
 
         public static func clearSearchButton(language: ResolvedLanguage? = nil) -> String {
             AppLocalization.string("highlight_list.empty.clear_search", language: language)
+        }
+
+        public static func emptyFilteredTitle(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("highlight_list.empty.filtered_title", language: language)
+        }
+
+        public static func emptyFilteredDescription(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("highlight_list.empty.filtered_description", language: language)
+        }
+
+        public static func clearFiltersButton(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("highlight_list.empty.clear_filters", language: language)
         }
     }
 

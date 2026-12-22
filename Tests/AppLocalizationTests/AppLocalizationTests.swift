@@ -441,6 +441,45 @@ struct AppLocalizationTests {
         #expect(L10n.Settings.storagePathLabel(language: .zhHant) == "SQLite 資料庫路徑")
     }
 
+    @Test("L10n exposes orthogonal filter and filtered empty-state strings across all languages")
+    func orthogonalFilterAndFilteredEmptyStateStrings() {
+        #expect(L10n.MainWindow.selectedTagsHeader(1, language: .en) == "1 Selected Tag")
+        #expect(L10n.MainWindow.selectedTagsHeader(2, language: .en) == "2 Selected Tags")
+        #expect(L10n.MainWindow.selectedTagsHeader(1, language: .zhHans) == "已选 1 个标签")
+        #expect(L10n.MainWindow.selectedTagsHeader(2, language: .zhHans) == "已选 2 个标签")
+        #expect(L10n.MainWindow.selectedTagsHeader(1, language: .zhHant) == "已選 1 個標籤")
+        #expect(L10n.MainWindow.selectedTagsHeader(2, language: .zhHant) == "已選 2 個標籤")
+
+        #expect(L10n.MainWindow.clearAllFilters(language: .en) == "Clear")
+        #expect(L10n.MainWindow.clearAllFilters(language: .zhHans) == "清除")
+        #expect(L10n.MainWindow.clearAllFilters(language: .zhHant) == "清除")
+
+        #expect(L10n.MainWindow.removeFilterAccessibility("#AI", language: .en) == "Remove filter #AI")
+        #expect(L10n.MainWindow.removeFilterAccessibility("#AI", language: .zhHans) == "移除筛选 #AI")
+        #expect(L10n.MainWindow.removeFilterAccessibility("#AI", language: .zhHant) == "移除篩選 #AI")
+
+        #expect(L10n.HighlightList.emptyFilteredTitle(language: .en) == "No Matching Highlights")
+        #expect(L10n.HighlightList.emptyFilteredTitle(language: .zhHans) == "没有符合筛选条件的高亮")
+        #expect(L10n.HighlightList.emptyFilteredTitle(language: .zhHant) == "沒有符合篩選條件的高亮")
+
+        #expect(
+            L10n.HighlightList.emptyFilteredDescription(language: .en)
+                == "Try removing a source, tag, or unannotated filter to see more highlights."
+        )
+        #expect(
+            L10n.HighlightList.emptyFilteredDescription(language: .zhHans)
+                == "尝试移除部分来源、标签或未批注筛选条件以查看更多高亮。"
+        )
+        #expect(
+            L10n.HighlightList.emptyFilteredDescription(language: .zhHant)
+                == "請嘗試移除部分來源、標籤或未批註篩選條件以檢視更多高亮。"
+        )
+
+        #expect(L10n.HighlightList.clearFiltersButton(language: .en) == "Clear Filters")
+        #expect(L10n.HighlightList.clearFiltersButton(language: .zhHans) == "清除筛选条件")
+        #expect(L10n.HighlightList.clearFiltersButton(language: .zhHant) == "清除篩選條件")
+    }
+
     // MARK: - Helpers
 
     private func extractFormatSignature(

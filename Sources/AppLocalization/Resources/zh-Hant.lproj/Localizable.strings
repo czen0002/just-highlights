@@ -91,6 +91,10 @@
 "main_window.header.tag_fallback" = "標籤";
 "main_window.header.selected_sources_one" = "已選 %d 個來源";
 "main_window.header.selected_sources_other" = "已選 %d 個來源";
+"main_window.header.selected_tags_one" = "已選 %d 個標籤";
+"main_window.header.selected_tags_other" = "已選 %d 個標籤";
+"main_window.filter.clear_all" = "清除";
+"main_window.filter.remove_accessibility" = "移除篩選 %@";
 "main_window.collapsed.all_sources" = "全部來源";
 "main_window.collapsed.filter_sources_placeholder" = "篩選來源…";
 "main_window.collapsed.all_tags" = "全部標籤";
@@ -151,6 +155,9 @@
 "highlight_list.empty.search_description" = "請嘗試更換搜尋關鍵字，或切換到其他篩選檢視。";
 "highlight_list.empty.description" = "在其他應用程式中選取文字後，按 ⌥⇧H 靜默儲存，或按 ⌥⇧N 擷取並新增批註。";
 "highlight_list.empty.clear_search" = "清除搜尋";
+"highlight_list.empty.filtered_title" = "沒有符合篩選條件的高亮";
+"highlight_list.empty.filtered_description" = "請嘗試移除部分來源、標籤或未批註篩選條件以檢視更多高亮。";
+"highlight_list.empty.clear_filters" = "清除篩選條件";
 
 /* 聚焦看板 */
 "board.title" = "看板檢視";

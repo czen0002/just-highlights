@@ -91,6 +91,10 @@
 "main_window.header.tag_fallback" = "标签";
 "main_window.header.selected_sources_one" = "已选 %d 个来源";
 "main_window.header.selected_sources_other" = "已选 %d 个来源";
+"main_window.header.selected_tags_one" = "已选 %d 个标签";
+"main_window.header.selected_tags_other" = "已选 %d 个标签";
+"main_window.filter.clear_all" = "清除";
+"main_window.filter.remove_accessibility" = "移除筛选 %@";
 "main_window.collapsed.all_sources" = "全部来源";
 "main_window.collapsed.filter_sources_placeholder" = "筛选来源…";
 "main_window.collapsed.all_tags" = "全部标签";
@@ -151,6 +155,9 @@
 "highlight_list.empty.search_description" = "尝试更换搜索关键词，或切换到其他筛选视图。";
 "highlight_list.empty.description" = "在其他应用中选中文本后，按 ⌥⇧H 静默保存，或按 ⌥⇧N 捕获并添加批注。";
 "highlight_list.empty.clear_search" = "清除搜索";
+"highlight_list.empty.filtered_title" = "没有符合筛选条件的高亮";
+"highlight_list.empty.filtered_description" = "尝试移除部分来源、标签或未批注筛选条件以查看更多高亮。";
+"highlight_list.empty.clear_filters" = "清除筛选条件";
 
 /* 聚焦看板 */
 "board.title" = "看板视图";
