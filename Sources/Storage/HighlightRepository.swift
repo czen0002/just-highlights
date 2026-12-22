@@ -26,33 +26,103 @@ public struct TagSummary: Identifiable, Hashable, Sendable {
     }
 }
 
-public enum HighlightFilter: Hashable, Sendable {
+public enum AnnotationScope: Hashable, Sendable {
     case all
     case unannotated
-    case source(UUID)
-    case sources(Set<UUID>)
-    case tag(UUID)
+}
 
-    public static func forSources(_ ids: Set<UUID>) -> HighlightFilter {
-        switch ids.count {
-        case 0:
-            return .all
-        case 1:
-            return .source(ids.first!)
-        default:
-            return .sources(ids)
-        }
+public struct HighlightFilter: Hashable, Sendable {
+    public var annotationScope: AnnotationScope
+    public var sourceIDs: Set<UUID>
+    public var tagIDs: Set<UUID>
+
+    public init(
+        annotationScope: AnnotationScope = .all,
+        sourceIDs: Set<UUID> = [],
+        tagIDs: Set<UUID> = []
+    ) {
+        self.annotationScope = annotationScope
+        self.sourceIDs = sourceIDs
+        self.tagIDs = tagIDs
+    }
+
+    public var isAll: Bool {
+        annotationScope == .all && sourceIDs.isEmpty && tagIDs.isEmpty
+    }
+
+    public var hasActiveFilters: Bool {
+        !isAll
     }
 
     public var selectedSourceIDs: Set<UUID> {
-        switch self {
-        case .source(let id):
-            return [id]
-        case .sources(let ids):
-            return ids
-        case .all, .unannotated, .tag:
-            return []
+        sourceIDs
+    }
+
+    public var selectedTagIDs: Set<UUID> {
+        tagIDs
+    }
+
+    public static let all = HighlightFilter()
+    public static let unannotated = HighlightFilter(annotationScope: .unannotated)
+
+    public static func source(_ id: UUID) -> HighlightFilter {
+        HighlightFilter(sourceIDs: [id])
+    }
+
+    public static func sources(_ ids: Set<UUID>) -> HighlightFilter {
+        HighlightFilter(sourceIDs: ids)
+    }
+
+    public static func forSources(_ ids: Set<UUID>) -> HighlightFilter {
+        HighlightFilter(sourceIDs: ids)
+    }
+
+    public static func tag(_ id: UUID) -> HighlightFilter {
+        HighlightFilter(tagIDs: [id])
+    }
+
+    public static func tags(_ ids: Set<UUID>) -> HighlightFilter {
+        HighlightFilter(tagIDs: ids)
+    }
+
+    public func togglingUnannotated() -> HighlightFilter {
+        var copy = self
+        copy.annotationScope = (annotationScope == .unannotated) ? .all : .unannotated
+        return copy
+    }
+
+    public func clearingAnnotationScope() -> HighlightFilter {
+        var copy = self
+        copy.annotationScope = .all
+        return copy
+    }
+
+    public func settingSources(_ ids: Set<UUID>) -> HighlightFilter {
+        var copy = self
+        copy.sourceIDs = ids
+        return copy
+    }
+
+    public func clearingSources() -> HighlightFilter {
+        var copy = self
+        copy.sourceIDs = []
+        return copy
+    }
+
+    public func togglingTag(_ id: UUID) -> HighlightFilter {
+        var copy = self
+        if copy.tagIDs.contains(id) {
+            copy.tagIDs.remove(id)
+        } else {
+            copy.tagIDs.insert(id)
         }
+        return copy
+    }
+
+    public func clearingTags() -> HighlightFilter {
+        var copy = self
+        copy.tagIDs = []
+        return copy
     }
 }
 

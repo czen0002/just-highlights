@@ -161,37 +161,38 @@ public final class SQLiteHighlightRepository: HighlightRepository, Sendable {
             var clauses: [String] = []
             var arguments: [any DatabaseValueConvertible] = []
 
-            switch filter {
+            switch filter.annotationScope {
             case .all:
                 break
             case .unannotated:
                 clauses.append("TRIM(h.note, ' ' || char(9) || char(10) || char(13)) = ''")
-            case .source(let sourceID):
-                clauses.append("h.source_id = ?")
-                arguments.append(sourceID.uuidString)
-            case .sources(let sourceIDs):
-                if sourceIDs.isEmpty {
-                    return []
-                }
-                if sourceIDs.count == 1, let onlyID = sourceIDs.first {
+            }
+
+            if !filter.sourceIDs.isEmpty {
+                if filter.sourceIDs.count == 1, let onlyID = filter.sourceIDs.first {
                     clauses.append("h.source_id = ?")
                     arguments.append(onlyID.uuidString)
                 } else {
-                    let sortedIDs = sourceIDs.map(\.uuidString).sorted()
+                    let sortedIDs = filter.sourceIDs.map(\.uuidString).sorted()
                     let placeholders = Array(repeating: "?", count: sortedIDs.count).joined(separator: ", ")
                     clauses.append("h.source_id IN (\(placeholders))")
                     for id in sortedIDs {
                         arguments.append(id)
                     }
                 }
-            case .tag(let tagID):
-                clauses.append("""
-                    EXISTS (
-                        SELECT 1 FROM highlight_tags ht
-                        WHERE ht.highlight_id = h.id AND ht.tag_id = ?
-                    )
-                    """)
-                arguments.append(tagID.uuidString)
+            }
+
+            if !filter.tagIDs.isEmpty {
+                let sortedTagIDs = filter.tagIDs.map(\.uuidString).sorted()
+                for tagID in sortedTagIDs {
+                    clauses.append("""
+                        EXISTS (
+                            SELECT 1 FROM highlight_tags ht
+                            WHERE ht.highlight_id = h.id AND ht.tag_id = ?
+                        )
+                        """)
+                    arguments.append(tagID)
+                }
             }
 
             switch strategy {

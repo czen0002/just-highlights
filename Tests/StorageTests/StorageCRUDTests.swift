@@ -529,9 +529,266 @@ struct StorageCRUDTests {
         let searched = try repo.fetchHighlights(filter: .sources([aID, bID]), searchQuery: "sharedkeyword")
         #expect(searched.map(\.id) == [hA1.id])
 
-        // Empty .sources([]) returns []
-        let emptyResult = try repo.fetchHighlights(filter: .sources([]), searchQuery: "")
-        #expect(emptyResult.isEmpty)
+        // Empty .sources([]) unifies with .all and returns all highlights
+        #expect(HighlightFilter.sources([]) == .all)
+        let emptySourcesResult = try repo.fetchHighlights(filter: .sources([]), searchQuery: "")
+        #expect(emptySourcesResult.map(\.id) == [hA2.id, hC.id, hB.id, hA1.id])
+    }
+
+    @Test("HighlightFilter orthogonal helpers and SQLite 3D intersection queries")
+    func highlightFilterOrthogonalHelpersAndSQLite3DQueries() throws {
+        let src1 = UUID()
+        let src2 = UUID()
+        let tag1 = UUID()
+        let tag2 = UUID()
+
+        // Base states and accessors
+        let allFilter = HighlightFilter.all
+        #expect(allFilter == HighlightFilter())
+        #expect(allFilter.annotationScope == .all)
+        #expect(allFilter.sourceIDs.isEmpty)
+        #expect(allFilter.tagIDs.isEmpty)
+        #expect(allFilter.selectedSourceIDs.isEmpty)
+        #expect(allFilter.selectedTagIDs.isEmpty)
+        #expect(allFilter.isAll)
+        #expect(!allFilter.hasActiveFilters)
+
+        let unannotatedFilter = HighlightFilter.unannotated
+        #expect(unannotatedFilter.annotationScope == .unannotated)
+        #expect(!unannotatedFilter.isAll)
+        #expect(unannotatedFilter.hasActiveFilters)
+
+        #expect(HighlightFilter.sources([]) == .all)
+        #expect(HighlightFilter.forSources([]) == .all)
+        #expect(HighlightFilter.tags([]) == .all)
+        #expect(HighlightFilter.source(src1) == HighlightFilter(sourceIDs: [src1]))
+        #expect(HighlightFilter.sources([src1, src2]) == HighlightFilter(sourceIDs: [src1, src2]))
+        #expect(HighlightFilter.forSources([src1, src2]) == HighlightFilter(sourceIDs: [src1, src2]))
+        #expect(HighlightFilter.tag(tag1) == HighlightFilter(tagIDs: [tag1]))
+        #expect(HighlightFilter.tags([tag1, tag2]) == HighlightFilter(tagIDs: [tag1, tag2]))
+
+        // Pure orthogonal transforms preserve other dimensions
+        let composed = HighlightFilter.all
+            .togglingUnannotated()
+            .settingSources([src1, src2])
+            .togglingTag(tag1)
+            .togglingTag(tag2)
+        #expect(composed.annotationScope == .unannotated)
+        #expect(composed.sourceIDs == [src1, src2])
+        #expect(composed.selectedSourceIDs == [src1, src2])
+        #expect(composed.tagIDs == [tag1, tag2])
+        #expect(composed.selectedTagIDs == [tag1, tag2])
+        #expect(!composed.isAll)
+        #expect(composed.hasActiveFilters)
+
+        let afterToggleUnannotatedOff = composed.togglingUnannotated()
+        #expect(afterToggleUnannotatedOff.annotationScope == .all)
+        #expect(afterToggleUnannotatedOff.sourceIDs == [src1, src2])
+        #expect(afterToggleUnannotatedOff.tagIDs == [tag1, tag2])
+
+        let afterClearScope = composed.clearingAnnotationScope()
+        #expect(afterClearScope.annotationScope == .all)
+        #expect(afterClearScope.sourceIDs == [src1, src2])
+        #expect(afterClearScope.tagIDs == [tag1, tag2])
+
+        let afterClearSources = composed.clearingSources()
+        #expect(afterClearSources.annotationScope == .unannotated)
+        #expect(afterClearSources.sourceIDs.isEmpty)
+        #expect(afterClearSources.tagIDs == [tag1, tag2])
+
+        let afterToggleTag1Off = composed.togglingTag(tag1)
+        #expect(afterToggleTag1Off.annotationScope == .unannotated)
+        #expect(afterToggleTag1Off.sourceIDs == [src1, src2])
+        #expect(afterToggleTag1Off.tagIDs == [tag2])
+
+        let afterClearTags = composed.clearingTags()
+        #expect(afterClearTags.annotationScope == .unannotated)
+        #expect(afterClearTags.sourceIDs == [src1, src2])
+        #expect(afterClearTags.tagIDs.isEmpty)
+
+        let backToAll = composed
+            .clearingAnnotationScope()
+            .clearingSources()
+            .clearingTags()
+        #expect(backToAll == .all)
+        #expect(backToAll.isAll)
+        #expect(!backToAll.hasActiveFilters)
+
+        // SQLite 3D intersection queries across 3 sources, 3 tags, annotated/unannotated, English + CJK
+        let db = try DatabaseManager.openInMemory()
+        let repo = SQLiteHighlightRepository(dbWriter: db.dbWriter)
+
+        let sA = CapturedSource(
+            kind: .web,
+            title: "Source A",
+            url: "https://a.3d.example.com",
+            filePath: nil,
+            appName: "Safari",
+            appBundleID: "com.apple.Safari",
+            canonicalKey: "web:https://a.3d.example.com"
+        )
+        let sB = CapturedSource(
+            kind: .pdf,
+            title: "Source B",
+            url: nil,
+            filePath: "/tmp/b-3d.pdf",
+            appName: "Preview",
+            appBundleID: "com.apple.Preview",
+            canonicalKey: "file:/tmp/b-3d.pdf"
+        )
+        let sC = CapturedSource(
+            kind: .app,
+            title: "Source C",
+            url: nil,
+            filePath: nil,
+            appName: "Notes",
+            appBundleID: "com.apple.Notes",
+            canonicalKey: "app:com.apple.Notes:Source C"
+        )
+
+        let hA_both_unannotated = try repo.saveCaptured(
+            CapturedPayload(quote: "Transformer 人工智能 architecture", source: sA, capturedAt: Date(timeIntervalSince1970: 100)),
+            note: "",
+            tagNames: ["#AI", "#paper"]
+        )
+        let hA_onlyAI_unannotated = try repo.saveCaptured(
+            CapturedPayload(quote: "Transformer 人工智能 partial AI", source: sA, capturedAt: Date(timeIntervalSince1970: 110)),
+            note: "",
+            tagNames: ["#AI"]
+        )
+        let hA_onlyPaper_unannotated = try repo.saveCaptured(
+            CapturedPayload(quote: "Transformer 人工智能 partial paper", source: sA, capturedAt: Date(timeIntervalSince1970: 120)),
+            note: "",
+            tagNames: ["#paper"]
+        )
+        let hA_both_annotated = try repo.saveCaptured(
+            CapturedPayload(quote: "Transformer 人工智能 annotated", source: sA, capturedAt: Date(timeIntervalSince1970: 130)),
+            note: "Important takeaway",
+            tagNames: ["#AI", "#paper"]
+        )
+        let hB_both_unannotated_en = try repo.saveCaptured(
+            CapturedPayload(quote: "Transformer attention paper notes", source: sB, capturedAt: Date(timeIntervalSince1970: 200)),
+            note: " \t\n\r ",
+            tagNames: ["#AI", "#paper", "#swift"]
+        )
+        let hB_both_unannotated_cjk = try repo.saveCaptured(
+            CapturedPayload(quote: "智能检索系统设计", source: sB, capturedAt: Date(timeIntervalSince1970: 210)),
+            note: "",
+            tagNames: ["#AI", "#paper"]
+        )
+        let hB_onlySwift_unannotated = try repo.saveCaptured(
+            CapturedPayload(quote: "Swift concurrency guide", source: sB, capturedAt: Date(timeIntervalSince1970: 220)),
+            note: "",
+            tagNames: ["#swift"]
+        )
+        let hC_both_unannotated = try repo.saveCaptured(
+            CapturedPayload(quote: "Transformer 人工智能 from source C", source: sC, capturedAt: Date(timeIntervalSince1970: 300)),
+            note: "",
+            tagNames: ["#AI", "#paper"]
+        )
+
+        let aID = hA_both_unannotated.source.id
+        let bID = hB_both_unannotated_en.source.id
+        let cID = hC_both_unannotated.source.id
+
+        let tagSummaries = try repo.fetchTagSummaries()
+        let aiTagID = try #require(tagSummaries.first(where: { $0.tag.normalizedName == "ai" })?.id)
+        let paperTagID = try #require(tagSummaries.first(where: { $0.tag.normalizedName == "paper" })?.id)
+        let swiftTagID = try #require(tagSummaries.first(where: { $0.tag.normalizedName == "swift" })?.id)
+
+        // Single source + single tag
+        let singleSourceSingleTag = try repo.fetchHighlights(
+            filter: HighlightFilter(sourceIDs: [aID], tagIDs: [aiTagID]),
+            searchQuery: ""
+        )
+        #expect(singleSourceSingleTag.map(\.id) == [
+            hA_both_annotated.id,
+            hA_onlyAI_unannotated.id,
+            hA_both_unannotated.id
+        ])
+
+        // Multi-source OR + single tag
+        let multiSourceSingleTag = try repo.fetchHighlights(
+            filter: HighlightFilter(sourceIDs: [aID, bID], tagIDs: [paperTagID]),
+            searchQuery: ""
+        )
+        #expect(multiSourceSingleTag.map(\.id) == [
+            hB_both_unannotated_cjk.id,
+            hB_both_unannotated_en.id,
+            hA_both_annotated.id,
+            hA_onlyPaper_unannotated.id,
+            hA_both_unannotated.id
+        ])
+
+        // Multi-tag AND excludes partial-tag matches (#AI only or #paper only)
+        let multiTagAND = try repo.fetchHighlights(
+            filter: .tags([aiTagID, paperTagID]),
+            searchQuery: ""
+        )
+        #expect(multiTagAND.map(\.id) == [
+            hC_both_unannotated.id,
+            hB_both_unannotated_cjk.id,
+            hB_both_unannotated_en.id,
+            hA_both_annotated.id,
+            hA_both_unannotated.id
+        ])
+        #expect(!multiTagAND.map(\.id).contains(hA_onlyAI_unannotated.id))
+        #expect(!multiTagAND.map(\.id).contains(hA_onlyPaper_unannotated.id))
+        #expect(!multiTagAND.map(\.id).contains(hB_onlySwift_unannotated.id))
+
+        // Three-tag AND narrows strictly to highlights having all 3 tags
+        let tripleTagAND = try repo.fetchHighlights(
+            filter: .tags([aiTagID, paperTagID, swiftTagID]),
+            searchQuery: ""
+        )
+        #expect(tripleTagAND.map(\.id) == [hB_both_unannotated_en.id])
+
+        // Full 3D intersection: unannotated + multi-source OR (sA, sB) + multi-tag AND (#AI, #paper)
+        let full3DFilter = HighlightFilter(
+            annotationScope: .unannotated,
+            sourceIDs: [aID, bID],
+            tagIDs: [aiTagID, paperTagID]
+        )
+        let full3D = try repo.fetchHighlights(filter: full3DFilter, searchQuery: "")
+        #expect(full3D.map(\.id) == [
+            hB_both_unannotated_cjk.id,
+            hB_both_unannotated_en.id,
+            hA_both_unannotated.id
+        ])
+        #expect(!full3D.map(\.id).contains(hA_both_annotated.id))
+        #expect(!full3D.map(\.id).contains(hA_onlyAI_unannotated.id))
+        #expect(!full3D.map(\.id).contains(hA_onlyPaper_unannotated.id))
+        #expect(!full3D.map(\.id).contains(hC_both_unannotated.id))
+
+        // Full 3D intersection + FTS5 (>=3-char English) search
+        let full3DFtsEnglish = try repo.fetchHighlights(filter: full3DFilter, searchQuery: "Transformer")
+        #expect(full3DFtsEnglish.map(\.id) == [
+            hB_both_unannotated_en.id,
+            hA_both_unannotated.id
+        ])
+
+        // Full 3D intersection + FTS5 (>=3-char CJK) search
+        let full3DFtsCJK = try repo.fetchHighlights(filter: full3DFilter, searchQuery: "人工智能")
+        #expect(full3DFtsCJK.map(\.id) == [hA_both_unannotated.id])
+
+        // Full 3D intersection + 2-char CJK LIKE search (excludes partial-tag rows, annotated row, and sC)
+        let full3DLikeCJK = try repo.fetchHighlights(filter: full3DFilter, searchQuery: "智能")
+        #expect(full3DLikeCJK.map(\.id) == [
+            hB_both_unannotated_cjk.id,
+            hA_both_unannotated.id
+        ])
+
+        // Full 3D intersection + combined FTS5 & LIKE search
+        let full3DCombined = try repo.fetchHighlights(filter: full3DFilter, searchQuery: "Transformer 智能")
+        #expect(full3DCombined.map(\.id) == [hA_both_unannotated.id])
+
+        // Confirm sC is included when selected instead
+        let sourceCFilter = HighlightFilter(
+            annotationScope: .unannotated,
+            sourceIDs: [cID],
+            tagIDs: [aiTagID, paperTagID]
+        )
+        #expect(try repo.fetchHighlights(filter: sourceCFilter, searchQuery: "智能").map(\.id) == [hC_both_unannotated.id])
     }
 
     @Test("deleteSources deletes multiple sources in one transaction, clears FTS5, prunes orphan tags, and is idempotent")
