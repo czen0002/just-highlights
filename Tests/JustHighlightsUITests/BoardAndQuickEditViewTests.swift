@@ -88,10 +88,10 @@ struct BoardAndQuickEditViewTests {
         }
     }
 
-    @Test("BoardGridView renders localized empty library and empty search states across all languages")
+    @Test("BoardGridView renders localized 3-state empty views across all languages with independent clearing")
     func boardGridViewRendersLocalizedEmptyStatesAcrossLanguages() throws {
         let populatedRepo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
-        let source = CapturedSource(
+        let sourceA = CapturedSource(
             kind: .web,
             title: "Local-First Software",
             url: "https://example.com/local-first",
@@ -100,26 +100,49 @@ struct BoardAndQuickEditViewTests {
             appBundleID: "com.apple.Safari",
             canonicalKey: "web:https://example.com/local-first"
         )
+        let sourceB = CapturedSource(
+            kind: .pdf,
+            title: "Quiet Margins",
+            url: nil,
+            filePath: "/books/quiet-margins.pdf",
+            appName: "Preview",
+            appBundleID: "com.apple.Preview",
+            canonicalKey: "file:/books/quiet-margins.pdf"
+        )
         _ = try populatedRepo.saveCaptured(
             CapturedPayload(
                 quote: "Ownership means your notes live on your own machine.",
-                source: source,
+                source: sourceA,
                 capturedAt: Date(timeIntervalSince1970: 1_700_000_000)
             ),
+            note: "Annotated",
+            tagNames: ["workflow"]
+        )
+        let savedB = try populatedRepo.saveCaptured(
+            CapturedPayload(
+                quote: "Margins invite contemplation.",
+                source: sourceB,
+                capturedAt: Date(timeIntervalSince1970: 1_700_000_100)
+            ),
             note: "",
-            tagNames: []
+            tagNames: ["typography"]
         )
 
-        let searchEmptyVM = LibraryViewModel(repository: populatedRepo)
-        searchEmptyVM.searchQuery = "no-such-match-xyz"
-        searchEmptyVM.reload()
+        let vm = LibraryViewModel(repository: populatedRepo)
+        vm.reload()
+        let workflowTagID = try #require(vm.tags.first(where: { $0.tag.normalizedName == "workflow" })?.id)
+        let zeroResultFilter = HighlightFilter(
+            annotationScope: .unannotated,
+            sourceIDs: [savedB.source.id],
+            tagIDs: [workflowTagID]
+        )
 
         let emptyRepo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
         let emptyLibraryVM = LibraryViewModel(repository: emptyRepo)
         emptyLibraryVM.reload()
 
         for lang in [ResolvedLanguage.en, .zhHans, .zhHant] {
-            // Empty library state
+            // 1. Truly empty library state
             let emptyView = BoardGridView(vm: emptyLibraryVM)
             let emptyWindow = makeHostedWindow(
                 rootView: emptyView
@@ -135,25 +158,75 @@ struct BoardAndQuickEditViewTests {
             #expect(emptyStrings.contains(L10n.Board.emptyTitle(language: lang)))
             #expect(emptyStrings.contains(L10n.HighlightList.emptyDescription(language: lang)))
             #expect(emptyStrings.contains(L10n.Board.returnToListButton(language: lang)))
+            #expect(!emptyStrings.contains(L10n.HighlightList.emptyFilteredTitle(language: lang)))
+            #expect(!emptyStrings.contains(L10n.HighlightList.clearFiltersButton(language: lang)))
             #expect(!emptyStrings.contains(L10n.HighlightList.clearSearchButton(language: lang)))
 
-            // Empty search state
-            let searchView = BoardGridView(vm: searchEmptyVM)
-            let searchWindow = makeHostedWindow(
-                rootView: searchView
+            // 2. Active orthogonal filter with 0 results (no search query)
+            vm.searchQuery = ""
+            vm.filter = zeroResultFilter
+            vm.reload()
+            #expect(vm.highlights.isEmpty)
+            let filteredView = BoardGridView(vm: vm)
+            let filteredWindow = makeHostedWindow(
+                rootView: filteredView
                     .frame(width: 900, height: 640)
                     .environment(\.appLanguage, lang),
                 size: NSSize(width: 900, height: 640)
             )
-            defer { searchWindow.close() }
+            defer { filteredWindow.close() }
 
-            let searchStrings = collectSwiftUITextStrings(for: searchView, language: lang)
-            #expect(searchStrings.contains(L10n.Board.title(language: lang)))
-            #expect(searchStrings.contains(L10n.Board.cardCount(0, language: lang)))
-            #expect(searchStrings.contains(L10n.HighlightList.emptySearchTitle(language: lang)))
-            #expect(searchStrings.contains(L10n.Board.emptySearchDescription(language: lang)))
-            #expect(searchStrings.contains(L10n.HighlightList.clearSearchButton(language: lang)))
-            #expect(searchStrings.contains(L10n.Board.returnToListButton(language: lang)))
+            let filteredStrings = collectSwiftUITextStrings(for: filteredView, language: lang)
+            #expect(filteredStrings.contains(L10n.Board.title(language: lang)))
+            #expect(filteredStrings.contains(L10n.Board.cardCount(0, language: lang)))
+            #expect(filteredStrings.contains(L10n.HighlightList.emptyFilteredTitle(language: lang)))
+            #expect(filteredStrings.contains(L10n.HighlightList.emptyFilteredDescription(language: lang)))
+            #expect(filteredStrings.contains(L10n.HighlightList.clearFiltersButton(language: lang)))
+            #expect(filteredStrings.contains(L10n.Board.returnToListButton(language: lang)))
+            #expect(!filteredStrings.contains(L10n.Board.emptyTitle(language: lang)))
+            #expect(!filteredStrings.contains(L10n.HighlightList.clearSearchButton(language: lang)))
+
+            // 3. Active search + active filter with 0 results -> BOTH Clear Search & Clear Filters rendered
+            vm.searchQuery = "no-such-match-xyz"
+            vm.filter = zeroResultFilter
+            vm.reload()
+            let searchAndFilterView = BoardGridView(vm: vm)
+            let searchAndFilterWindow = makeHostedWindow(
+                rootView: searchAndFilterView
+                    .frame(width: 900, height: 640)
+                    .environment(\.appLanguage, lang),
+                size: NSSize(width: 900, height: 640)
+            )
+            defer { searchAndFilterWindow.close() }
+
+            let searchAndFilterStrings = collectSwiftUITextStrings(for: searchAndFilterView, language: lang)
+            #expect(searchAndFilterStrings.contains(L10n.Board.title(language: lang)))
+            #expect(searchAndFilterStrings.contains(L10n.Board.cardCount(0, language: lang)))
+            #expect(searchAndFilterStrings.contains(L10n.HighlightList.emptySearchTitle(language: lang)))
+            #expect(searchAndFilterStrings.contains(L10n.Board.emptySearchDescription(language: lang)))
+            #expect(searchAndFilterStrings.contains(L10n.HighlightList.clearSearchButton(language: lang)))
+            #expect(searchAndFilterStrings.contains(L10n.HighlightList.clearFiltersButton(language: lang)))
+            #expect(searchAndFilterStrings.contains(L10n.Board.returnToListButton(language: lang)))
+
+            // Independent clearing: clearing search preserves active filter
+            vm.searchQuery = ""
+            vm.reload()
+            #expect(vm.filter == zeroResultFilter)
+            #expect(LibraryEmptyStateKind.resolve(searchQuery: vm.searchQuery, filter: vm.filter) == .emptyFiltered)
+
+            // Independent clearing: clearing filters preserves search query (search-only empty state)
+            vm.searchQuery = "no-such-match-xyz"
+            vm.filter = zeroResultFilter
+            vm.reload()
+            vm.filter = .all
+            vm.reload()
+            #expect(vm.searchQuery == "no-such-match-xyz")
+            let searchOnlyStrings = collectSwiftUITextStrings(for: BoardGridView(vm: vm), language: lang)
+            #expect(searchOnlyStrings.contains(L10n.HighlightList.emptySearchTitle(language: lang)))
+            #expect(searchOnlyStrings.contains(L10n.Board.emptySearchDescription(language: lang)))
+            #expect(searchOnlyStrings.contains(L10n.HighlightList.clearSearchButton(language: lang)))
+            #expect(searchOnlyStrings.contains(L10n.Board.returnToListButton(language: lang)))
+            #expect(!searchOnlyStrings.contains(L10n.HighlightList.clearFiltersButton(language: lang)))
         }
     }
 

@@ -300,6 +300,124 @@ public struct SageFilterChip: View {
     }
 }
 
+public struct SageActiveFilterChip: View {
+    public enum Style: Equatable, Sendable {
+        case standard
+        case tag
+    }
+
+    public let title: String
+    public let systemImage: String?
+    public let style: Style
+    public let maxTitleWidth: CGFloat?
+    public let removeAccessibilityLabel: String
+    public let onRemove: () -> Void
+
+    @State private var isRemoveHovered = false
+
+    public init(
+        title: String,
+        systemImage: String? = nil,
+        style: Style = .standard,
+        maxTitleWidth: CGFloat? = nil,
+        removeAccessibilityLabel: String,
+        onRemove: @escaping () -> Void
+    ) {
+        self.title = title
+        self.systemImage = systemImage
+        self.style = style
+        self.maxTitleWidth = maxTitleWidth
+        self.removeAccessibilityLabel = removeAccessibilityLabel
+        self.onRemove = onRemove
+    }
+
+    public var body: some View {
+        HStack(spacing: 5) {
+            if let systemImage {
+                Image(systemName: systemImage)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(SageColors.primary)
+                    .fixedSize()
+            }
+
+            titleLabel
+
+            Button(action: onRemove) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(removeIconColor)
+                    .frame(width: 14, height: 14)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(verbatim: removeAccessibilityLabel))
+            .onHover { hovering in
+                withAnimation(SageMotion.stateChange) {
+                    isRemoveHovered = hovering
+                }
+            }
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 7)
+        .padding(.vertical, 5)
+        .background(Capsule().fill(backgroundColor))
+        .overlay(
+            Capsule().strokeBorder(borderColor, lineWidth: SageBorder.hairline)
+        )
+        .contentShape(Capsule())
+    }
+
+    @ViewBuilder
+    private var titleLabel: some View {
+        let base = Text(title)
+            .sageText(.labelMd, color: titleColor)
+            .lineLimit(1)
+            .truncationMode(.tail)
+
+        if let maxTitleWidth {
+            base.frame(maxWidth: maxTitleWidth, alignment: .leading)
+        } else {
+            base
+        }
+    }
+
+    private var titleColor: Color {
+        switch style {
+        case .standard:
+            return SageColors.onSurface
+        case .tag:
+            return SageColors.primary
+        }
+    }
+
+    private var backgroundColor: Color {
+        switch style {
+        case .standard:
+            return SageColors.surfaceContainerLowest
+        case .tag:
+            return SageColors.surfaceVariant
+        }
+    }
+
+    private var borderColor: Color {
+        switch style {
+        case .standard:
+            return SageColors.outlineVariant
+        case .tag:
+            return SageColors.primary.opacity(0.28)
+        }
+    }
+
+    private var removeIconColor: Color {
+        switch style {
+        case .standard:
+            return isRemoveHovered ? SageColors.onSurface : SageColors.onSurfaceVariant
+        case .tag:
+            return SageColors.primary
+        }
+    }
+}
+
 public struct SageTagChip: View {
     public let name: String
     public let count: Int?

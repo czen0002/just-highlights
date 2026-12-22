@@ -163,7 +163,33 @@ public struct BoardGridView: View {
     }
 
     private var emptyStateView: some View {
-        let hasQuery = !vm.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let emptyState = LibraryEmptyStateKind.resolve(
+            searchQuery: vm.searchQuery,
+            filter: vm.filter
+        )
+
+        let iconName: String
+        let iconColor: Color
+        let title: String
+        let description: String
+
+        switch emptyState {
+        case .emptySearch:
+            iconName = "magnifyingglass"
+            iconColor = SageColors.onSurfaceVariant
+            title = L10n.HighlightList.emptySearchTitle(language: language)
+            description = L10n.Board.emptySearchDescription(language: language)
+        case .emptyFiltered:
+            iconName = "line.3.horizontal.decrease.circle"
+            iconColor = SageColors.onSurfaceVariant
+            title = L10n.HighlightList.emptyFilteredTitle(language: language)
+            description = L10n.HighlightList.emptyFilteredDescription(language: language)
+        case .emptyLibrary:
+            iconName = "square.grid.2x2"
+            iconColor = SageColors.primary
+            title = L10n.Board.emptyTitle(language: language)
+            description = L10n.HighlightList.emptyDescription(language: language)
+        }
 
         return VStack(spacing: SageSpacing.gutterMD) {
             Circle()
@@ -173,35 +199,42 @@ public struct BoardGridView: View {
                 )
                 .frame(width: 48, height: 48)
                 .overlay {
-                    Image(systemName: hasQuery ? "magnifyingglass" : "square.grid.2x2")
+                    Image(systemName: iconName)
                         .font(.system(size: 19, weight: .medium))
-                        .foregroundStyle(hasQuery ? SageColors.onSurfaceVariant : SageColors.primary)
+                        .foregroundStyle(iconColor)
                 }
 
             VStack(spacing: SageSpacing.gutterXS) {
-                Text(
-                    hasQuery
-                        ? L10n.HighlightList.emptySearchTitle(language: language)
-                        : L10n.Board.emptyTitle(language: language)
-                )
-                .sageText(.titleMd, color: SageColors.onSurface)
+                Text(title)
+                    .sageText(.titleMd, color: SageColors.onSurface)
 
-                Text(
-                    hasQuery
-                        ? L10n.Board.emptySearchDescription(language: language)
-                        : L10n.HighlightList.emptyDescription(language: language)
-                )
-                .sageText(.bodySm, color: SageColors.onSurfaceVariant)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 340)
+                Text(description)
+                    .sageText(.bodySm, color: SageColors.onSurfaceVariant)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 340)
             }
 
             HStack(spacing: SageSpacing.gutterSM) {
-                if hasQuery {
+                switch emptyState {
+                case .emptySearch(let hasActiveFilters):
                     Button(L10n.HighlightList.clearSearchButton(language: language)) {
                         vm.searchQuery = ""
                     }
                     .buttonStyle(SageSecondaryButtonStyle(compact: true))
+
+                    if hasActiveFilters {
+                        Button(L10n.HighlightList.clearFiltersButton(language: language)) {
+                            vm.filter = .all
+                        }
+                        .buttonStyle(SageSecondaryButtonStyle(compact: true))
+                    }
+                case .emptyFiltered:
+                    Button(L10n.HighlightList.clearFiltersButton(language: language)) {
+                        vm.filter = .all
+                    }
+                    .buttonStyle(SageSecondaryButtonStyle(compact: true))
+                case .emptyLibrary:
+                    EmptyView()
                 }
 
                 Button(L10n.Board.returnToListButton(language: language)) {

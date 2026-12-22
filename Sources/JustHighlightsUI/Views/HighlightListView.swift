@@ -6,6 +6,20 @@ import KeyboardShortcuts
 import Storage
 import SwiftUI
 
+internal enum LibraryEmptyStateKind: Equatable, Sendable {
+    case emptyLibrary
+    case emptyFiltered
+    case emptySearch(hasActiveFilters: Bool)
+
+    static func resolve(searchQuery: String, filter: HighlightFilter) -> LibraryEmptyStateKind {
+        let hasQuery = !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if hasQuery {
+            return .emptySearch(hasActiveFilters: filter.hasActiveFilters)
+        }
+        return filter.hasActiveFilters ? .emptyFiltered : .emptyLibrary
+    }
+}
+
 enum WorkspacePaneHeaderID: Hashable, Sendable {
     case highlightListSubheader
     case highlightListDivider
@@ -222,7 +236,33 @@ public struct HighlightListView: View {
     }
 
     private var emptyStateView: some View {
-        let hasQuery = !vm.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let emptyState = LibraryEmptyStateKind.resolve(
+            searchQuery: vm.searchQuery,
+            filter: vm.filter
+        )
+
+        let iconName: String
+        let iconColor: Color
+        let title: String
+        let description: String
+
+        switch emptyState {
+        case .emptySearch:
+            iconName = "magnifyingglass"
+            iconColor = SageColors.onSurfaceVariant
+            title = L10n.HighlightList.emptySearchTitle(language: language)
+            description = L10n.HighlightList.emptySearchDescription(language: language)
+        case .emptyFiltered:
+            iconName = "line.3.horizontal.decrease.circle"
+            iconColor = SageColors.onSurfaceVariant
+            title = L10n.HighlightList.emptyFilteredTitle(language: language)
+            description = L10n.HighlightList.emptyFilteredDescription(language: language)
+        case .emptyLibrary:
+            iconName = "highlighter"
+            iconColor = SageColors.primary
+            title = L10n.HighlightList.emptyTitle(language: language)
+            description = L10n.HighlightList.emptyDescription(language: language)
+        }
 
         return VStack(spacing: SageSpacing.gutterMD) {
             Circle()
@@ -232,40 +272,57 @@ public struct HighlightListView: View {
                 )
                 .frame(width: 48, height: 48)
                 .overlay {
-                    Image(systemName: hasQuery ? "magnifyingglass" : "highlighter")
+                    Image(systemName: iconName)
                         .font(.system(size: 20, weight: .medium))
-                        .foregroundStyle(hasQuery ? SageColors.onSurfaceVariant : SageColors.primary)
+                        .foregroundStyle(iconColor)
                 }
 
             VStack(spacing: SageSpacing.gutterXS) {
-                Text(
-                    hasQuery
-                        ? L10n.HighlightList.emptySearchTitle(language: language)
-                        : L10n.HighlightList.emptyTitle(language: language)
-                )
-                .sageText(.titleMd, color: SageColors.onSurface)
+                Text(title)
+                    .sageText(.titleMd, color: SageColors.onSurface)
 
-                Text(
-                    hasQuery
-                        ? L10n.HighlightList.emptySearchDescription(language: language)
-                        : L10n.HighlightList.emptyDescription(language: language)
-                )
-                .sageText(.bodySm, color: SageColors.onSurfaceVariant)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 320)
+                Text(description)
+                    .sageText(.bodySm, color: SageColors.onSurfaceVariant)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 320)
             }
 
-            if hasQuery {
+            switch emptyState {
+            case .emptySearch(let hasActiveFilters):
+                HStack(spacing: SageSpacing.gutterSM) {
+                    Button {
+                        vm.searchQuery = ""
+                    } label: {
+                        Label(
+                            L10n.HighlightList.clearSearchButton(language: language),
+                            systemImage: "xmark"
+                        )
+                    }
+                    .buttonStyle(SageSecondaryButtonStyle(compact: true))
+
+                    if hasActiveFilters {
+                        Button {
+                            vm.filter = .all
+                        } label: {
+                            Label(
+                                L10n.HighlightList.clearFiltersButton(language: language),
+                                systemImage: "line.3.horizontal.decrease.circle"
+                            )
+                        }
+                        .buttonStyle(SageSecondaryButtonStyle(compact: true))
+                    }
+                }
+            case .emptyFiltered:
                 Button {
-                    vm.searchQuery = ""
+                    vm.filter = .all
                 } label: {
                     Label(
-                        L10n.HighlightList.clearSearchButton(language: language),
+                        L10n.HighlightList.clearFiltersButton(language: language),
                         systemImage: "xmark"
                     )
                 }
                 .buttonStyle(SageSecondaryButtonStyle(compact: true))
-            } else {
+            case .emptyLibrary:
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: SageSpacing.gutterSM) {
                         emptyShortcutPill(

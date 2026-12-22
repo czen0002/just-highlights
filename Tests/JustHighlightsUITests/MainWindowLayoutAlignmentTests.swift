@@ -226,66 +226,546 @@ struct MainWindowLayoutAlignmentTests {
         #expect(MainWindowContentView.collapsedTagsChipTitle(for: vm, language: .en) == "Tags")
         #expect(MainWindowContentView.collapsedTagsChipTitle(for: vm, language: .zhHant) == "標籤")
 
-        // Plain-click selects single source and dismisses popover
+        // Plain-click selects single source and dismisses popover (preserving orthogonal unannotated + tag filters)
+        let workflowTagID = try #require(vm.tags.first(where: { $0.tag.normalizedName == "workflow" })?.id)
+        let typographyTagID = try #require(vm.tags.first(where: { $0.tag.normalizedName == "typography" })?.id)
+        let orthogonalBase = HighlightFilter(annotationScope: .unannotated, tagIDs: [workflowTagID])
+
         let singleTap = MainWindowContentView.resolveSourcePopoverTap(
-            currentFilter: vm.filter,
+            currentFilter: orthogonalBase,
             tappedSourceID: hA.source.id,
             isCommandPressed: false
         )
-        #expect(singleTap.nextFilter == .source(hA.source.id))
+        #expect(
+            singleTap.nextFilter == HighlightFilter(
+                annotationScope: .unannotated,
+                sourceIDs: [hA.source.id],
+                tagIDs: [workflowTagID]
+            )
+        )
         #expect(singleTap.shouldDismissPopover == true)
         vm.filter = singleTap.nextFilter
         #expect(MainWindowContentView.collapsedSourcesChipTitle(for: vm, language: .en) == "Tools for Thought")
 
-        // Cmd-click adds second source and keeps popover open
+        // Cmd-click adds second source and keeps popover open while preserving orthogonal filters
         let multiTap = MainWindowContentView.resolveSourcePopoverTap(
             currentFilter: vm.filter,
             tappedSourceID: hB.source.id,
             isCommandPressed: true
         )
-        #expect(multiTap.nextFilter == .sources([hA.source.id, hB.source.id]))
+        #expect(
+            multiTap.nextFilter == HighlightFilter(
+                annotationScope: .unannotated,
+                sourceIDs: [hA.source.id, hB.source.id],
+                tagIDs: [workflowTagID]
+            )
+        )
         #expect(multiTap.shouldDismissPopover == false)
         vm.filter = multiTap.nextFilter
         #expect(MainWindowContentView.collapsedSourcesChipTitle(for: vm, language: .en) == "2 Selected Sources")
 
-        // Cmd-click toggles source off cleanly
+        // Cmd-click toggles source off cleanly while preserving orthogonal filters
         let deselectA = MainWindowContentView.resolveSourcePopoverTap(
             currentFilter: vm.filter,
             tappedSourceID: hA.source.id,
             isCommandPressed: true
         )
-        #expect(deselectA.nextFilter == .source(hB.source.id))
+        #expect(
+            deselectA.nextFilter == HighlightFilter(
+                annotationScope: .unannotated,
+                sourceIDs: [hB.source.id],
+                tagIDs: [workflowTagID]
+            )
+        )
         #expect(deselectA.shouldDismissPopover == false)
 
-        // Plain-click on sole selected source resets to .all
+        // Plain-click on sole selected source clears ONLY sources (preserving unannotated + tag filters)
         let resetTap = MainWindowContentView.resolveSourcePopoverTap(
             currentFilter: deselectA.nextFilter,
             tappedSourceID: hB.source.id,
             isCommandPressed: false
         )
-        #expect(resetTap.nextFilter == .all)
+        #expect(resetTap.nextFilter == orthogonalBase)
         #expect(resetTap.shouldDismissPopover == true)
 
-        // Tag popover selection & toggle off
-        let workflowTagID = try #require(vm.tags.first(where: { $0.tag.normalizedName == "workflow" })?.id)
-        vm.filter = MainWindowContentView.resolveTagPopoverTap(
-            currentFilter: .all,
+        // Unknown single source fallback title
+        vm.filter = .source(UUID())
+        #expect(
+            MainWindowContentView.collapsedSourcesChipTitle(for: vm, language: .en)
+                == L10n.MainWindow.sourceHeaderFallback(language: .en)
+        )
+
+        // Tag popover multi-select toggles orthogonally and stays open; "All Tags" (nil) clears only tags and dismisses
+        let sourceAndUnannotated = HighlightFilter(annotationScope: .unannotated, sourceIDs: [hA.source.id])
+        let firstTagTap = MainWindowContentView.resolveTagPopoverTap(
+            currentFilter: sourceAndUnannotated,
             tappedTagID: workflowTagID
         )
-        #expect(vm.filter == .tag(workflowTagID))
+        #expect(
+            firstTagTap.nextFilter == HighlightFilter(
+                annotationScope: .unannotated,
+                sourceIDs: [hA.source.id],
+                tagIDs: [workflowTagID]
+            )
+        )
+        #expect(firstTagTap.shouldDismissPopover == false)
+        vm.filter = firstTagTap.nextFilter
         #expect(MainWindowContentView.collapsedTagsChipTitle(for: vm, language: .en) == "#workflow")
 
-        vm.filter = MainWindowContentView.resolveTagPopoverTap(
+        let secondTagTap = MainWindowContentView.resolveTagPopoverTap(
             currentFilter: vm.filter,
+            tappedTagID: typographyTagID
+        )
+        #expect(
+            secondTagTap.nextFilter == HighlightFilter(
+                annotationScope: .unannotated,
+                sourceIDs: [hA.source.id],
+                tagIDs: [workflowTagID, typographyTagID]
+            )
+        )
+        #expect(secondTagTap.shouldDismissPopover == false)
+        vm.filter = secondTagTap.nextFilter
+        let firstSelectedTagName = try #require(vm.selectedTagSummaries.first?.tag.name)
+        #expect(
+            MainWindowContentView.collapsedTagsChipTitle(for: vm, language: .en)
+                == "#\(firstSelectedTagName) +1"
+        )
+
+        // Fallback when selected tag IDs are absent from vm.tags
+        vm.filter = HighlightFilter(tagIDs: [UUID(), UUID()])
+        #expect(MainWindowContentView.collapsedTagsChipTitle(for: vm, language: .en) == "2 Selected Tags")
+        vm.filter = HighlightFilter(tagIDs: [UUID()])
+        #expect(
+            MainWindowContentView.collapsedTagsChipTitle(for: vm, language: .en)
+                == L10n.MainWindow.tagHeaderFallback(language: .en)
+        )
+
+        // Toggling one tag off leaves remaining tag + keeps popover open
+        let toggleOffFirst = MainWindowContentView.resolveTagPopoverTap(
+            currentFilter: secondTagTap.nextFilter,
             tappedTagID: workflowTagID
         )
-        #expect(vm.filter == .all)
+        #expect(
+            toggleOffFirst.nextFilter == HighlightFilter(
+                annotationScope: .unannotated,
+                sourceIDs: [hA.source.id],
+                tagIDs: [typographyTagID]
+            )
+        )
+        #expect(toggleOffFirst.shouldDismissPopover == false)
 
-        vm.filter = MainWindowContentView.resolveTagPopoverTap(
-            currentFilter: .tag(workflowTagID),
+        // "All Tags" (nil) clears ONLY tagIDs and dismisses popover
+        let clearTagsTap = MainWindowContentView.resolveTagPopoverTap(
+            currentFilter: secondTagTap.nextFilter,
             tappedTagID: nil
         )
-        #expect(vm.filter == .all)
+        #expect(clearTagsTap.nextFilter == sourceAndUnannotated)
+        #expect(clearTagsTap.shouldDismissPopover == true)
+    }
+
+    @Test("Expanded active filter chips render in canonical order, dismiss orthogonally, and show Clear only for 2+ chips")
+    func expandedActiveFilterChipsOrderActionsAndClearVisibility() throws {
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let sourceA = CapturedSource(
+            kind: .web,
+            title: "Tools for Thought",
+            url: "https://example.com/tools",
+            filePath: nil,
+            appName: "Safari",
+            appBundleID: "com.apple.Safari",
+            canonicalKey: "web:https://example.com/tools"
+        )
+        let sourceB = CapturedSource(
+            kind: .pdf,
+            title: "Elements of Typographic Style",
+            url: nil,
+            filePath: "/books/elements.pdf",
+            appName: "Preview",
+            appBundleID: "com.apple.Preview",
+            canonicalKey: "file:/books/elements.pdf"
+        )
+        let hA = try repo.saveCaptured(
+            CapturedPayload(quote: "Quote A", source: sourceA, capturedAt: Date(timeIntervalSince1970: 10)),
+            note: "",
+            tagNames: ["workflow"]
+        )
+        let hB = try repo.saveCaptured(
+            CapturedPayload(quote: "Quote B", source: sourceB, capturedAt: Date(timeIntervalSince1970: 20)),
+            note: "",
+            tagNames: ["typography"]
+        )
+
+        let suiteName = "justhighlights.tests.expandedchips.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let settings = AppSettings(defaults: defaults)
+        let stubAX = LayoutStubAccessibilityClient()
+        let coordinator = CaptureCoordinator(
+            repository: repo,
+            accessibility: stubAX,
+            frontmostAppProvider: LayoutStubFrontmostAppProvider(),
+            textExtractor: LayoutStubTextExtractor(),
+            sourceResolver: LayoutStubSourceResolver(),
+            settings: settings
+        )
+        let appState = AppState(
+            repository: repo,
+            coordinator: coordinator,
+            settings: settings,
+            databaseURL: URL(fileURLWithPath: "/tmp/expanded-chips-test.sqlite"),
+            accessibility: stubAX,
+            hotkeyService: LayoutStubHotkeyService()
+        )
+        let session = MainWindowSession(appState: appState)
+        let vm = session.vm
+        vm.reload()
+
+        let workflowTag = try #require(vm.tags.first(where: { $0.tag.normalizedName == "workflow" }))
+        let typographyTag = try #require(vm.tags.first(where: { $0.tag.normalizedName == "typography" }))
+
+        // 1. .all -> empty chips, Clear button absent
+        vm.filter = .all
+        vm.reload()
+        #expect(MainWindowContentView.expandedActiveFilterChips(for: vm, language: .en).isEmpty)
+        let allStrings = collectSwiftUITextStrings(
+            for: MainWindowContentView(appState: appState, vm: vm, revisionBridge: session.revisionBridge),
+            language: .en
+        )
+        #expect(allStrings.contains(L10n.Sidebar.allHighlights(language: .en)))
+        #expect(!allStrings.contains(L10n.MainWindow.clearAllFilters(language: .en)))
+
+        // 2. Single chip (.unannotated) -> 1 chip, Clear button absent
+        vm.filter = .unannotated
+        vm.reload()
+        let singleChips = MainWindowContentView.expandedActiveFilterChips(for: vm, language: .en)
+        #expect(singleChips == [
+            MainWindowContentView.ExpandedActiveFilterChipItem(
+                id: "annotation.unannotated",
+                title: L10n.Sidebar.unannotated(language: .en),
+                systemImage: "note.text",
+                style: .standard,
+                maxTitleWidth: nil,
+                action: .clearAnnotationScope
+            ),
+        ])
+        let oneChipStrings = collectSwiftUITextStrings(
+            for: MainWindowContentView(appState: appState, vm: vm, revisionBridge: session.revisionBridge),
+            language: .en
+        )
+        #expect(!oneChipStrings.contains(L10n.MainWindow.clearAllFilters(language: .en)))
+
+        // 3. Single source + single tag -> 2 chips (source, #tag), Clear button shown
+        vm.filter = HighlightFilter(sourceIDs: [hA.source.id], tagIDs: [workflowTag.id])
+        vm.reload()
+        let twoChips = MainWindowContentView.expandedActiveFilterChips(for: vm, language: .en)
+        #expect(twoChips == [
+            MainWindowContentView.ExpandedActiveFilterChipItem(
+                id: "sources",
+                title: "Tools for Thought",
+                systemImage: SourceKind.web.sidebarSymbolName,
+                style: .standard,
+                maxTitleWidth: 180,
+                action: .clearSources
+            ),
+            MainWindowContentView.ExpandedActiveFilterChipItem(
+                id: "tag.\(workflowTag.id.uuidString)",
+                title: "#workflow",
+                systemImage: nil,
+                style: .tag,
+                maxTitleWidth: 150,
+                action: .removeTag(workflowTag.id)
+            ),
+        ])
+        for lang in [ResolvedLanguage.en, .zhHans, .zhHant] {
+            let rendered = collectSwiftUITextStrings(
+                for: MainWindowContentView(appState: appState, vm: vm, revisionBridge: session.revisionBridge),
+                language: lang
+            )
+            #expect(rendered.contains("Tools for Thought"))
+            #expect(rendered.contains("#workflow"))
+            #expect(rendered.contains(L10n.MainWindow.clearAllFilters(language: lang)))
+        }
+
+        // 4. Unannotated + 2 sources + 2 tags -> 4 chips in canonical order [unannotated, aggregated sources, #tag1, #tag2]
+        let fullFilter = HighlightFilter(
+            annotationScope: .unannotated,
+            sourceIDs: [hA.source.id, hB.source.id],
+            tagIDs: [workflowTag.id, typographyTag.id]
+        )
+        vm.filter = fullFilter
+        vm.reload()
+        let orderedTagSummaries = vm.selectedTagSummaries
+        #expect(orderedTagSummaries.count == 2)
+
+        let fourChips = MainWindowContentView.expandedActiveFilterChips(for: vm, language: .en)
+        #expect(fourChips == [
+            MainWindowContentView.ExpandedActiveFilterChipItem(
+                id: "annotation.unannotated",
+                title: L10n.Sidebar.unannotated(language: .en),
+                systemImage: "note.text",
+                style: .standard,
+                maxTitleWidth: nil,
+                action: .clearAnnotationScope
+            ),
+            MainWindowContentView.ExpandedActiveFilterChipItem(
+                id: "sources",
+                title: L10n.MainWindow.selectedSourcesHeader(2, language: .en),
+                systemImage: "folder",
+                style: .standard,
+                maxTitleWidth: nil,
+                action: .clearSources
+            ),
+            MainWindowContentView.ExpandedActiveFilterChipItem(
+                id: "tag.\(orderedTagSummaries[0].id.uuidString)",
+                title: "#\(orderedTagSummaries[0].tag.name)",
+                systemImage: nil,
+                style: .tag,
+                maxTitleWidth: 150,
+                action: .removeTag(orderedTagSummaries[0].id)
+            ),
+            MainWindowContentView.ExpandedActiveFilterChipItem(
+                id: "tag.\(orderedTagSummaries[1].id.uuidString)",
+                title: "#\(orderedTagSummaries[1].tag.name)",
+                systemImage: nil,
+                style: .tag,
+                maxTitleWidth: 150,
+                action: .removeTag(orderedTagSummaries[1].id)
+            ),
+        ])
+
+        // Removing aggregated sources clears ONLY sourceIDs so re-selecting another source preserves unannotated + tags
+        let afterClearSources = MainWindowContentView.applyExpandedFilterChipAction(.clearSources, to: fullFilter)
+        #expect(
+            afterClearSources == HighlightFilter(
+                annotationScope: .unannotated,
+                sourceIDs: [],
+                tagIDs: [workflowTag.id, typographyTag.id]
+            )
+        )
+        let afterReselectSource = afterClearSources.settingSources([hB.source.id])
+        #expect(
+            afterReselectSource == HighlightFilter(
+                annotationScope: .unannotated,
+                sourceIDs: [hB.source.id],
+                tagIDs: [workflowTag.id, typographyTag.id]
+            )
+        )
+
+        // Removing one tag leaves the other tag, unannotated, and sources intact
+        let afterRemoveOneTag = MainWindowContentView.applyExpandedFilterChipAction(
+            .removeTag(workflowTag.id),
+            to: fullFilter
+        )
+        #expect(
+            afterRemoveOneTag == HighlightFilter(
+                annotationScope: .unannotated,
+                sourceIDs: [hA.source.id, hB.source.id],
+                tagIDs: [typographyTag.id]
+            )
+        )
+
+        // Clearing annotation scope leaves sources and tags intact
+        let afterClearAnnotation = MainWindowContentView.applyExpandedFilterChipAction(
+            .clearAnnotationScope,
+            to: fullFilter
+        )
+        #expect(
+            afterClearAnnotation == HighlightFilter(
+                annotationScope: .all,
+                sourceIDs: [hA.source.id, hB.source.id],
+                tagIDs: [workflowTag.id, typographyTag.id]
+            )
+        )
+
+        // 5. Fallback chips for unmatched source ID and unmatched tag IDs (sorted by uuidString)
+        let missingTagB = UUID(uuidString: "BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB")!
+        let missingTagA = UUID(uuidString: "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA")!
+        vm.filter = HighlightFilter(sourceIDs: [UUID()], tagIDs: [workflowTag.id, missingTagB, missingTagA])
+        let fallbackChips = MainWindowContentView.expandedActiveFilterChips(for: vm, language: .en)
+        #expect(fallbackChips.count == 4)
+        #expect(fallbackChips[0].title == L10n.MainWindow.sourceHeaderFallback(language: .en))
+        #expect(fallbackChips[0].systemImage == "folder")
+        #expect(fallbackChips[1].id == "tag.\(workflowTag.id.uuidString)")
+        #expect(fallbackChips[2] == MainWindowContentView.ExpandedActiveFilterChipItem(
+            id: "tag.\(missingTagA.uuidString)",
+            title: L10n.MainWindow.tagHeaderFallback(language: .en),
+            systemImage: nil,
+            style: .tag,
+            maxTitleWidth: nil,
+            action: .removeTag(missingTagA)
+        ))
+        #expect(fallbackChips[3] == MainWindowContentView.ExpandedActiveFilterChipItem(
+            id: "tag.\(missingTagB.uuidString)",
+            title: L10n.MainWindow.tagHeaderFallback(language: .en),
+            systemImage: nil,
+            style: .tag,
+            maxTitleWidth: nil,
+            action: .removeTag(missingTagB)
+        ))
+
+        // 6. SageActiveFilterChip hugs short titles tightly, caps long titles cleanly, and expanded 4-chip bar does not widen minimum-width window
+        let shortChipController = NSHostingController(
+            rootView: SageActiveFilterChip(
+                title: "#ui",
+                style: .tag,
+                maxTitleWidth: 150,
+                removeAccessibilityLabel: L10n.MainWindow.removeFilterAccessibility("#ui", language: .en),
+                onRemove: {}
+            )
+        )
+        let longChipController = NSHostingController(
+            rootView: SageActiveFilterChip(
+                title: "#extraordinarily-long-archival-taxonomy-tag-name-that-must-truncate",
+                style: .tag,
+                maxTitleWidth: 150,
+                removeAccessibilityLabel: L10n.MainWindow.removeFilterAccessibility("#long", language: .en),
+                onRemove: {}
+            )
+        )
+        #expect(shortChipController.view.fittingSize.width < 100)
+        #expect(longChipController.view.fittingSize.width <= 190)
+
+        vm.isSidebarCollapsed = false
+        vm.filter = fullFilter
+        vm.reload()
+        let minSize = NSSize(
+            width: MainWindowView.minimumWindowWidth,
+            height: MainWindowView.minimumWindowHeight
+        )
+        let expandedWindow = makeHostedWindow(
+            rootView: MainWindowContentView(
+                appState: appState,
+                vm: vm,
+                revisionBridge: session.revisionBridge
+            )
+            .environment(\.appLanguage, .en),
+            size: minSize
+        )
+        defer { expandedWindow.close() }
+        expandedWindow.setContentSize(minSize)
+        relayout(expandedWindow)
+        #expect(expandedWindow.contentLayoutRect.width <= MainWindowView.minimumWindowWidth + 1)
+    }
+
+    @Test("HighlightListView resolves and renders 3-state empty views across all languages with independent clearing")
+    func highlightListViewRendersThreeStateEmptyViewsAcrossLanguages() throws {
+        // Pure state resolver coverage
+        let sampleID = UUID()
+        #expect(LibraryEmptyStateKind.resolve(searchQuery: "", filter: .all) == .emptyLibrary)
+        #expect(LibraryEmptyStateKind.resolve(searchQuery: "   \n ", filter: .all) == .emptyLibrary)
+        #expect(LibraryEmptyStateKind.resolve(searchQuery: "", filter: .unannotated) == .emptyFiltered)
+        #expect(
+            LibraryEmptyStateKind.resolve(
+                searchQuery: "  ",
+                filter: HighlightFilter(sourceIDs: [sampleID], tagIDs: [UUID()])
+            ) == .emptyFiltered
+        )
+        #expect(
+            LibraryEmptyStateKind.resolve(searchQuery: "needle", filter: .all)
+                == .emptySearch(hasActiveFilters: false)
+        )
+        #expect(
+            LibraryEmptyStateKind.resolve(searchQuery: "needle", filter: .tag(sampleID))
+                == .emptySearch(hasActiveFilters: true)
+        )
+
+        let populatedRepo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let sourceA = CapturedSource(
+            kind: .web,
+            title: "Tools for Thought",
+            url: "https://example.com/tools",
+            filePath: nil,
+            appName: "Safari",
+            appBundleID: "com.apple.Safari",
+            canonicalKey: "web:https://example.com/tools"
+        )
+        let sourceB = CapturedSource(
+            kind: .pdf,
+            title: "Elements of Typographic Style",
+            url: nil,
+            filePath: "/books/elements.pdf",
+            appName: "Preview",
+            appBundleID: "com.apple.Preview",
+            canonicalKey: "file:/books/elements.pdf"
+        )
+        _ = try populatedRepo.saveCaptured(
+            CapturedPayload(quote: "Quote A", source: sourceA, capturedAt: Date(timeIntervalSince1970: 10)),
+            note: "Annotated note",
+            tagNames: ["workflow"]
+        )
+        let savedB = try populatedRepo.saveCaptured(
+            CapturedPayload(quote: "Quote B", source: sourceB, capturedAt: Date(timeIntervalSince1970: 20)),
+            note: "",
+            tagNames: ["typography"]
+        )
+
+        let emptyRepo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let emptyLibraryVM = LibraryViewModel(repository: emptyRepo)
+        emptyLibraryVM.reload()
+
+        let vm = LibraryViewModel(repository: populatedRepo)
+        vm.reload()
+        let workflowTagID = try #require(vm.tags.first(where: { $0.tag.normalizedName == "workflow" })?.id)
+        let zeroResultFilter = HighlightFilter(
+            annotationScope: .unannotated,
+            sourceIDs: [savedB.source.id],
+            tagIDs: [workflowTagID]
+        )
+
+        for lang in [ResolvedLanguage.en, .zhHans, .zhHant] {
+            // 1. Truly empty library
+            let emptyLibStrings = collectSwiftUITextStrings(for: HighlightListView(vm: emptyLibraryVM), language: lang)
+            #expect(emptyLibStrings.contains(L10n.HighlightList.emptyTitle(language: lang)))
+            #expect(emptyLibStrings.contains(L10n.HighlightList.emptyDescription(language: lang)))
+            #expect(!emptyLibStrings.contains(L10n.HighlightList.emptyFilteredTitle(language: lang)))
+            #expect(!emptyLibStrings.contains(L10n.HighlightList.clearFiltersButton(language: lang)))
+            #expect(!emptyLibStrings.contains(L10n.HighlightList.clearSearchButton(language: lang)))
+
+            // 2. Active orthogonal filter with 0 results (no search query)
+            vm.searchQuery = ""
+            vm.filter = zeroResultFilter
+            vm.reload()
+            #expect(vm.highlights.isEmpty)
+            let filteredStrings = collectSwiftUITextStrings(for: HighlightListView(vm: vm), language: lang)
+            #expect(filteredStrings.contains(L10n.HighlightList.emptyFilteredTitle(language: lang)))
+            #expect(filteredStrings.contains(L10n.HighlightList.emptyFilteredDescription(language: lang)))
+            #expect(filteredStrings.contains(L10n.HighlightList.clearFiltersButton(language: lang)))
+            #expect(!filteredStrings.contains(L10n.HighlightList.emptyTitle(language: lang)))
+            #expect(!filteredStrings.contains(L10n.HighlightList.clearSearchButton(language: lang)))
+
+            // 3. Active search + active filter with 0 results -> BOTH Clear Search and Clear Filters rendered
+            vm.searchQuery = "no-such-highlight"
+            vm.filter = zeroResultFilter
+            vm.reload()
+            #expect(vm.highlights.isEmpty)
+            let searchAndFilterStrings = collectSwiftUITextStrings(for: HighlightListView(vm: vm), language: lang)
+            #expect(searchAndFilterStrings.contains(L10n.HighlightList.emptySearchTitle(language: lang)))
+            #expect(searchAndFilterStrings.contains(L10n.HighlightList.emptySearchDescription(language: lang)))
+            #expect(searchAndFilterStrings.contains(L10n.HighlightList.clearSearchButton(language: lang)))
+            #expect(searchAndFilterStrings.contains(L10n.HighlightList.clearFiltersButton(language: lang)))
+
+            // Independent clearing: clearing search preserves active filter
+            vm.searchQuery = ""
+            vm.reload()
+            #expect(vm.filter == zeroResultFilter)
+            #expect(LibraryEmptyStateKind.resolve(searchQuery: vm.searchQuery, filter: vm.filter) == .emptyFiltered)
+
+            // Independent clearing: clearing filters preserves search query
+            vm.searchQuery = "no-such-highlight"
+            vm.filter = zeroResultFilter
+            vm.reload()
+            vm.filter = .all
+            vm.reload()
+            #expect(vm.searchQuery == "no-such-highlight")
+            #expect(
+                LibraryEmptyStateKind.resolve(searchQuery: vm.searchQuery, filter: vm.filter)
+                    == .emptySearch(hasActiveFilters: false)
+            )
+            let searchOnlyStrings = collectSwiftUITextStrings(for: HighlightListView(vm: vm), language: lang)
+            #expect(searchOnlyStrings.contains(L10n.HighlightList.emptySearchTitle(language: lang)))
+            #expect(searchOnlyStrings.contains(L10n.HighlightList.clearSearchButton(language: lang)))
+            #expect(!searchOnlyStrings.contains(L10n.HighlightList.clearFiltersButton(language: lang)))
+        }
     }
 
     @Test("Master-Detail stream subheader and inspector action toolbar align at 56pt and render Sage Archive elements")
@@ -802,13 +1282,28 @@ struct MainWindowLayoutAlignmentTests {
             return
         }
 
+        if let activeChip = value as? SageActiveFilterChip {
+            walkSwiftUIValue(activeChip.body, depth: depth + 1, into: &result)
+            return
+        }
+
+        if let forEach = value as? any MainWindowTestForEachInspectable {
+            forEach.inspectMainWindowElements { elementView in
+                walkSwiftUIValue(elementView, depth: depth + 1, into: &result)
+            }
+            return
+        }
+
         if value is AppState || value is AppSettings || value is LibraryViewModel || value is Image {
             return
         }
 
         let mirror = Mirror(reflecting: value)
         for child in mirror.children {
-            if child.label == "action" || child.label == "onDismiss" || child.label == "onSave" {
+            if child.label == "action"
+                || child.label == "onDismiss"
+                || child.label == "onSave"
+                || child.label == "onRemove" {
                 continue
             }
             walkSwiftUIValue(child.value, depth: depth + 1, into: &result)
@@ -928,4 +1423,16 @@ private struct LayoutStubSourceResolver: SourceResolving, Sendable {
 
 private struct LayoutStubHotkeyService: HotkeyServicing, Sendable {
     @MainActor func register(onTrigger: @escaping @Sendable (CaptureMode) -> Void) {}
+}
+
+private protocol MainWindowTestForEachInspectable {
+    @MainActor func inspectMainWindowElements(into visitor: (Any) -> Void)
+}
+
+extension ForEach: MainWindowTestForEachInspectable {
+    @MainActor func inspectMainWindowElements(into visitor: (Any) -> Void) {
+        for element in data {
+            visitor(content(element))
+        }
+    }
 }

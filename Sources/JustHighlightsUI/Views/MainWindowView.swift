@@ -232,31 +232,150 @@ struct MainWindowContentView: View {
         return sources.filter { $0.source.title.localizedCaseInsensitiveContains(trimmed) }
     }
 
+    internal enum ExpandedActiveFilterChipAction: Equatable, Sendable {
+        case clearAnnotationScope
+        case clearSources
+        case removeTag(UUID)
+    }
+
+    internal struct ExpandedActiveFilterChipItem: Identifiable, Equatable, Sendable {
+        let id: String
+        let title: String
+        let systemImage: String?
+        let style: SageActiveFilterChip.Style
+        let maxTitleWidth: CGFloat?
+        let action: ExpandedActiveFilterChipAction
+    }
+
+    internal static func expandedActiveFilterChips(
+        for vm: LibraryViewModel,
+        language: ResolvedLanguage? = nil
+    ) -> [ExpandedActiveFilterChipItem] {
+        var chips: [ExpandedActiveFilterChipItem] = []
+
+        if vm.filter.annotationScope == .unannotated {
+            chips.append(
+                ExpandedActiveFilterChipItem(
+                    id: "annotation.unannotated",
+                    title: L10n.Sidebar.unannotated(language: language),
+                    systemImage: "note.text",
+                    style: .standard,
+                    maxTitleWidth: nil,
+                    action: .clearAnnotationScope
+                )
+            )
+        }
+
+        if !vm.filter.sourceIDs.isEmpty {
+            if vm.filter.sourceIDs.count == 1 {
+                chips.append(
+                    ExpandedActiveFilterChipItem(
+                        id: "sources",
+                        title: vm.activeSourceSummary?.source.title
+                            ?? L10n.MainWindow.sourceHeaderFallback(language: language),
+                        systemImage: vm.activeSourceSummary?.source.kind.sidebarSymbolName ?? "folder",
+                        style: .standard,
+                        maxTitleWidth: 180,
+                        action: .clearSources
+                    )
+                )
+            } else {
+                let count = vm.selectedSourceSummaries.isEmpty
+                    ? vm.filter.sourceIDs.count
+                    : vm.selectedSourceSummaries.count
+                chips.append(
+                    ExpandedActiveFilterChipItem(
+                        id: "sources",
+                        title: L10n.MainWindow.selectedSourcesHeader(count, language: language),
+                        systemImage: "folder",
+                        style: .standard,
+                        maxTitleWidth: nil,
+                        action: .clearSources
+                    )
+                )
+            }
+        }
+
+        if !vm.filter.tagIDs.isEmpty {
+            let selectedSummaries = vm.selectedTagSummaries
+            for summary in selectedSummaries {
+                chips.append(
+                    ExpandedActiveFilterChipItem(
+                        id: "tag.\(summary.id.uuidString)",
+                        title: "#\(summary.tag.name)",
+                        systemImage: nil,
+                        style: .tag,
+                        maxTitleWidth: 150,
+                        action: .removeTag(summary.id)
+                    )
+                )
+            }
+
+            let matchedTagIDs = Set(selectedSummaries.map(\.id))
+            let remainingTagIDs = vm.filter.tagIDs
+                .subtracting(matchedTagIDs)
+                .sorted { $0.uuidString < $1.uuidString }
+            for id in remainingTagIDs {
+                chips.append(
+                    ExpandedActiveFilterChipItem(
+                        id: "tag.\(id.uuidString)",
+                        title: L10n.MainWindow.tagHeaderFallback(language: language),
+                        systemImage: nil,
+                        style: .tag,
+                        maxTitleWidth: nil,
+                        action: .removeTag(id)
+                    )
+                )
+            }
+        }
+
+        return chips
+    }
+
+    internal static func applyExpandedFilterChipAction(
+        _ action: ExpandedActiveFilterChipAction,
+        to filter: HighlightFilter
+    ) -> HighlightFilter {
+        switch action {
+        case .clearAnnotationScope:
+            return filter.clearingAnnotationScope()
+        case .clearSources:
+            return filter.clearingSources()
+        case .removeTag(let id):
+            return filter.togglingTag(id)
+        }
+    }
+
     internal static func collapsedSourcesChipTitle(
         for vm: LibraryViewModel,
         language: ResolvedLanguage? = nil
     ) -> String {
-        if let activeSource = vm.activeSourceSummary {
-            return activeSource.source.title
+        let selectedIDs = vm.filter.sourceIDs
+        if selectedIDs.isEmpty {
+            return L10n.Sidebar.sourcesSection(language: language).localizedCapitalized
         }
-        let selectedIDs = vm.filter.selectedSourceIDs
-        if selectedIDs.count > 1 {
-            let count = vm.selectedSourceSummaries.isEmpty ? selectedIDs.count : vm.selectedSourceSummaries.count
-            return L10n.MainWindow.selectedSourcesHeader(count, language: language)
+        if selectedIDs.count == 1 {
+            return vm.activeSourceSummary?.source.title
+                ?? L10n.MainWindow.sourceHeaderFallback(language: language)
         }
-        return L10n.Sidebar.sourcesSection(language: language).localizedCapitalized
+        let count = vm.selectedSourceSummaries.isEmpty ? selectedIDs.count : vm.selectedSourceSummaries.count
+        return L10n.MainWindow.selectedSourcesHeader(count, language: language)
     }
 
     internal static func collapsedTagsChipTitle(
         for vm: LibraryViewModel,
         language: ResolvedLanguage? = nil
     ) -> String {
-        if vm.filter.tagIDs.count == 1,
-           let tagID = vm.filter.tagIDs.first,
-           let summary = vm.tags.first(where: { $0.id == tagID }) {
-            return "#\(summary.tag.name)"
+        let selectedIDs = vm.filter.tagIDs
+        if selectedIDs.isEmpty {
+            return L10n.Sidebar.tagsSection(language: language).localizedCapitalized
         }
-        return L10n.Sidebar.tagsSection(language: language).localizedCapitalized
+        if selectedIDs.count == 1 {
+            return vm.selectedTagSummaries.first.map { "#\($0.tag.name)" }
+                ?? L10n.MainWindow.tagHeaderFallback(language: language)
+        }
+        return vm.selectedTagSummaries.first.map { "#\($0.tag.name) +\(selectedIDs.count - 1)" }
+            ?? L10n.MainWindow.selectedTagsHeader(selectedIDs.count, language: language)
     }
 
     internal static func resolveSourcePopoverTap(
@@ -284,15 +403,11 @@ struct MainWindowContentView: View {
     internal static func resolveTagPopoverTap(
         currentFilter: HighlightFilter,
         tappedTagID: UUID?
-    ) -> HighlightFilter {
+    ) -> (nextFilter: HighlightFilter, shouldDismissPopover: Bool) {
         guard let tappedTagID else {
-            return currentFilter.clearingTags()
+            return (currentFilter.clearingTags(), true)
         }
-        return currentFilter.togglingTag(tappedTagID)
-    }
-
-    private static func isTagFilterActive(_ filter: HighlightFilter) -> Bool {
-        !filter.tagIDs.isEmpty
+        return (currentFilter.togglingTag(tappedTagID), false)
     }
 
     // MARK: - Actions & Coordination
@@ -339,9 +454,11 @@ struct MainWindowContentView: View {
         HStack(spacing: SageSpacing.gutterSM) {
             if Self.usesCollapsedTopbarFilters(for: vm) {
                 collapsedLeadingControls
-            } else {
+            } else if vm.filter.isAll {
                 activeFilterStatusPill
                 Spacer(minLength: SageSpacing.gutterSM)
+            } else {
+                activeFilterChipsBar
             }
 
             trailingCommandControls
@@ -356,6 +473,47 @@ struct MainWindowContentView: View {
         .frame(minHeight: MainWindowLayout.paneHeaderHeight)
         .background(SageColors.surfaceContainerLow)
         .coordinateSpace(name: MainWindowLayout.topbarCoordinateSpace)
+    }
+
+    private var activeFilterChipsBar: some View {
+        let chips = Self.expandedActiveFilterChips(for: vm, language: language)
+
+        return HStack(spacing: SageSpacing.gutterSM) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: SageSpacing.gutterXS) {
+                    ForEach(chips) { chip in
+                        SageActiveFilterChip(
+                            title: chip.title,
+                            systemImage: chip.systemImage,
+                            style: chip.style,
+                            maxTitleWidth: chip.maxTitleWidth,
+                            removeAccessibilityLabel: L10n.MainWindow.removeFilterAccessibility(
+                                chip.title,
+                                language: language
+                            )
+                        ) {
+                            vm.filter = Self.applyExpandedFilterChipAction(chip.action, to: vm.filter)
+                        }
+                    }
+                }
+                .padding(.vertical, 1)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+
+            Text("\(vm.highlights.count)")
+                .sageText(.monoSm, color: SageColors.onSurfaceVariant, tabularNums: true)
+                .lineLimit(1)
+                .fixedSize()
+
+            if chips.count >= 2 {
+                Button(L10n.MainWindow.clearAllFilters(language: language)) {
+                    vm.filter = .all
+                }
+                .buttonStyle(SageSecondaryButtonStyle(compact: true))
+                .fixedSize()
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var activeFilterStatusPill: some View {
@@ -410,7 +568,7 @@ struct MainWindowContentView: View {
                 SageFilterChip(
                     title: L10n.Sidebar.allHighlights(language: language),
                     count: vm.counts.all,
-                    isSelected: vm.filter == .all
+                    isSelected: vm.filter.isAll
                 ) {
                     isSourcesPopoverPresented = false
                     isTagsPopoverPresented = false
@@ -422,11 +580,11 @@ struct MainWindowContentView: View {
                 SageFilterChip(
                     title: L10n.Sidebar.unannotated(language: language),
                     count: vm.counts.unannotated,
-                    isSelected: vm.filter == .unannotated
+                    isSelected: vm.filter.annotationScope == .unannotated
                 ) {
                     isSourcesPopoverPresented = false
                     isTagsPopoverPresented = false
-                    vm.filter = (vm.filter == .unannotated) ? .all : .unannotated
+                    vm.filter = vm.filter.togglingUnannotated()
                 }
                 .fixedSize(horizontal: true, vertical: false)
                 .reportCollapsedChipFrame(.unannotated)
@@ -437,7 +595,7 @@ struct MainWindowContentView: View {
                         count: vm.sources.count,
                         systemImage: "folder",
                         showChevron: true,
-                        isSelected: !vm.filter.selectedSourceIDs.isEmpty
+                        isSelected: !vm.filter.sourceIDs.isEmpty
                     ) {
                         isTagsPopoverPresented = false
                         isSourcesPopoverPresented.toggle()
@@ -460,7 +618,7 @@ struct MainWindowContentView: View {
                         count: vm.tags.count,
                         systemImage: "tag",
                         showChevron: true,
-                        isSelected: Self.isTagFilterActive(vm.filter)
+                        isSelected: !vm.filter.tagIDs.isEmpty
                     ) {
                         isSourcesPopoverPresented = false
                         isTagsPopoverPresented.toggle()
@@ -575,7 +733,7 @@ private struct CollapsedSourcesPopoverView: View {
     }
 
     private var isAllSourcesSelected: Bool {
-        vm.filter.selectedSourceIDs.isEmpty
+        vm.filter.sourceIDs.isEmpty
     }
 
     var body: some View {
@@ -594,7 +752,7 @@ private struct CollapsedSourcesPopoverView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     PopoverOptionRow(isSelected: isAllSourcesSelected) {
-                        vm.filter = .all
+                        vm.filter = vm.filter.clearingSources()
                         onDismiss()
                     } content: {
                         HStack(spacing: SageSpacing.gutterSM) {
@@ -624,7 +782,7 @@ private struct CollapsedSourcesPopoverView: View {
                             .padding(.vertical, SageSpacing.gutterMD)
                     } else {
                         ForEach(filteredSources) { summary in
-                            let isSelected = vm.filter.selectedSourceIDs.contains(summary.id)
+                            let isSelected = vm.filter.sourceIDs.contains(summary.id)
                             PopoverOptionRow(isSelected: isSelected) {
                                 let isCommandPressed = NSEvent.modifierFlags.contains(.command)
                                 let result = MainWindowContentView.resolveSourcePopoverTap(
@@ -677,25 +835,28 @@ private struct CollapsedTagsPopoverView: View {
     let onDismiss: () -> Void
     @Environment(\.appLanguage) private var language
 
-    private var activeTagID: UUID? {
-        vm.filter.tagIDs.count == 1 ? vm.filter.tagIDs.first : nil
+    private var isAllTagsSelected: Bool {
+        vm.filter.tagIDs.isEmpty
     }
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
-                PopoverOptionRow(isSelected: activeTagID == nil) {
-                    vm.filter = MainWindowContentView.resolveTagPopoverTap(
+                PopoverOptionRow(isSelected: isAllTagsSelected) {
+                    let result = MainWindowContentView.resolveTagPopoverTap(
                         currentFilter: vm.filter,
                         tappedTagID: nil
                     )
-                    onDismiss()
+                    vm.filter = result.nextFilter
+                    if result.shouldDismissPopover {
+                        onDismiss()
+                    }
                 } content: {
                     HStack(spacing: SageSpacing.gutterSM) {
-                        Image(systemName: activeTagID == nil ? "checkmark" : "tag")
+                        Image(systemName: isAllTagsSelected ? "checkmark" : "tag")
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(
-                                activeTagID == nil ? SageColors.primary : SageColors.onSurfaceVariant
+                                isAllTagsSelected ? SageColors.primary : SageColors.onSurfaceVariant
                             )
                             .frame(width: 14)
 
@@ -718,13 +879,16 @@ private struct CollapsedTagsPopoverView: View {
                         .padding(.vertical, SageSpacing.gutterMD)
                 } else {
                     ForEach(vm.tags) { summary in
-                        let isSelected = activeTagID == summary.id
+                        let isSelected = vm.filter.tagIDs.contains(summary.id)
                         PopoverOptionRow(isSelected: isSelected) {
-                            vm.filter = MainWindowContentView.resolveTagPopoverTap(
+                            let result = MainWindowContentView.resolveTagPopoverTap(
                                 currentFilter: vm.filter,
                                 tappedTagID: summary.id
                             )
-                            onDismiss()
+                            vm.filter = result.nextFilter
+                            if result.shouldDismissPopover {
+                                onDismiss()
+                            }
                         } content: {
                             HStack(spacing: SageSpacing.gutterSM) {
                                 SageTagChip(name: summary.tag.name, isSelected: isSelected)
