@@ -10,114 +10,35 @@ import Testing
 struct SidebarMultiSelectTests {
     // MARK: - SidebarSelectionResolver
 
-    @Test("items(for:) maps all HighlightFilter cases and normalizes empty sources to .all")
+    @Test("items(for:) maps single and combined orthogonal HighlightFilter states")
     func sidebarSelectionResolverMapsFilterToItemsAndHandlesEmptySources() {
         let a = UUID()
         let b = UUID()
-        let t = UUID()
+        let t1 = UUID()
+        let t2 = UUID()
 
         #expect(SidebarSelectionResolver.items(for: .all) == [.all])
         #expect(SidebarSelectionResolver.items(for: .unannotated) == [.unannotated])
         #expect(SidebarSelectionResolver.items(for: .source(a)) == [.source(a)])
         #expect(SidebarSelectionResolver.items(for: .sources([a, b])) == [.source(a), .source(b)])
         #expect(SidebarSelectionResolver.items(for: .sources([])) == [.all])
-        #expect(SidebarSelectionResolver.items(for: .tag(t)) == [.tag(t)])
+        #expect(SidebarSelectionResolver.items(for: .tag(t1)) == [.tag(t1)])
+        #expect(SidebarSelectionResolver.items(for: .tags([t1, t2])) == [.tag(t1), .tag(t2)])
+
+        let combined = HighlightFilter(
+            annotationScope: .unannotated,
+            sourceIDs: [a, b],
+            tagIDs: [t1, t2]
+        )
+        #expect(
+            SidebarSelectionResolver.items(for: combined)
+                == [.unannotated, .source(a), .source(b), .tag(t1), .tag(t2)]
+        )
 
         #expect(SidebarSelectionItem.all.sourceID == nil)
         #expect(SidebarSelectionItem.unannotated.sourceID == nil)
-        #expect(SidebarSelectionItem.tag(t).sourceID == nil)
+        #expect(SidebarSelectionItem.tag(t1).sourceID == nil)
         #expect(SidebarSelectionItem.source(a).sourceID == a)
-    }
-
-    @Test("resolve(previous:next:) normalizes empty, single, multi-source, and cross-section selections deterministically")
-    func sidebarSelectionResolverNormalizesSingleMultiAndCrossSectionSelections() {
-        let a = UUID()
-        let b = UUID()
-        let tLow = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
-        let tHigh = UUID(uuidString: "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF")!
-
-        // Empty selection falls back to .all
-        #expect(SidebarSelectionResolver.resolve(previous: [.source(a)], next: []) == .all)
-        #expect(SidebarSelectionResolver.resolve(previous: [.all], next: []) == .all)
-
-        // Single and multi-source selection
-        #expect(SidebarSelectionResolver.resolve(previous: [.all], next: [.source(a)]) == .source(a))
-        #expect(
-            SidebarSelectionResolver.resolve(
-                previous: [.source(a)],
-                next: [.source(a), .source(b)]
-            ) == .sources([a, b])
-        )
-        #expect(
-            SidebarSelectionResolver.resolve(
-                previous: [.source(a), .source(b)],
-                next: [.source(b)]
-            ) == .source(b)
-        )
-
-        // Cross-section from .all into sources (Cmd-click and Shift-click)
-        #expect(
-            SidebarSelectionResolver.resolve(
-                previous: [.all],
-                next: [.all, .source(a)]
-            ) == .source(a)
-        )
-        #expect(
-            SidebarSelectionResolver.resolve(
-                previous: [.all],
-                next: [.all, .unannotated, .source(a), .source(b)]
-            ) == .sources([a, b])
-        )
-
-        // Cross-section from multiple sources to non-source (Cmd-click unannotated or #tag)
-        #expect(
-            SidebarSelectionResolver.resolve(
-                previous: [.source(a), .source(b)],
-                next: [.source(a), .source(b), .unannotated]
-            ) == .unannotated
-        )
-        #expect(
-            SidebarSelectionResolver.resolve(
-                previous: [.source(a), .source(b)],
-                next: [.source(a), .source(b), .tag(tLow)]
-            ) == .tag(tLow)
-        )
-
-        // Non-source Shift-select stability: stays on previous single non-source instead of random jump
-        #expect(
-            SidebarSelectionResolver.resolve(
-                previous: [.all],
-                next: [.all, .unannotated, .tag(tLow), .tag(tHigh)]
-            ) == .all
-        )
-
-        // Non-source Cmd-click to single added tag
-        #expect(
-            SidebarSelectionResolver.resolve(
-                previous: [.all],
-                next: [.all, .tag(tLow)]
-            ) == .tag(tLow)
-        )
-
-        // Deterministic fallback order when ambiguous non-source set has no single added item or single preserved previous
-        #expect(
-            SidebarSelectionResolver.resolve(
-                previous: [],
-                next: [.unannotated, .tag(tLow)]
-            ) == .unannotated
-        )
-        #expect(
-            SidebarSelectionResolver.resolve(
-                previous: [],
-                next: [.tag(tHigh), .tag(tLow)]
-            ) == .tag(tLow)
-        )
-        #expect(
-            SidebarSelectionResolver.resolve(
-                previous: [.source(a)],
-                next: [.source(a), .unannotated, .tag(tLow)]
-            ) == .unannotated
-        )
     }
 
     @Test("contextMenuSourceIDs returns source IDs only for pure non-empty source selections")
@@ -293,6 +214,149 @@ struct SidebarMultiSelectTests {
         #expect(mutationCount == 3)
         #expect(vm.filter == .source(zH.source.id))
         #expect(vm.highlights.map(\.id) == [zH.id])
+    }
+
+    @Test("Review Focus #1: reload prunes vanished source and orphan tag without dropping sibling orthogonal dimensions")
+    func reloadPrunesVanishedSourceAndOrphanTagPreservingSiblingDimensions() throws {
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let sourceA = makeCapturedSource(title: "Alpha Source", key: "web:https://example.com/rf1-a")
+        let sourceB = makeCapturedSource(title: "Beta Source", key: "web:https://example.com/rf1-b")
+
+        let hA = try repo.saveCaptured(
+            CapturedPayload(quote: "Quote A with tag1", source: sourceA, capturedAt: Date(timeIntervalSince1970: 100)),
+            note: "",
+            tagNames: ["tag1", "tag2"]
+        )
+        let hB1 = try repo.saveCaptured(
+            CapturedPayload(quote: "Quote B1 with tag1 and tag2", source: sourceB, capturedAt: Date(timeIntervalSince1970: 200)),
+            note: "",
+            tagNames: ["tag1", "tag2"]
+        )
+        let hB2 = try repo.saveCaptured(
+            CapturedPayload(quote: "Quote B2 with tag2", source: sourceB, capturedAt: Date(timeIntervalSince1970: 300)),
+            note: "",
+            tagNames: ["tag2"]
+        )
+
+        let vm = LibraryViewModel(repository: repo)
+        vm.reload()
+
+        let sA = hA.source.id
+        let sB = hB1.source.id
+        let tag1 = try #require(vm.tags.first(where: { $0.tag.normalizedName == "tag1" })?.id)
+        let tag2 = try #require(vm.tags.first(where: { $0.tag.normalizedName == "tag2" })?.id)
+
+        vm.filter = HighlightFilter(
+            annotationScope: .unannotated,
+            sourceIDs: [sA, sB],
+            tagIDs: [tag1, tag2]
+        )
+        vm.reload()
+        #expect(vm.filter == HighlightFilter(annotationScope: .unannotated, sourceIDs: [sA, sB], tagIDs: [tag1, tag2]))
+        #expect(vm.selectedTagSummaries.map(\.id) == vm.tags.map(\.id).filter { $0 == tag1 || $0 == tag2 })
+
+        // Externally delete sA -> prunes only sA, preserves .unannotated, [sB], [tag1, tag2]
+        try repo.deleteSource(id: sA)
+        vm.reload()
+        #expect(vm.filter == HighlightFilter(annotationScope: .unannotated, sourceIDs: [sB], tagIDs: [tag1, tag2]))
+        #expect(vm.isSingleSourceFilter == true)
+        #expect(vm.activeSourceSummary?.id == sB)
+
+        // Edit the last highlight carrying tag1 (orphan tag cleanup) -> prunes only tag1, preserves .unannotated, [sB], [tag2]
+        _ = try repo.updateHighlight(
+            id: hB1.id,
+            quote: hB1.highlight.quote,
+            note: "",
+            tagNames: ["tag2"]
+        )
+        vm.reload()
+        #expect(vm.filter == HighlightFilter(annotationScope: .unannotated, sourceIDs: [sB], tagIDs: [tag2]))
+        #expect(Set(vm.highlights.map(\.id)) == Set([hB1.id, hB2.id]))
+    }
+
+    @Test("Review Focus #3: mergeSources and deleteSources preserve annotationScope and tagIDs")
+    func mergeAndDeleteSourcesPreserveAnnotationScopeAndTagIDs() throws {
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let sourceA = makeCapturedSource(title: "Merge Alpha", key: "web:https://example.com/rf3-a")
+        let sourceB = makeCapturedSource(title: "Merge Beta", key: "web:https://example.com/rf3-b")
+        let sourceC = makeCapturedSource(title: "Anchor Gamma", key: "web:https://example.com/rf3-c")
+
+        let hA = try repo.saveCaptured(
+            CapturedPayload(quote: "Alpha unannotated", source: sourceA, capturedAt: Date(timeIntervalSince1970: 100)),
+            note: "",
+            tagNames: ["swift", "design"]
+        )
+        let hB = try repo.saveCaptured(
+            CapturedPayload(quote: "Beta unannotated", source: sourceB, capturedAt: Date(timeIntervalSince1970: 200)),
+            note: "",
+            tagNames: ["swift", "design"]
+        )
+        let hC = try repo.saveCaptured(
+            CapturedPayload(quote: "Gamma keeper", source: sourceC, capturedAt: Date(timeIntervalSince1970: 300)),
+            note: "",
+            tagNames: ["swift", "design"]
+        )
+
+        let vm = LibraryViewModel(repository: repo)
+        vm.reload()
+
+        let sA = hA.source.id
+        let sB = hB.source.id
+        let sC = hC.source.id
+        let swiftTag = try #require(vm.tags.first(where: { $0.tag.normalizedName == "swift" })?.id)
+        let designTag = try #require(vm.tags.first(where: { $0.tag.normalizedName == "design" })?.id)
+
+        // 1. mergeSources converges sourceIDs to [sA] while preserving .unannotated and [swiftTag, designTag]
+        vm.filter = HighlightFilter(
+            annotationScope: .unannotated,
+            sourceIDs: [sA, sB],
+            tagIDs: [swiftTag, designTag]
+        )
+        vm.reload()
+        vm.mergeSources(from: [sA, sB], into: sA)
+        #expect(
+            vm.filter == HighlightFilter(
+                annotationScope: .unannotated,
+                sourceIDs: [sA],
+                tagIDs: [swiftTag, designTag]
+            )
+        )
+        #expect(vm.isSingleSourceFilter == true)
+        #expect(vm.activeSourceSummary?.id == sA)
+        #expect(Set(vm.highlights.map(\.id)) == Set([hA.id, hB.id]))
+
+        // 2. deleteSources removes sA while preserving .unannotated and [swiftTag, designTag] (sC still owns both tags)
+        vm.filter = HighlightFilter(
+            annotationScope: .unannotated,
+            sourceIDs: [sA, sC],
+            tagIDs: [swiftTag, designTag]
+        )
+        vm.reload()
+        vm.deleteSources(ids: [sA])
+        #expect(
+            vm.filter == HighlightFilter(
+                annotationScope: .unannotated,
+                sourceIDs: [sC],
+                tagIDs: [swiftTag, designTag]
+            )
+        )
+
+        // 3. Deleting the last selected source (while a non-selected source still holds the tags) clears only sourceIDs
+        let sourceD = makeCapturedSource(title: "Backup Delta", key: "web:https://example.com/rf3-d")
+        _ = try repo.saveCaptured(
+            CapturedPayload(quote: "Delta backup", source: sourceD, capturedAt: Date(timeIntervalSince1970: 400)),
+            note: "",
+            tagNames: ["swift", "design"]
+        )
+        vm.reload()
+        vm.deleteSources(ids: [sC])
+        #expect(
+            vm.filter == HighlightFilter(
+                annotationScope: .unannotated,
+                sourceIDs: [],
+                tagIDs: [swiftTag, designTag]
+            )
+        )
     }
 
     @Test("batch source merge and delete failures preserve filter, file statuses, and set error banner without mutating")
@@ -471,6 +535,21 @@ struct SidebarMultiSelectTests {
             #expect(vm.selectedSourceSummaries.count == 2)
             #expect(multiMode == .multiple(vm.selectedSourceSummaries))
             #expect(MainWindowContentView.toolbarExportHelpText(for: multiMode) == "导出所选来源为 Markdown")
+
+            // Combined orthogonal filters preserve export scope driven solely by sourceIDs
+            vm.filter = HighlightFilter(annotationScope: .unannotated, sourceIDs: [aID], tagIDs: [tagID])
+            vm.reload()
+            #expect(vm.isSingleSourceFilter == true)
+            #expect(vm.activeSourceSummary?.id == aID)
+            #expect(MainWindowContentView.toolbarExportMode(for: vm) == .single(summaryA))
+
+            vm.filter = HighlightFilter(annotationScope: .unannotated, sourceIDs: [aID, bID], tagIDs: [tagID])
+            vm.reload()
+            #expect(MainWindowContentView.toolbarExportMode(for: vm) == .multiple(vm.selectedSourceSummaries))
+
+            vm.filter = HighlightFilter(annotationScope: .unannotated, tagIDs: [tagID])
+            vm.reload()
+            #expect(MainWindowContentView.toolbarExportMode(for: vm) == .all)
 
             // SidebarView constructs cleanly under multi-source filter state
             let sidebar = SidebarView(vm: vm)

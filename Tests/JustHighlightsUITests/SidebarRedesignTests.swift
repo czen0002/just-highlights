@@ -13,7 +13,7 @@ import Testing
 struct SidebarRedesignTests {
     // MARK: - SidebarSourceClickResolver
 
-    @Test("Plain click selects clicked source and sets anchor across all prior filter states")
+    @Test("Plain click sets clicked source preserving orthogonal dimensions and re-clicking sole source clears only sources")
     func plainClickSelectsSingleSourceAndSetsAnchor() {
         let a = UUID()
         let b = UUID()
@@ -21,7 +21,14 @@ struct SidebarRedesignTests {
         let t = UUID()
         let ordered = [a, b, c]
 
-        for prior in [HighlightFilter.all, .unannotated, .tag(t), .source(a), .sources([a, c])] {
+        for prior in [
+            HighlightFilter.all,
+            .unannotated,
+            .tag(t),
+            .source(a),
+            .sources([a, c]),
+            HighlightFilter(annotationScope: .unannotated, sourceIDs: [a], tagIDs: [t])
+        ] {
             let result = SidebarSourceClickResolver.nextFilter(
                 current: prior,
                 clickedSourceID: b,
@@ -29,12 +36,33 @@ struct SidebarRedesignTests {
                 modifiers: [],
                 anchorSourceID: a
             )
-            #expect(result.filter == .source(b))
+            #expect(result.filter == prior.settingSources([b]))
             #expect(result.anchorSourceID == b)
         }
+
+        // Re-clicking the sole selected source clears sourceIDs while preserving annotationScope & tagIDs
+        let clearPure = SidebarSourceClickResolver.nextFilter(
+            current: .source(b),
+            clickedSourceID: b,
+            orderedSourceIDs: ordered,
+            modifiers: [],
+            anchorSourceID: b
+        )
+        #expect(clearPure.filter == .all)
+        #expect(clearPure.anchorSourceID == nil)
+
+        let clearCombined = SidebarSourceClickResolver.nextFilter(
+            current: HighlightFilter(annotationScope: .unannotated, sourceIDs: [b], tagIDs: [t]),
+            clickedSourceID: b,
+            orderedSourceIDs: ordered,
+            modifiers: [],
+            anchorSourceID: b
+        )
+        #expect(clearCombined.filter == HighlightFilter(annotationScope: .unannotated, sourceIDs: [], tagIDs: [t]))
+        #expect(clearCombined.anchorSourceID == nil)
     }
 
-    @Test("Command-click toggles sources in and out of multi-source selection and updates anchor")
+    @Test("Command-click toggles sources in and out preserving orthogonal dimensions and updates anchor")
     func commandClickTogglesSourcesAndNormalizesSingleOrEmpty() {
         let a = UUID()
         let b = UUID()
@@ -42,8 +70,13 @@ struct SidebarRedesignTests {
         let t = UUID()
         let ordered = [a, b, c]
 
-        // From non-source filters (.all, .unannotated, .tag) -> selects clicked single source
-        for prior in [HighlightFilter.all, .unannotated, .tag(t)] {
+        // From non-source filters (.all, .unannotated, .tag, combined) -> adds source while preserving other dimensions
+        for prior in [
+            HighlightFilter.all,
+            .unannotated,
+            .tag(t),
+            HighlightFilter(annotationScope: .unannotated, tagIDs: [t])
+        ] {
             let result = SidebarSourceClickResolver.nextFilter(
                 current: prior,
                 clickedSourceID: a,
@@ -51,22 +84,23 @@ struct SidebarRedesignTests {
                 modifiers: [.command],
                 anchorSourceID: nil
             )
-            #expect(result.filter == .source(a))
+            #expect(result.filter == prior.settingSources([a]))
             #expect(result.anchorSourceID == a)
         }
 
-        // From .source(a) + Cmd-click b -> .sources([a, b])
+        // From combined filter with source a + Cmd-click b -> sources [a, b], preserves .unannotated & tag t
+        let startCombined = HighlightFilter(annotationScope: .unannotated, sourceIDs: [a], tagIDs: [t])
         let addB = SidebarSourceClickResolver.nextFilter(
-            current: .source(a),
+            current: startCombined,
             clickedSourceID: b,
             orderedSourceIDs: ordered,
             modifiers: [.command],
             anchorSourceID: a
         )
-        #expect(addB.filter == .sources([a, b]))
+        #expect(addB.filter == HighlightFilter(annotationScope: .unannotated, sourceIDs: [a, b], tagIDs: [t]))
         #expect(addB.anchorSourceID == b)
 
-        // From .sources([a, b]) + Cmd-click c -> .sources([a, b, c])
+        // Add c -> [a, b, c]
         let addC = SidebarSourceClickResolver.nextFilter(
             current: addB.filter,
             clickedSourceID: c,
@@ -74,7 +108,7 @@ struct SidebarRedesignTests {
             modifiers: [.command],
             anchorSourceID: addB.anchorSourceID
         )
-        #expect(addC.filter == .sources([a, b, c]))
+        #expect(addC.filter == HighlightFilter(annotationScope: .unannotated, sourceIDs: [a, b, c], tagIDs: [t]))
         #expect(addC.anchorSourceID == c)
 
         // Toggle off non-anchor (b) -> keeps anchor c
@@ -85,10 +119,10 @@ struct SidebarRedesignTests {
             modifiers: [.command],
             anchorSourceID: addC.anchorSourceID
         )
-        #expect(removeB.filter == .sources([a, c]))
+        #expect(removeB.filter == HighlightFilter(annotationScope: .unannotated, sourceIDs: [a, c], tagIDs: [t]))
         #expect(removeB.anchorSourceID == c)
 
-        // Toggle off anchor (c) when one source remains -> collapses to .source(a) and updates anchor to a
+        // Toggle off anchor (c) when one source remains -> [a] and updates anchor to a
         let removeC = SidebarSourceClickResolver.nextFilter(
             current: removeB.filter,
             clickedSourceID: c,
@@ -96,10 +130,10 @@ struct SidebarRedesignTests {
             modifiers: [.command],
             anchorSourceID: removeB.anchorSourceID
         )
-        #expect(removeC.filter == .source(a))
+        #expect(removeC.filter == HighlightFilter(annotationScope: .unannotated, sourceIDs: [a], tagIDs: [t]))
         #expect(removeC.anchorSourceID == a)
 
-        // Toggle off sole remaining source (a) -> falls back to .all and clears anchor
+        // Toggle off sole remaining source (a) -> clears only sourceIDs, keeps .unannotated & tag t, clears anchor
         let removeLast = SidebarSourceClickResolver.nextFilter(
             current: removeC.filter,
             clickedSourceID: a,
@@ -107,28 +141,29 @@ struct SidebarRedesignTests {
             modifiers: [.command],
             anchorSourceID: removeC.anchorSourceID
         )
-        #expect(removeLast.filter == .all)
+        #expect(removeLast.filter == HighlightFilter(annotationScope: .unannotated, sourceIDs: [], tagIDs: [t]))
         #expect(removeLast.anchorSourceID == nil)
     }
 
-    @Test("Shift-click selects contiguous forward or reverse range and falls back cleanly when anchor is missing")
+    @Test("Shift-click selects contiguous forward or reverse range preserving orthogonal dimensions and falls back cleanly when anchor is missing")
     func shiftClickSelectsContiguousRangeAndHandlesEdgeCases() {
         let a = UUID()
         let b = UUID()
         let c = UUID()
         let d = UUID()
         let missing = UUID()
+        let t = UUID()
         let ordered = [a, b, c, d]
 
-        // Forward range: a -> c
+        // Forward range: a -> c preserving .unannotated & tag t
         let forward = SidebarSourceClickResolver.nextFilter(
-            current: .source(a),
+            current: HighlightFilter(annotationScope: .unannotated, sourceIDs: [a], tagIDs: [t]),
             clickedSourceID: c,
             orderedSourceIDs: ordered,
             modifiers: [.shift],
             anchorSourceID: a
         )
-        #expect(forward.filter == .sources([a, b, c]))
+        #expect(forward.filter == HighlightFilter(annotationScope: .unannotated, sourceIDs: [a, b, c], tagIDs: [t]))
         #expect(forward.anchorSourceID == a)
 
         // Reverse range: d -> b
@@ -142,48 +177,48 @@ struct SidebarRedesignTests {
         #expect(reverse.filter == .sources([b, c, d]))
         #expect(reverse.anchorSourceID == d)
 
-        // Same anchor and clicked -> single .source(b)
+        // Same anchor and clicked -> single source b preserving orthogonal tag
         let same = SidebarSourceClickResolver.nextFilter(
-            current: .sources([a, b, c]),
+            current: HighlightFilter(sourceIDs: [a, b, c], tagIDs: [t]),
             clickedSourceID: b,
             orderedSourceIDs: ordered,
             modifiers: [.shift],
             anchorSourceID: b
         )
-        #expect(same.filter == .source(b))
+        #expect(same.filter == HighlightFilter(sourceIDs: [b], tagIDs: [t]))
         #expect(same.anchorSourceID == b)
 
-        // Nil anchor -> fallback to single selection
+        // Nil anchor -> fallback to single selection preserving .unannotated & tag t
         let nilAnchor = SidebarSourceClickResolver.nextFilter(
-            current: .all,
+            current: HighlightFilter(annotationScope: .unannotated, tagIDs: [t]),
             clickedSourceID: c,
             orderedSourceIDs: ordered,
             modifiers: [.shift],
             anchorSourceID: nil
         )
-        #expect(nilAnchor.filter == .source(c))
+        #expect(nilAnchor.filter == HighlightFilter(annotationScope: .unannotated, sourceIDs: [c], tagIDs: [t]))
         #expect(nilAnchor.anchorSourceID == c)
 
-        // Stale anchor not in orderedSourceIDs -> fallback to single selection
+        // Stale anchor not in orderedSourceIDs -> fallback to single selection preserving .unannotated
         let staleAnchor = SidebarSourceClickResolver.nextFilter(
-            current: .source(missing),
+            current: HighlightFilter(annotationScope: .unannotated, sourceIDs: [missing]),
             clickedSourceID: b,
             orderedSourceIDs: ordered,
             modifiers: [.shift],
             anchorSourceID: missing
         )
-        #expect(staleAnchor.filter == .source(b))
+        #expect(staleAnchor.filter == HighlightFilter(annotationScope: .unannotated, sourceIDs: [b]))
         #expect(staleAnchor.anchorSourceID == b)
 
-        // Shift+Command additive range: existing selection {a} union range [c...d] -> {a, c, d}
+        // Shift+Command additive range: existing selection {a, c} union range [c...d] -> {a, c, d} preserving tag t
         let additiveRange = SidebarSourceClickResolver.nextFilter(
-            current: .sources([a, c]),
+            current: HighlightFilter(sourceIDs: [a, c], tagIDs: [t]),
             clickedSourceID: d,
             orderedSourceIDs: ordered,
             modifiers: [.shift, .command],
             anchorSourceID: c
         )
-        #expect(additiveRange.filter == .sources([a, c, d]))
+        #expect(additiveRange.filter == HighlightFilter(sourceIDs: [a, c, d], tagIDs: [t]))
         #expect(additiveRange.anchorSourceID == c)
     }
 
@@ -237,6 +272,23 @@ struct SidebarRedesignTests {
                 orderedSourceIDs: ordered
             ) == nil
         )
+
+        // Orthogonal filter with sources keeps valid anchor; orthogonal filter without sources returns nil
+        let t = UUID()
+        #expect(
+            SidebarSourceClickResolver.syncedAnchorSourceID(
+                currentAnchor: c,
+                for: HighlightFilter(annotationScope: .unannotated, sourceIDs: [b, c], tagIDs: [t]),
+                orderedSourceIDs: ordered
+            ) == c
+        )
+        #expect(
+            SidebarSourceClickResolver.syncedAnchorSourceID(
+                currentAnchor: a,
+                for: HighlightFilter(annotationScope: .unannotated, tagIDs: [t]),
+                orderedSourceIDs: ordered
+            ) == nil
+        )
     }
 
     @Test("Context menu target preserves multi-source selection when right-clicking a selected source")
@@ -277,6 +329,28 @@ struct SidebarRedesignTests {
             allSources: all
         )
         #expect(allFilterTarget == .single(sB))
+
+        // Orthogonal combined filter with multi-source selection still routes multi-source menu for selected sources
+        let t = UUID()
+        let combinedFilter = HighlightFilter(
+            annotationScope: .unannotated,
+            sourceIDs: [sA.id, sB.id],
+            tagIDs: [t]
+        )
+        #expect(
+            SidebarSourceClickResolver.contextMenuTarget(
+                forClickedSource: sA,
+                activeFilter: combinedFilter,
+                allSources: all
+            ) == .multiple([sA, sB])
+        )
+        #expect(
+            SidebarSourceClickResolver.contextMenuTarget(
+                forClickedSource: sC,
+                activeFilter: combinedFilter,
+                allSources: all
+            ) == .single(sC)
+        )
     }
 
     // MARK: - Dynamic Capture Shortcut Display

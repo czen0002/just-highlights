@@ -147,31 +147,36 @@ public final class LibraryViewModel: ObservableObject {
     }
 
     public var isSingleSourceFilter: Bool {
-        if case .source = filter {
-            return true
-        }
-        return false
+        filter.sourceIDs.count == 1
     }
 
     public var activeSourceSummary: SourceSummary? {
-        guard case .source(let sourceID) = filter else {
+        guard filter.sourceIDs.count == 1, let onlyID = filter.sourceIDs.first else {
             return nil
         }
-        return sources.first(where: { $0.id == sourceID })
+        return sources.first(where: { $0.id == onlyID })
     }
 
     public var selectedSourceSummaries: [SourceSummary] {
-        let selectedIDs = filter.selectedSourceIDs
+        let selectedIDs = filter.sourceIDs
         guard !selectedIDs.isEmpty else {
             return []
         }
         return sources.filter { selectedIDs.contains($0.id) }
     }
 
+    public var selectedTagSummaries: [TagSummary] {
+        let selectedIDs = filter.tagIDs
+        guard !selectedIDs.isEmpty else {
+            return []
+        }
+        return tags.filter { selectedIDs.contains($0.id) }
+    }
+
     public func canGoToSource(sourceID: UUID) -> Bool {
         let hasActiveSearchQuery = !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let isAlreadySingleTargetSource = filter.selectedSourceIDs == [sourceID]
-        return !(isAlreadySingleTargetSource && !hasActiveSearchQuery)
+        let isPureSingleTargetSource = (filter == .source(sourceID))
+        return !(isPureSingleTargetSource && !hasActiveSearchQuery)
     }
 
     public var currentHeaderTitle: String {
@@ -179,23 +184,47 @@ public final class LibraryViewModel: ObservableObject {
     }
 
     public func headerTitle(language: ResolvedLanguage?) -> String {
-        switch filter {
-        case .all:
+        if filter.isAll {
             return L10n.Sidebar.allHighlights(language: language)
-        case .unannotated:
-            return L10n.Sidebar.unannotated(language: language)
-        case .source(let sourceID):
-            return sources.first(where: { $0.id == sourceID })?.source.title
-                ?? L10n.MainWindow.sourceHeaderFallback(language: language)
-        case .sources(let sourceIDs):
-            let count = selectedSourceSummaries.isEmpty ? sourceIDs.count : selectedSourceSummaries.count
-            return L10n.MainWindow.selectedSourcesHeader(count, language: language)
-        case .tag(let tagID):
-            if let tag = tags.first(where: { $0.id == tagID })?.tag {
-                return "#\(tag.name)"
-            }
-            return L10n.MainWindow.tagHeaderFallback(language: language)
         }
+
+        var segments: [String] = []
+
+        if filter.annotationScope == .unannotated {
+            segments.append(L10n.Sidebar.unannotated(language: language))
+        }
+
+        if !filter.sourceIDs.isEmpty {
+            if filter.sourceIDs.count == 1 {
+                segments.append(
+                    activeSourceSummary?.source.title
+                        ?? L10n.MainWindow.sourceHeaderFallback(language: language)
+                )
+            } else {
+                let count = selectedSourceSummaries.isEmpty ? filter.sourceIDs.count : selectedSourceSummaries.count
+                segments.append(L10n.MainWindow.selectedSourcesHeader(count, language: language))
+            }
+        }
+
+        if !filter.tagIDs.isEmpty {
+            if filter.tagIDs.count == 1 {
+                if let first = selectedTagSummaries.first {
+                    segments.append("#\(first.tag.name)")
+                } else {
+                    segments.append(L10n.MainWindow.tagHeaderFallback(language: language))
+                }
+            } else {
+                if let first = selectedTagSummaries.first {
+                    segments.append("#\(first.tag.name) +\(filter.tagIDs.count - 1)")
+                } else {
+                    segments.append(L10n.MainWindow.selectedTagsHeader(filter.tagIDs.count, language: language))
+                }
+            }
+        }
+
+        return segments.isEmpty
+            ? L10n.Sidebar.allHighlights(language: language)
+            : segments.joined(separator: " · ")
     }
 
     public var filteredSourcesForSidebar: [SourceSummary] {
@@ -295,19 +324,15 @@ public final class LibraryViewModel: ObservableObject {
                 sourceFileStatuses = prunedStatuses
             }
 
-            switch filter {
-            case .source(let sourceID) where !fetchedSources.contains(where: { $0.id == sourceID }):
-                filter = .all
-            case .sources(let sourceIDs):
-                let existingIDs = Set(fetchedSources.map(\.id))
-                let normalized = HighlightFilter.forSources(sourceIDs.intersection(existingIDs))
-                if normalized != filter {
-                    filter = normalized
-                }
-            case .tag(let tagID) where !fetchedTags.contains(where: { $0.id == tagID }):
-                filter = .all
-            default:
-                break
+            let existingSourceIDs = Set(fetchedSources.map(\.id))
+            let existingTagIDs = Set(fetchedTags.map(\.id))
+            let prunedFilter = HighlightFilter(
+                annotationScope: filter.annotationScope,
+                sourceIDs: filter.sourceIDs.intersection(existingSourceIDs),
+                tagIDs: filter.tagIDs.intersection(existingTagIDs)
+            )
+            if prunedFilter != filter {
+                filter = prunedFilter
             }
 
             let fetchedHighlights = try repository.fetchHighlights(
@@ -665,15 +690,10 @@ public final class LibraryViewModel: ObservableObject {
             for id in movingIDs {
                 clearLocalFileStatus(for: id)
             }
-            switch filter {
-            case .source(let currentID) where movingIDs.contains(currentID):
-                filter = .source(targetSourceID)
-            case .sources(let activeIDs) where !activeIDs.isDisjoint(with: movingIDs):
-                filter = HighlightFilter.forSources(
-                    activeIDs.subtracting(movingIDs).union([targetSourceID])
+            if !filter.sourceIDs.isDisjoint(with: movingIDs) {
+                filter = filter.settingSources(
+                    filter.sourceIDs.subtracting(movingIDs).union([targetSourceID])
                 )
-            default:
-                break
             }
             reload()
             onMutation?()
@@ -693,13 +713,8 @@ public final class LibraryViewModel: ObservableObject {
             for id in ids {
                 clearLocalFileStatus(for: id)
             }
-            switch filter {
-            case .source(let currentID) where ids.contains(currentID):
-                filter = .all
-            case .sources(let activeIDs) where !activeIDs.isDisjoint(with: ids):
-                filter = HighlightFilter.forSources(activeIDs.subtracting(ids))
-            default:
-                break
+            if !filter.sourceIDs.isDisjoint(with: ids) {
+                filter = filter.settingSources(filter.sourceIDs.subtracting(ids))
             }
             reload()
             onMutation?()

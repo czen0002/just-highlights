@@ -80,6 +80,24 @@ struct InspectorGoToSourceTests {
         vm.filter = .sources([sourceA.id])
         vm.searchQuery = ""
         #expect(vm.canGoToSource(sourceID: sourceA.id) == false)
+
+        // Review Focus #4: single-source combined with tag or unannotated stays enabled,
+        // and focusHighlight resets to pure .source(sourceA.id).
+        vm.filter = HighlightFilter(sourceIDs: [sourceA.id], tagIDs: [tagID])
+        vm.searchQuery = ""
+        #expect(vm.canGoToSource(sourceID: sourceA.id) == true)
+
+        vm.filter = HighlightFilter(annotationScope: .unannotated, sourceIDs: [sourceA.id])
+        vm.searchQuery = ""
+        #expect(vm.canGoToSource(sourceID: sourceA.id) == true)
+
+        vm.filter = HighlightFilter(annotationScope: .unannotated, sourceIDs: [sourceA.id], tagIDs: [tagID])
+        vm.searchQuery = ""
+        #expect(vm.canGoToSource(sourceID: sourceA.id) == true)
+
+        #expect(vm.focusHighlight(id: hA.id) == true)
+        #expect(vm.filter == .source(sourceA.id))
+        #expect(vm.canGoToSource(sourceID: sourceA.id) == false)
     }
 
     @Test("focusHighlight emits and consumes sidebarScrollRequest across filters and search")

@@ -37,57 +37,55 @@ internal enum SidebarSourceClickResolver {
                 let upper = max(anchorIndex, clickedIndex)
                 let rangeIDs = Set(orderedSourceIDs[lower...upper])
                 let targetIDs = isCommand
-                    ? current.selectedSourceIDs.union(rangeIDs)
+                    ? current.sourceIDs.union(rangeIDs)
                     : rangeIDs
                 return SidebarSourceClickResult(
-                    filter: HighlightFilter.forSources(targetIDs),
+                    filter: current.settingSources(targetIDs),
                     anchorSourceID: anchorID
                 )
             }
             return SidebarSourceClickResult(
-                filter: .source(clickedSourceID),
+                filter: current.settingSources([clickedSourceID]),
                 anchorSourceID: clickedSourceID
             )
         }
 
         if isCommand {
-            let previous = SidebarSelectionResolver.items(for: current)
-            let clickedItem = SidebarSelectionItem.source(clickedSourceID)
-            var next = previous
-            let wasPresent = next.contains(clickedItem)
+            var nextSourceIDs = current.sourceIDs
+            let wasPresent = nextSourceIDs.contains(clickedSourceID)
             if wasPresent {
-                next.remove(clickedItem)
+                nextSourceIDs.remove(clickedSourceID)
             } else {
-                next.insert(clickedItem)
+                nextSourceIDs.insert(clickedSourceID)
             }
-            let resolved = SidebarSelectionResolver.resolve(previous: previous, next: next)
-            let remainingIDs = resolved.selectedSourceIDs
 
             let nextAnchor: UUID?
-            if !wasPresent && remainingIDs.contains(clickedSourceID) {
+            if !wasPresent {
                 nextAnchor = clickedSourceID
-            } else if remainingIDs.isEmpty {
+            } else if nextSourceIDs.isEmpty {
                 nextAnchor = nil
-            } else if let anchorID = anchorSourceID, remainingIDs.contains(anchorID) {
+            } else if let anchorID = anchorSourceID, nextSourceIDs.contains(anchorID) {
                 nextAnchor = anchorID
             } else {
-                nextAnchor = orderedSourceIDs.first(where: { remainingIDs.contains($0) })
-                    ?? remainingIDs.first
+                nextAnchor = orderedSourceIDs.first(where: { nextSourceIDs.contains($0) })
+                    ?? nextSourceIDs.first
             }
 
             return SidebarSourceClickResult(
-                filter: resolved,
+                filter: current.settingSources(nextSourceIDs),
                 anchorSourceID: nextAnchor
             )
         }
 
-        let previous = SidebarSelectionResolver.items(for: current)
-        let resolved = SidebarSelectionResolver.resolve(
-            previous: previous,
-            next: [.source(clickedSourceID)]
-        )
+        if current.sourceIDs == [clickedSourceID] {
+            return SidebarSourceClickResult(
+                filter: current.clearingSources(),
+                anchorSourceID: nil
+            )
+        }
+
         return SidebarSourceClickResult(
-            filter: resolved,
+            filter: current.settingSources([clickedSourceID]),
             anchorSourceID: clickedSourceID
         )
     }
@@ -361,7 +359,7 @@ public struct SidebarView: View {
                 title: L10n.Sidebar.allHighlights(language: language),
                 systemImage: "tray",
                 count: vm.counts.all,
-                isSelected: vm.filter == .all
+                isSelected: vm.filter.isAll
             ) {
                 vm.filter = .all
                 anchorSourceID = nil
@@ -371,10 +369,9 @@ public struct SidebarView: View {
                 title: L10n.Sidebar.unannotated(language: language),
                 systemImage: "note.text",
                 count: vm.counts.unannotated,
-                isSelected: vm.filter == .unannotated
+                isSelected: vm.filter.annotationScope == .unannotated
             ) {
-                vm.filter = .unannotated
-                anchorSourceID = nil
+                vm.filter = vm.filter.togglingUnannotated()
             }
         }
     }
@@ -455,14 +452,13 @@ public struct SidebarView: View {
                         verticalSpacing: SageSpacing.gutterXS
                     ) {
                         ForEach(displayedTags) { summary in
-                            let isSelected = vm.filter == .tag(summary.id)
+                            let isSelected = vm.filter.tagIDs.contains(summary.id)
                             SageTagChip(
                                 name: summary.tag.name,
                                 count: summary.highlightCount,
                                 isSelected: isSelected,
                                 onTap: {
-                                    vm.filter = isSelected ? .all : .tag(summary.id)
-                                    anchorSourceID = nil
+                                    vm.filter = vm.filter.togglingTag(summary.id)
                                 }
                             )
                         }

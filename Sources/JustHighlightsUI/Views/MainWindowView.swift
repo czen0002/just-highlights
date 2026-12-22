@@ -251,7 +251,8 @@ struct MainWindowContentView: View {
         for vm: LibraryViewModel,
         language: ResolvedLanguage? = nil
     ) -> String {
-        if case .tag(let tagID) = vm.filter,
+        if vm.filter.tagIDs.count == 1,
+           let tagID = vm.filter.tagIDs.first,
            let summary = vm.tags.first(where: { $0.id == tagID }) {
             return "#\(summary.tag.name)"
         }
@@ -263,28 +264,21 @@ struct MainWindowContentView: View {
         tappedSourceID: UUID,
         isCommandPressed: Bool
     ) -> (nextFilter: HighlightFilter, shouldDismissPopover: Bool) {
-        let previous = SidebarSelectionResolver.items(for: currentFilter)
         if isCommandPressed {
-            var next = previous
-            let item = SidebarSelectionItem.source(tappedSourceID)
-            if next.contains(item) {
-                next.remove(item)
+            var nextSourceIDs = currentFilter.sourceIDs
+            if nextSourceIDs.contains(tappedSourceID) {
+                nextSourceIDs.remove(tappedSourceID)
             } else {
-                next.insert(item)
+                nextSourceIDs.insert(tappedSourceID)
             }
-            let resolved = SidebarSelectionResolver.resolve(previous: previous, next: next)
-            return (resolved, false)
+            return (currentFilter.settingSources(nextSourceIDs), false)
         }
 
-        if currentFilter == .source(tappedSourceID) {
-            return (.all, true)
+        if currentFilter.sourceIDs == [tappedSourceID] {
+            return (currentFilter.clearingSources(), true)
         }
 
-        let resolved = SidebarSelectionResolver.resolve(
-            previous: previous,
-            next: [.source(tappedSourceID)]
-        )
-        return (resolved, true)
+        return (currentFilter.settingSources([tappedSourceID]), true)
     }
 
     internal static func resolveTagPopoverTap(
@@ -292,20 +286,13 @@ struct MainWindowContentView: View {
         tappedTagID: UUID?
     ) -> HighlightFilter {
         guard let tappedTagID else {
-            return .all
+            return currentFilter.clearingTags()
         }
-        if currentFilter == .tag(tappedTagID) {
-            return .all
-        }
-        let previous = SidebarSelectionResolver.items(for: currentFilter)
-        return SidebarSelectionResolver.resolve(previous: previous, next: [.tag(tappedTagID)])
+        return currentFilter.togglingTag(tappedTagID)
     }
 
     private static func isTagFilterActive(_ filter: HighlightFilter) -> Bool {
-        if case .tag = filter {
-            return true
-        }
-        return false
+        !filter.tagIDs.isEmpty
     }
 
     // MARK: - Actions & Coordination
@@ -691,10 +678,7 @@ private struct CollapsedTagsPopoverView: View {
     @Environment(\.appLanguage) private var language
 
     private var activeTagID: UUID? {
-        if case .tag(let id) = vm.filter {
-            return id
-        }
-        return nil
+        vm.filter.tagIDs.count == 1 ? vm.filter.tagIDs.first : nil
     }
 
     var body: some View {

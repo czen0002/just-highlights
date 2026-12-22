@@ -139,17 +139,17 @@ struct AppLocalizationIntegrationTests {
                 let h1 = try repo.saveCaptured(
                     CapturedPayload(quote: "First quote", source: source1, capturedAt: Date(timeIntervalSince1970: 100)),
                     note: "",
-                    tagNames: []
+                    tagNames: ["swift", "design"]
                 )
                 let h2 = try repo.saveCaptured(
                     CapturedPayload(quote: "Second quote", source: source1, capturedAt: Date(timeIntervalSince1970: 200)),
                     note: "",
-                    tagNames: []
+                    tagNames: ["swift"]
                 )
                 let h3 = try repo.saveCaptured(
                     CapturedPayload(quote: "Third quote", source: source2, capturedAt: Date(timeIntervalSince1970: 300)),
                     note: "",
-                    tagNames: []
+                    tagNames: ["design"]
                 )
 
                 let vm = LibraryViewModel(repository: repo)
@@ -196,7 +196,13 @@ struct AppLocalizationIntegrationTests {
                 #expect(MainWindowContentView.isErrorNotice(L10n.Notice.exportFailed("disk full", language: language)) == true)
                 #expect(MainWindowContentView.isErrorNotice(L10n.Notice.openLocalFileFailed("denied", language: language)) == true)
 
-                // 6. Header titles across filter variants
+                // 6. Header titles across single and combined orthogonal filter variants
+                let swiftTag = try #require(vm.tags.first(where: { $0.tag.normalizedName == "swift" }))
+                let designTag = try #require(vm.tags.first(where: { $0.tag.normalizedName == "design" }))
+                let firstSelectedTagName = try #require(
+                    vm.tags.first(where: { $0.id == swiftTag.id || $0.id == designTag.id })?.tag.name
+                )
+
                 vm.filter = .all
                 #expect(vm.currentHeaderTitle == L10n.Sidebar.allHighlights(language: language))
 
@@ -211,6 +217,33 @@ struct AppLocalizationIntegrationTests {
 
                 vm.filter = .tag(UUID())
                 #expect(vm.currentHeaderTitle == L10n.MainWindow.tagHeaderFallback(language: language))
+
+                vm.filter = .tag(swiftTag.id)
+                #expect(vm.currentHeaderTitle == "#swift")
+
+                vm.filter = .tags([swiftTag.id, designTag.id])
+                #expect(vm.currentHeaderTitle == "#\(firstSelectedTagName) +1")
+
+                vm.filter = .tags([UUID(), UUID()])
+                #expect(vm.currentHeaderTitle == L10n.MainWindow.selectedTagsHeader(2, language: language))
+
+                vm.filter = HighlightFilter(annotationScope: .unannotated, sourceIDs: [h1.source.id])
+                #expect(
+                    vm.currentHeaderTitle == "\(L10n.Sidebar.unannotated(language: language)) · Paper One"
+                )
+
+                vm.filter = HighlightFilter(
+                    annotationScope: .unannotated,
+                    sourceIDs: [h1.source.id, h3.source.id],
+                    tagIDs: [swiftTag.id, designTag.id]
+                )
+                #expect(
+                    vm.currentHeaderTitle
+                        == "\(L10n.Sidebar.unannotated(language: language)) · \(L10n.MainWindow.selectedSourcesHeader(2, language: language)) · #\(firstSelectedTagName) +1"
+                )
+
+                vm.filter = HighlightFilter(sourceIDs: [h1.source.id], tagIDs: [designTag.id])
+                #expect(vm.currentHeaderTitle == "Paper One · #design")
 
                 // 7. NoticeMessage computed values
                 #expect(NoticeMessage.emptySelection == L10n.Notice.emptySelection(language: language))

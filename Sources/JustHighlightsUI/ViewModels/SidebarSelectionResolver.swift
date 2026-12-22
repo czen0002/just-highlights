@@ -17,58 +17,21 @@ public enum SidebarSelectionItem: Hashable, Sendable {
 
 public enum SidebarSelectionResolver {
     public static func items(for filter: HighlightFilter) -> Set<SidebarSelectionItem> {
-        switch filter {
-        case .all:
+        if filter.isAll {
             return [.all]
-        case .unannotated:
-            return [.unannotated]
-        case .source(let id):
-            return [.source(id)]
-        case .sources(let ids):
-            return ids.isEmpty ? [.all] : Set(ids.map { .source($0) })
-        case .tag(let id):
-            return [.tag(id)]
-        }
-    }
-
-    public static func resolve(
-        previous: Set<SidebarSelectionItem>,
-        next: Set<SidebarSelectionItem>
-    ) -> HighlightFilter {
-        guard !next.isEmpty else {
-            return .all
         }
 
-        let (nextSourceIDs, nextNonSources) = partition(next)
-
-        if nextNonSources.isEmpty {
-            return HighlightFilter.forSources(nextSourceIDs)
+        var result: Set<SidebarSelectionItem> = []
+        if filter.annotationScope == .unannotated {
+            result.insert(.unannotated)
         }
-
-        if nextSourceIDs.isEmpty {
-            let addedNonSources = nextNonSources.subtracting(previous)
-            if addedNonSources.count == 1, let singleAdded = addedNonSources.first {
-                return filter(forNonSource: singleAdded)
-            }
-            if previous.count == 1,
-               let onlyPrevious = previous.first,
-               nextNonSources.contains(onlyPrevious) {
-                return filter(forNonSource: onlyPrevious)
-            }
-            return deterministicNonSourceFilter(from: nextNonSources)
+        for id in filter.sourceIDs {
+            result.insert(.source(id))
         }
-
-        let added = next.subtracting(previous)
-        let (addedSourceIDs, addedNonSources) = partition(added)
-
-        if !addedNonSources.isEmpty && addedSourceIDs.isEmpty {
-            if addedNonSources.count == 1, let singleAdded = addedNonSources.first {
-                return filter(forNonSource: singleAdded)
-            }
-            return deterministicNonSourceFilter(from: addedNonSources)
+        for id in filter.tagIDs {
+            result.insert(.tag(id))
         }
-
-        return HighlightFilter.forSources(nextSourceIDs)
+        return result
     }
 
     public static func contextMenuSourceIDs(for items: Set<SidebarSelectionItem>) -> Set<UUID> {
@@ -95,56 +58,5 @@ public enum SidebarSelectionResolver {
             best = summary
         }
         return best.id
-    }
-
-    private static func partition(
-        _ items: Set<SidebarSelectionItem>
-    ) -> (sourceIDs: Set<UUID>, nonSources: Set<SidebarSelectionItem>) {
-        var sourceIDs: Set<UUID> = []
-        var nonSources: Set<SidebarSelectionItem> = []
-        for item in items {
-            if let id = item.sourceID {
-                sourceIDs.insert(id)
-            } else {
-                nonSources.insert(item)
-            }
-        }
-        return (sourceIDs, nonSources)
-    }
-
-    private static func filter(forNonSource item: SidebarSelectionItem) -> HighlightFilter {
-        switch item {
-        case .all:
-            return .all
-        case .unannotated:
-            return .unannotated
-        case .tag(let id):
-            return .tag(id)
-        case .source(let id):
-            return .source(id)
-        }
-    }
-
-    private static func deterministicNonSourceFilter(
-        from items: Set<SidebarSelectionItem>
-    ) -> HighlightFilter {
-        if items.contains(.all) {
-            return .all
-        }
-        if items.contains(.unannotated) {
-            return .unannotated
-        }
-        let smallestTagID = items
-            .compactMap { item -> UUID? in
-                if case .tag(let id) = item {
-                    return id
-                }
-                return nil
-            }
-            .min(by: { $0.uuidString < $1.uuidString })
-        if let smallestTagID {
-            return .tag(smallestTagID)
-        }
-        return .all
     }
 }
