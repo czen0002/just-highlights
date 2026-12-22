@@ -611,3 +611,34 @@
   * 按项目规范在独立 worktree（`.worktrees/macos-app-icon`，分支 `feat/macos-app-icon`）串行完成 Task 1 → Task 2 双独立 Subagent（Implementer + Task Reviewer）闭环审查；随后经全新独立 **Final Global Reviewer** 端到端像素与二进制核验（`Ready to merge: Yes`，0 Critical / 0 Important），修复 2 项 Minor 并经定向复核 `Approved` 后快进合入 `main` 并清理临时 worktree 与分支。
   * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**293 / 293 全部通过**（`CoreModelTests` 18、`StorageTests` 48、`CaptureEngineTests` 33、`CaptureCoordinatorTests` 31、`JustHighlightsUITests` 149、`AppLocalizationTests` 14），零项目 Swift 编译警告。
   * `plutil -lint AppSupport/Info.plist` 通过；`./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.11.2` build `21`），确认 `CFBundleIconFile = AppIcon`、`Contents/Resources/AppIcon.icns` 与源产物逐字节一致，并通过 `codesign --verify --deep --strict`。
+
+
+---
+
+## v1.12.0 三维度正交组合筛选记录（2026-12-22）
+
+### 变更：支持批注范围 × 来源 × 标签三维度正交组合筛选（`4c2ceee`、`77ca8d4`、`04f7899`、`96261b3`、`2796e2a`、`ba565d0`、`93aaf9b`）
+
+* **设计规格与计划**：
+  * `docs/superpowers/specs/2026-12-22-orthogonal-filters-design.md`、`docs/superpowers/plans/2026-12-22-orthogonal-filters.md`
+  * 将原有互斥的 `HighlightFilter` 演进为「批注范围（`AnnotationScope`）× 来源（`sourceIDs`）× 标签（`tagIDs`）」三维度正交组合筛选模型（来源组内 OR、标签组内 AND 交集、三维度与搜索词之间 AND 交集），并预留 `AnnotationScope` 未来扩展「已批注（`.annotated`）」的自然扩展点；侧边栏与收起态弹窗计数保持全库总数，Markdown 导出仍按来源粒度执行，无需修改数据库 Schema。
+* **核心实现**：
+  * **Task 1 — 三语本地化文案与 `L10n` 接口（`04f7899`）**：
+    * 在 `en` / `zh-Hans` / `zh-Hant` 三份 `Localizable.strings` 同步新增 7 个 Key（多标签回退标题单复数、顶栏「清除」、移除单个筛选无障碍标签、筛选空态标题/描述/清除按钮），并在 `Sources/AppLocalization/L10n.swift` 补齐 6 个对应静态方法及 `AppLocalizationTests` 校验。
+  * **Task 2 — `HighlightFilter` 三维度结构体与 SQLite 组合查询（`96261b3`）**：
+    * `Sources/Storage/HighlightRepository.swift` 新增 `AnnotationScope` 枚举并将 `HighlightFilter` 重构为不可变结构体，保留 `.all` / `.unannotated` / `.source(_:)` / `.sources(_:)` / `.forSources(_:)` / `.tag(_:)` / `.tags(_:)` 静态构造器，并新增 `togglingUnannotated()`、`clearingAnnotationScope()`、`settingSources(_:)`、`clearingSources()`、`togglingTag(_:)`、`clearingTags()` 纯函数变换（同时将 `.sources([])` 语义统一收敛为 `.all`）。
+    * `Sources/Storage/SQLiteHighlightRepository.swift` 的 `fetchHighlights(filter:searchQuery:)` 改为按批注范围、来源（单选 `=` / 多选排序 `IN`）、多标签 AND（按排序 `tagID` 逐个生成 `EXISTS` 子查询）与 FTS5 / LIKE 搜索独立拼接 `AND` 条件。
+    * `StorageCRUDTests` 补齐纯函数变换及三维度交集叠加英文/中文 FTS5 与 2 字中文 LIKE 搜索的回归测试。
+  * **Task 3 — 视图模型状态收敛与侧边栏正交交互（`2796e2a`）**：
+    * `LibraryViewModel` 新增 `selectedTagSummaries`、支持三维度 `" · "` 拼接的 `headerTitle(language:)`、`reload()` 对删源与孤立标签的独立维度裁剪、`mergeSources` / `deleteSources` 仅收敛 `sourceIDs` 而保留批注与标签维度，以及 `canGoToSource(sourceID:)` 纯单源判定（单源叠加标签或未批注时仍可一键跳回纯单源视图）。
+    * `SidebarSelectionResolver.items(for:)` 支持同时映射三维度并移除旧互斥 `resolve(previous:next:)` 分支。
+    * `SidebarView` 与 `SidebarSourceClickResolver` 在单击 / `⌘`-多选 / `⇧`-连选来源时始终保留批注与标签维度，且再次单击唯一已选来源可取消来源筛选；「未批注」单击切换开关；标签芯片直接单击多选/取消（无需按 `⌘`）；「全部高亮」一键清空三维度。
+  * **Task 4 & 细节打磨 — 展开态可逐项关闭筛选胶囊条、收起态多标签弹窗与三态空态（`ba565d0`、`93aaf9b`）**：
+    * `SageArchiveComponents.swift` 新增 `SageActiveFilterChip` 组件（`.standard` / `.tag` 双样式、悬停反馈、无障碍移除标签）并抽离共享的非贪婪 `MaxWidthCapLayout`。
+    * `MainWindowView.swift` 在侧边栏展开且有筛选时展示横向可滚动的 `activeFilterChipsBar`（按 `[未批注, 单来源或聚合多来源, 各独立 #tag]` 顺序呈现、幂等 `.removeTag`、固定结果数、`≥ 2` 胶囊时展示「清除」）；收起态四按钮按各自维度独立高亮，多标签标题显示 `#tag +N`，标签弹窗单击多选保持打开，「全部来源 / 全部标签」仅清除各自维度。
+    * `HighlightListView.swift` 与 `BoardGridView.swift` 接入共享 `LibraryEmptyStateKind` 三态空态（`.emptyLibrary` / `.emptyFiltered` / `.emptySearch(hasActiveFilters:)`），搜索与筛选支持独立清除且互不干扰。
+  * **版本升级**：`AppSupport/Info.plist` 版本号升级至 `1.12.0`（`CFBundleVersion` 升至 `22`）。
+* **审查与验证状态**：
+  * 按项目规范在独立 worktree（`.worktrees/orthogonal-filters`，分支 `feat/orthogonal-filters`）严格串行完成 Task 1 → Task 4 双独立 Subagent（Implementer + Task Reviewer）闭环审查及 Minor 细节打磨；随后经全新独立 **Final Whole-Branch Reviewer** 对整条分支（`77ca8d4..93aaf9b`）做端到端审查通过（`APPROVED`，0 Critical / 0 Important），快进合入 `main` 并清理临时 worktree 与分支。
+  * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**300 / 300 全部通过**（`CoreModelTests` 18、`StorageTests` 49、`CaptureEngineTests` 33、`CaptureCoordinatorTests` 31、`JustHighlightsUITests` 154、`AppLocalizationTests` 15），零项目 Swift 编译警告。
+  * `plutil -lint AppSupport/Info.plist` 通过；`./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.12.0` build `22`），并通过 `codesign --verify --deep --strict`。
