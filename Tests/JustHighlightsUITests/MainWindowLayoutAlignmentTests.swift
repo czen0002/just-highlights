@@ -647,6 +647,121 @@ struct MainWindowLayoutAlignmentTests {
         #expect(expandedWindow.contentLayoutRect.width <= MainWindowView.minimumWindowWidth + 1)
     }
 
+    @Test("applyExpandedFilterChipAction(.removeTag) is strictly idempotent when tag is already absent")
+    func applyExpandedFilterChipActionRemoveTagIsIdempotent() {
+        let sourceID = UUID()
+        let keptTagID = UUID()
+        let removedTagID = UUID()
+
+        let filterWithoutTag = HighlightFilter(
+            annotationScope: .unannotated,
+            sourceIDs: [sourceID],
+            tagIDs: [keptTagID]
+        )
+
+        let afterRemovingAbsentTag = MainWindowContentView.applyExpandedFilterChipAction(
+            .removeTag(removedTagID),
+            to: filterWithoutTag
+        )
+        #expect(afterRemovingAbsentTag == filterWithoutTag)
+        #expect(!afterRemovingAbsentTag.tagIDs.contains(removedTagID))
+
+        let filterWithTag = HighlightFilter(
+            annotationScope: .unannotated,
+            sourceIDs: [sourceID],
+            tagIDs: [keptTagID, removedTagID]
+        )
+        let afterFirstRemoval = MainWindowContentView.applyExpandedFilterChipAction(
+            .removeTag(removedTagID),
+            to: filterWithTag
+        )
+        let afterSecondRemoval = MainWindowContentView.applyExpandedFilterChipAction(
+            .removeTag(removedTagID),
+            to: afterFirstRemoval
+        )
+        #expect(afterFirstRemoval == filterWithoutTag)
+        #expect(afterSecondRemoval == filterWithoutTag)
+    }
+
+    @Test("SageActiveFilterChip maxTitleWidth fits short titles tightly and caps long titles inside a finite-width HStack")
+    func activeFilterChipMaxTitleWidthIsNonGreedyInFiniteWidthHStack() throws {
+        let frameBox = ActiveChipFrameBox()
+        let maxTitleWidth: CGFloat = 180
+        // Chrome: leading 10 + trailing 7 + HStack spacing 5 + remove button 14 = 36pt (allow modest layout tolerance)
+        let expectedMaxCappedChipWidth = maxTitleWidth + 44
+
+        let hostView = VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                SageActiveFilterChip(
+                    title: "#AI",
+                    style: .tag,
+                    maxTitleWidth: maxTitleWidth,
+                    removeAccessibilityLabel: "Remove #AI",
+                    onRemove: {}
+                )
+                .background(
+                    GeometryReader { proxy in
+                        Color.clear.preference(
+                            key: ActiveChipTestFramesKey.self,
+                            value: ["short": proxy.frame(in: .global)]
+                        )
+                    }
+                )
+
+                Spacer(minLength: 0)
+            }
+            .frame(width: 460, alignment: .leading)
+
+            HStack(spacing: 8) {
+                SageActiveFilterChip(
+                    title: "#extraordinarily-long-archival-taxonomy-tag-name-that-must-truncate-cleanly",
+                    style: .tag,
+                    maxTitleWidth: maxTitleWidth,
+                    removeAccessibilityLabel: "Remove long tag",
+                    onRemove: {}
+                )
+                .background(
+                    GeometryReader { proxy in
+                        Color.clear.preference(
+                            key: ActiveChipTestFramesKey.self,
+                            value: ["long": proxy.frame(in: .global)]
+                        )
+                    }
+                )
+
+                Spacer(minLength: 0)
+            }
+            .frame(width: 460, alignment: .leading)
+        }
+        .padding(16)
+        .onPreferenceChange(ActiveChipTestFramesKey.self) { frames in
+            frameBox.frames = frames
+        }
+
+        let window = makeHostedWindow(
+            rootView: hostView,
+            size: NSSize(width: 520, height: 140)
+        )
+        defer { window.close() }
+        relayout(window)
+
+        let shortFrame = try #require(frameBox.frames["short"])
+        let longFrame = try #require(frameBox.frames["long"])
+
+        #expect(
+            shortFrame.width < 110,
+            "Short chip '#AI' width (\(shortFrame.width)pt) must hug tightly (< 110pt, well below maxTitleWidth 180pt)"
+        )
+        #expect(
+            longFrame.width <= expectedMaxCappedChipWidth,
+            "Long chip width (\(longFrame.width)pt) must cap cleanly at <= \(expectedMaxCappedChipWidth)pt"
+        )
+        #expect(
+            longFrame.width > shortFrame.width + 60,
+            "Long chip width (\(longFrame.width)pt) should expand up to its cap beyond short chip (\(shortFrame.width)pt)"
+        )
+    }
+
     @Test("HighlightListView resolves and renders 3-state empty views across all languages with independent clearing")
     func highlightListViewRendersThreeStateEmptyViewsAcrossLanguages() throws {
         // Pure state resolver coverage
@@ -1245,6 +1360,22 @@ struct MainWindowLayoutAlignmentTests {
     @MainActor
     private final class PaneHeaderFrameBox {
         var frames: [WorkspacePaneHeaderID: CGRect] = [:]
+    }
+
+    @MainActor
+    private final class ActiveChipFrameBox {
+        var frames: [String: CGRect] = [:]
+    }
+
+    private struct ActiveChipTestFramesKey: PreferenceKey {
+        static let defaultValue: [String: CGRect] = [:]
+
+        static func reduce(
+            value: inout [String: CGRect],
+            nextValue: () -> [String: CGRect]
+        ) {
+            value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+        }
     }
 
     private func descendants<T: NSView>(of view: NSView, matching type: T.Type) -> [T] {

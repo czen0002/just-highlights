@@ -342,7 +342,9 @@ struct MainWindowContentView: View {
         case .clearSources:
             return filter.clearingSources()
         case .removeTag(let id):
-            return filter.togglingTag(id)
+            var next = filter
+            next.tagIDs.remove(id)
+            return next
         }
     }
 
@@ -952,38 +954,6 @@ private struct PopoverOptionRow<Content: View>: View {
             return SageColors.surfaceContainerLow
         }
         return isHovered ? SageColors.surfaceContainer : .clear
-    }
-}
-
-/// Non-greedy maximum width wrapper: hugs its child tightly when shorter than `maxWidth`,
-/// and constrains the child cleanly to `maxWidth` when longer.
-private struct MaxWidthCapLayout: Layout {
-    let maxWidth: CGFloat
-
-    func sizeThatFits(
-        proposal: ProposedViewSize,
-        subviews: Subviews,
-        cache: inout ()
-    ) -> CGSize {
-        guard let child = subviews.first else { return .zero }
-        let cappedWidth = proposal.width.map { min($0, maxWidth) } ?? maxWidth
-        let childSize = child.sizeThatFits(
-            ProposedViewSize(width: cappedWidth, height: proposal.height)
-        )
-        return CGSize(width: min(childSize.width, maxWidth), height: childSize.height)
-    }
-
-    func placeSubviews(
-        in bounds: CGRect,
-        proposal: ProposedViewSize,
-        subviews: Subviews,
-        cache: inout ()
-    ) {
-        guard let child = subviews.first else { return }
-        child.place(
-            at: bounds.origin,
-            proposal: ProposedViewSize(width: bounds.width, height: bounds.height)
-        )
     }
 }
 

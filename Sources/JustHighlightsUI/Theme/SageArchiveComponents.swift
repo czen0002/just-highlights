@@ -375,7 +375,9 @@ public struct SageActiveFilterChip: View {
             .truncationMode(.tail)
 
         if let maxTitleWidth {
-            base.frame(maxWidth: maxTitleWidth, alignment: .leading)
+            MaxWidthCapLayout(maxWidth: maxTitleWidth) {
+                base
+            }
         } else {
             base
         }
@@ -413,7 +415,7 @@ public struct SageActiveFilterChip: View {
         case .standard:
             return isRemoveHovered ? SageColors.onSurface : SageColors.onSurfaceVariant
         case .tag:
-            return SageColors.primary
+            return isRemoveHovered ? SageColors.primary : SageColors.primary.opacity(0.75)
         }
     }
 }
@@ -868,6 +870,38 @@ public struct SageFlowLayout: Layout {
             rows.append(currentRow)
         }
         return rows
+    }
+}
+
+/// Non-greedy maximum width wrapper: hugs its child tightly when shorter than `maxWidth`,
+/// and constrains the child cleanly to `maxWidth` when longer.
+internal struct MaxWidthCapLayout: Layout {
+    let maxWidth: CGFloat
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let cappedWidth = proposal.width.map { min($0, maxWidth) } ?? maxWidth
+        let childSize = child.sizeThatFits(
+            ProposedViewSize(width: cappedWidth, height: proposal.height)
+        )
+        return CGSize(width: min(childSize.width, maxWidth), height: childSize.height)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        guard let child = subviews.first else { return }
+        child.place(
+            at: bounds.origin,
+            proposal: ProposedViewSize(width: bounds.width, height: bounds.height)
+        )
     }
 }
 
