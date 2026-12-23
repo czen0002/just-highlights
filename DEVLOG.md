@@ -642,3 +642,30 @@
   * 按项目规范在独立 worktree（`.worktrees/orthogonal-filters`，分支 `feat/orthogonal-filters`）严格串行完成 Task 1 → Task 4 双独立 Subagent（Implementer + Task Reviewer）闭环审查及 Minor 细节打磨；随后经全新独立 **Final Whole-Branch Reviewer** 对整条分支（`77ca8d4..93aaf9b`）做端到端审查通过（`APPROVED`，0 Critical / 0 Important），快进合入 `main` 并清理临时 worktree 与分支。
   * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**300 / 300 全部通过**（`CoreModelTests` 18、`StorageTests` 49、`CaptureEngineTests` 33、`CaptureCoordinatorTests` 31、`JustHighlightsUITests` 154、`AppLocalizationTests` 15），零项目 Swift 编译警告。
   * `plutil -lint AppSupport/Info.plist` 通过；`./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.12.0` build `22`），并通过 `codesign --verify --deep --strict`。
+
+
+---
+
+## v1.13.0 左侧栏「已批注」资料库筛选记录（2026-12-23）
+
+### 变更：新增「已批注」资料库入口并支持三维度正交交集筛选（`b1c2d84`、`359259f`、`1033339`、`c653581`、`149d932`）
+
+* **设计规格与计划**：
+  * `docs/superpowers/specs/2026-12-23-annotated-library-filter-design.md`、`docs/superpowers/plans/2026-12-23-annotated-library-filter.md`
+  * 在三维度正交组合筛选（`AnnotationScope × Sources × Tags`）基础上新增「已批注（`.annotated`）」资料库筛选项，与「未批注（`.unannotated`）」按批注正文 `note` 去除空白字符后非空/为空严格互补，可与多来源（OR）、多标签（AND）及关键词搜索（FTS5 / LIKE）全维度叠加；同步统一中文「未批注 / 未批註」文案并更新展开态与收起态顶栏，无需修改数据库 Schema。
+* **核心实现**：
+  * **Task 1 — 三语本地化新增与文案统一（`1033339`）**：
+    * 在 `Sources/AppLocalization/L10n.swift` 新增 `L10n.Sidebar.annotated(language:)`，并在 `en` / `zh-Hans` / `zh-Hant` 三份 `Localizable.strings` 同步新增 `sidebar.annotated`（`Annotated` / `已批注` / `已批註`），将原有 `sidebar.unannotated` 从「无批注 / 無批註」统一为「未批注 / 未批註」，并将 `highlight_list.empty.filtered_description` 泛化为「批注筛选条件」，补齐 `AppLocalizationTests` 校验。
+  * **Task 2 — `LibraryCounts` 原子计数契约与 SQLite `.annotated` 查询（`c653581`）**：
+    * `Sources/Storage/HighlightRepository.swift` 新增 `LibraryCounts` 结构体（`all`、`annotated`、`unannotated`、`.zero`）、`AnnotationScope.annotated`、`HighlightFilter.annotated` 与正交纯函数 `togglingAnnotated()`，更新 `HighlightRepository.fetchCounts() throws -> LibraryCounts` 协议签名及 `LibraryViewModel.counts` / 测试代理实现。
+    * `Sources/Storage/SQLiteHighlightRepository.swift` 抽离共享 `trimmedNoteExpression(column:)`，使 `fetchHighlights(filter:searchQuery:)` 的 `.annotated` / `.unannotated` 过滤与单次 `SELECT` 原子统计 `fetchCounts()` 保持绝对一致（纯空白 `note` 与仅打标签高亮恒归入 `unannotated`，满足 `annotated + unannotated == all`）。
+    * `StorageCRUDTests` 与 `StorageSearchTests` 补齐空白字符/标签语义、`annotated ↔ unannotated` 直切及 `.annotated + 多来源(OR) + 多标签(AND) + FTS5/LIKE 搜索` 三维度交集测试。
+  * **Task 3 — 侧边栏、展开态/收起态顶栏接入与 UI 集成测试（`149d932`）**：
+    * `LibraryViewModel.headerTitle(language:)` 与 `SidebarSelectionResolver.items(for:)` 改为穷尽 `switch filter.annotationScope` 支持 `.annotated` 及三维度 `" · "` 拼接。
+    * `SidebarView.librarySection` 按 **`全部高亮 (tray)` → `已批注 (note.text)` → `未批注 (note)`** 顺序渲染；`MainWindowView` 展开态 `expandedActiveFilterChips` 同步支持 `annotation.annotated`（`note.text`）与 `annotation.unannotated`（`note`）胶囊并可逐项清除；收起态 `collapsedFilterBar` 新增 `.annotated` 独立胶囊（共 5 胶囊按序排列并在 `1000pt` 最小宽度下保持完整不压缩）。
+    * 补齐 `SidebarRedesignTests`、`SidebarMultiSelectTests`、`MainWindowLayoutAlignmentTests`、`LibraryViewModelAndBoardTests`、`InspectorGoToSourceTests` 与 `AppLocalizationIntegrationTests`。
+  * **版本升级**：`AppSupport/Info.plist` 版本号升级至 `1.13.0`（`CFBundleVersion` 升至 `23`）。
+* **审查与验证状态**：
+  * 按项目规范在独立 worktree（`.worktrees/annotated-library-filter`，分支 `feat/annotated-library-filter`）严格串行完成 Task 1 → Task 3 双独立 Subagent（Implementer + Task Reviewer）闭环审查；随后经全新独立 **Final Whole-Branch Reviewer** 对整条分支（`359259f..149d932`）做端到端审查通过（`APPROVED_FOR_INTEGRATION`，0 Critical / 0 Important / 0 Minor），快进合入 `main` 并清理临时 worktree 与分支。
+  * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**304 / 304 全部通过**（`CoreModelTests` 18、`StorageTests` 51、`CaptureEngineTests` 33、`CaptureCoordinatorTests` 31、`JustHighlightsUITests` 156、`AppLocalizationTests` 15），零项目 Swift 编译警告。
+  * `plutil -lint AppSupport/Info.plist` 通过；`./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.13.0` build `23`），并通过 `codesign --verify --deep --strict`。
