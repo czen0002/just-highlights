@@ -3,6 +3,7 @@ import Storage
 
 public enum SidebarSelectionItem: Hashable, Sendable {
     case all
+    case annotated
     case unannotated
     case source(UUID)
     case tag(UUID)
@@ -22,7 +23,12 @@ public enum SidebarSelectionResolver {
         }
 
         var result: Set<SidebarSelectionItem> = []
-        if filter.annotationScope == .unannotated {
+        switch filter.annotationScope {
+        case .all:
+            break
+        case .annotated:
+            result.insert(.annotated)
+        case .unannotated:
             result.insert(.unannotated)
         }
         for id in filter.sourceIDs {

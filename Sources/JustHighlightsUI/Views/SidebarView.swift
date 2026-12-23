@@ -366,8 +366,17 @@ public struct SidebarView: View {
             }
 
             SidebarNavRow(
-                title: L10n.Sidebar.unannotated(language: language),
+                title: L10n.Sidebar.annotated(language: language),
                 systemImage: "note.text",
+                count: vm.counts.annotated,
+                isSelected: vm.filter.annotationScope == .annotated
+            ) {
+                vm.filter = vm.filter.togglingAnnotated()
+            }
+
+            SidebarNavRow(
+                title: L10n.Sidebar.unannotated(language: language),
+                systemImage: "note",
                 count: vm.counts.unannotated,
                 isSelected: vm.filter.annotationScope == .unannotated
             ) {

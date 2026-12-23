@@ -53,6 +53,9 @@ struct InspectorGoToSourceTests {
         vm.filter = .all
         #expect(vm.canGoToSource(sourceID: sourceA.id) == true)
 
+        vm.filter = .annotated
+        #expect(vm.canGoToSource(sourceID: sourceA.id) == true)
+
         vm.filter = .unannotated
         #expect(vm.canGoToSource(sourceID: sourceA.id) == true)
 
@@ -81,11 +84,23 @@ struct InspectorGoToSourceTests {
         vm.searchQuery = ""
         #expect(vm.canGoToSource(sourceID: sourceA.id) == false)
 
-        // Review Focus #4: single-source combined with tag or unannotated stays enabled,
+        // Review Focus #4: single-source combined with tag, annotated, or unannotated stays enabled,
         // and focusHighlight resets to pure .source(sourceA.id).
         vm.filter = HighlightFilter(sourceIDs: [sourceA.id], tagIDs: [tagID])
         vm.searchQuery = ""
         #expect(vm.canGoToSource(sourceID: sourceA.id) == true)
+
+        vm.filter = HighlightFilter(annotationScope: .annotated, sourceIDs: [sourceA.id])
+        vm.searchQuery = ""
+        #expect(vm.canGoToSource(sourceID: sourceA.id) == true)
+
+        vm.filter = HighlightFilter(annotationScope: .annotated, sourceIDs: [sourceA.id], tagIDs: [tagID])
+        vm.searchQuery = ""
+        #expect(vm.canGoToSource(sourceID: sourceA.id) == true)
+
+        #expect(vm.focusHighlight(id: hA.id) == true)
+        #expect(vm.filter == .source(sourceA.id))
+        #expect(vm.canGoToSource(sourceID: sourceA.id) == false)
 
         vm.filter = HighlightFilter(annotationScope: .unannotated, sourceIDs: [sourceA.id])
         vm.searchQuery = ""

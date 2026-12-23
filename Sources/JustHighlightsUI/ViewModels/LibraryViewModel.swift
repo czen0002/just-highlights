@@ -190,7 +190,12 @@ public final class LibraryViewModel: ObservableObject {
 
         var segments: [String] = []
 
-        if filter.annotationScope == .unannotated {
+        switch filter.annotationScope {
+        case .all:
+            break
+        case .annotated:
+            segments.append(L10n.Sidebar.annotated(language: language))
+        case .unannotated:
             segments.append(L10n.Sidebar.unannotated(language: language))
         }
 

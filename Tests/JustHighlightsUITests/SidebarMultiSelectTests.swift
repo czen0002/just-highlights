@@ -18,12 +18,23 @@ struct SidebarMultiSelectTests {
         let t2 = UUID()
 
         #expect(SidebarSelectionResolver.items(for: .all) == [.all])
+        #expect(SidebarSelectionResolver.items(for: .annotated) == [.annotated])
         #expect(SidebarSelectionResolver.items(for: .unannotated) == [.unannotated])
         #expect(SidebarSelectionResolver.items(for: .source(a)) == [.source(a)])
         #expect(SidebarSelectionResolver.items(for: .sources([a, b])) == [.source(a), .source(b)])
         #expect(SidebarSelectionResolver.items(for: .sources([])) == [.all])
         #expect(SidebarSelectionResolver.items(for: .tag(t1)) == [.tag(t1)])
         #expect(SidebarSelectionResolver.items(for: .tags([t1, t2])) == [.tag(t1), .tag(t2)])
+
+        let combinedAnnotated = HighlightFilter(
+            annotationScope: .annotated,
+            sourceIDs: [a],
+            tagIDs: [t1]
+        )
+        #expect(
+            SidebarSelectionResolver.items(for: combinedAnnotated)
+                == [.annotated, .source(a), .tag(t1)]
+        )
 
         let combined = HighlightFilter(
             annotationScope: .unannotated,
@@ -36,6 +47,7 @@ struct SidebarMultiSelectTests {
         )
 
         #expect(SidebarSelectionItem.all.sourceID == nil)
+        #expect(SidebarSelectionItem.annotated.sourceID == nil)
         #expect(SidebarSelectionItem.unannotated.sourceID == nil)
         #expect(SidebarSelectionItem.tag(t1).sourceID == nil)
         #expect(SidebarSelectionItem.source(a).sourceID == a)
@@ -49,8 +61,10 @@ struct SidebarMultiSelectTests {
 
         #expect(SidebarSelectionResolver.contextMenuSourceIDs(for: []) == [])
         #expect(SidebarSelectionResolver.contextMenuSourceIDs(for: [.all]) == [])
+        #expect(SidebarSelectionResolver.contextMenuSourceIDs(for: [.annotated]) == [])
         #expect(SidebarSelectionResolver.contextMenuSourceIDs(for: [.unannotated]) == [])
         #expect(SidebarSelectionResolver.contextMenuSourceIDs(for: [.tag(t)]) == [])
+        #expect(SidebarSelectionResolver.contextMenuSourceIDs(for: [.annotated, .source(a)]) == [])
         #expect(SidebarSelectionResolver.contextMenuSourceIDs(for: [.source(a), .unannotated]) == [])
         #expect(SidebarSelectionResolver.contextMenuSourceIDs(for: [.source(a), .tag(t)]) == [])
         #expect(SidebarSelectionResolver.contextMenuSourceIDs(for: [.source(a)]) == [a])
@@ -506,6 +520,13 @@ struct SidebarMultiSelectTests {
             let allMode = MainWindowContentView.toolbarExportMode(for: vm)
             #expect(allMode == .all)
             #expect(MainWindowContentView.toolbarExportHelpText(for: allMode) == "导出全部来源为 Markdown")
+
+            // .annotated -> .all
+            vm.filter = .annotated
+            vm.reload()
+            let annotatedMode = MainWindowContentView.toolbarExportMode(for: vm)
+            #expect(annotatedMode == .all)
+            #expect(MainWindowContentView.toolbarExportHelpText(for: annotatedMode) == "导出全部来源为 Markdown")
 
             // .unannotated -> .all
             vm.filter = .unannotated

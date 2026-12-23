@@ -164,7 +164,7 @@ struct LibraryViewModelAndBoardTests {
         #expect(vm.filteredTagsForSidebar.isEmpty)
     }
 
-    @Test("reload filters across all, unannotated, source, tag, and searchQuery")
+    @Test("reload filters across all, annotated, unannotated, source, tag, and searchQuery")
     func reloadFiltersAndSearch() throws {
         let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
         let pdfSource = CapturedSource(kind: .pdf, title: "DDIA.pdf", url: nil, filePath: "/books/DDIA.pdf", appName: "PDF Expert", appBundleID: "pdf", canonicalKey: "file:/books/DDIA.pdf")
@@ -176,11 +176,17 @@ struct LibraryViewModelAndBoardTests {
 
         let vm = LibraryViewModel(repository: repo)
         vm.reload()
+        #expect(vm.counts == LibraryCounts(all: 3, annotated: 1, unannotated: 2))
         #expect(vm.counts.all == 3)
+        #expect(vm.counts.annotated == 1)
         #expect(vm.counts.unannotated == 2)
         #expect(vm.sources.count == 2)
         #expect(vm.tags.count == 2)
         #expect(vm.highlights.count == 3)
+
+        vm.filter = .annotated
+        vm.reload()
+        #expect(vm.highlights.map(\.id) == [h1.id])
 
         vm.filter = .unannotated
         vm.reload()
@@ -220,10 +226,11 @@ struct LibraryViewModelAndBoardTests {
         #expect(vm.primarySelectedHighlight?.highlight.quote == "Updated quote")
         #expect(vm.primarySelectedHighlight?.highlight.note == "Added note")
         #expect(vm.primarySelectedHighlight?.tags.map(\.normalizedName) == ["reading", "swift"])
-        #expect(vm.counts.unannotated == 0)
+        #expect(vm.counts == LibraryCounts(all: 1, annotated: 1, unannotated: 0))
 
         vm.deleteHighlight(id: saved.id)
         #expect(mutationCount == 2)
+        #expect(vm.counts == .zero)
         #expect(vm.highlights.isEmpty)
         #expect(vm.selectedHighlightIDs.isEmpty)
         #expect(vm.primarySelectedHighlight == nil)
@@ -796,6 +803,54 @@ struct LibraryViewModelAndBoardTests {
         #expect(failingVM.selectedHighlightIDs == [existing.id])
         #expect(failingVM.scrollRequest == nil)
         #expect(failingVM.bannerNotice?.hasPrefix("定位高亮失败：") == true)
+    }
+
+    @Test("Review Focus #4: reload pruning, mergeSources, and deleteSources preserve annotationScope == .annotated")
+    func reloadPruningMergeAndDeleteSourcesPreserveAnnotatedScope() throws {
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let sourceA = CapturedSource(kind: .web, title: "Annotated Alpha", url: "https://a.example.com", filePath: nil, appName: "Safari", appBundleID: "safari", canonicalKey: "web:https://a.example.com")
+        let sourceB = CapturedSource(kind: .web, title: "Annotated Beta", url: "https://b.example.com", filePath: nil, appName: "Safari", appBundleID: "safari", canonicalKey: "web:https://b.example.com")
+        let sourceC = CapturedSource(kind: .web, title: "Annotated Gamma", url: "https://c.example.com", filePath: nil, appName: "Safari", appBundleID: "safari", canonicalKey: "web:https://c.example.com")
+        let sourceD = CapturedSource(kind: .web, title: "Annotated Delta", url: "https://d.example.com", filePath: nil, appName: "Safari", appBundleID: "safari", canonicalKey: "web:https://d.example.com")
+
+        let hA = try repo.saveCaptured(CapturedPayload(quote: "Quote A", source: sourceA, capturedAt: Date(timeIntervalSince1970: 100)), note: "Note A", tagNames: ["tag1", "tag2"])
+        let hB = try repo.saveCaptured(CapturedPayload(quote: "Quote B", source: sourceB, capturedAt: Date(timeIntervalSince1970: 200)), note: "Note B", tagNames: ["tag1", "tag2"])
+        let hC = try repo.saveCaptured(CapturedPayload(quote: "Quote C", source: sourceC, capturedAt: Date(timeIntervalSince1970: 300)), note: "Note C", tagNames: ["tag2"])
+        let hD = try repo.saveCaptured(CapturedPayload(quote: "Quote D", source: sourceD, capturedAt: Date(timeIntervalSince1970: 400)), note: "Note D", tagNames: ["tag2"])
+
+        let vm = LibraryViewModel(repository: repo)
+        vm.reload()
+        #expect(vm.counts == LibraryCounts(all: 4, annotated: 4, unannotated: 0))
+
+        let sA = hA.source.id
+        let sB = hB.source.id
+        let sC = hC.source.id
+        let tag1 = try #require(vm.tags.first(where: { $0.tag.normalizedName == "tag1" })?.id)
+        let tag2 = try #require(vm.tags.first(where: { $0.tag.normalizedName == "tag2" })?.id)
+
+        // 1. reload() prunes externally deleted source and orphan tag while preserving .annotated
+        vm.filter = HighlightFilter(annotationScope: .annotated, sourceIDs: [sA, sB], tagIDs: [tag1, tag2])
+        vm.reload()
+        try repo.deleteSource(id: sA)
+        vm.reload()
+        #expect(vm.filter == HighlightFilter(annotationScope: .annotated, sourceIDs: [sB], tagIDs: [tag1, tag2]))
+
+        _ = try repo.updateHighlight(id: hB.id, quote: hB.highlight.quote, note: "Note B", tagNames: ["tag2"])
+        vm.reload()
+        #expect(vm.filter == HighlightFilter(annotationScope: .annotated, sourceIDs: [sB], tagIDs: [tag2]))
+
+        // 2. mergeSources preserves .annotated and tagIDs
+        vm.filter = HighlightFilter(annotationScope: .annotated, sourceIDs: [sB, sC], tagIDs: [tag2])
+        vm.reload()
+        vm.mergeSources(from: [sB, sC], into: sB)
+        #expect(vm.filter == HighlightFilter(annotationScope: .annotated, sourceIDs: [sB], tagIDs: [tag2]))
+        #expect(Set(vm.highlights.map(\.id)) == Set([hB.id, hC.id]))
+
+        // 3. deleteSources preserves .annotated and tagIDs (sD still holds tag2)
+        vm.deleteSources(ids: [sB])
+        #expect(vm.filter == HighlightFilter(annotationScope: .annotated, sourceIDs: [], tagIDs: [tag2]))
+        #expect(vm.highlights.map(\.id) == [hD.id])
+        #expect(vm.counts == LibraryCounts(all: 1, annotated: 1, unannotated: 0))
     }
 }
 

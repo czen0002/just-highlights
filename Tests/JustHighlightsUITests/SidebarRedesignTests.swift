@@ -23,10 +23,12 @@ struct SidebarRedesignTests {
 
         for prior in [
             HighlightFilter.all,
+            .annotated,
             .unannotated,
             .tag(t),
             .source(a),
             .sources([a, c]),
+            HighlightFilter(annotationScope: .annotated, sourceIDs: [a], tagIDs: [t]),
             HighlightFilter(annotationScope: .unannotated, sourceIDs: [a], tagIDs: [t])
         ] {
             let result = SidebarSourceClickResolver.nextFilter(
@@ -60,6 +62,16 @@ struct SidebarRedesignTests {
         )
         #expect(clearCombined.filter == HighlightFilter(annotationScope: .unannotated, sourceIDs: [], tagIDs: [t]))
         #expect(clearCombined.anchorSourceID == nil)
+
+        let clearCombinedAnnotated = SidebarSourceClickResolver.nextFilter(
+            current: HighlightFilter(annotationScope: .annotated, sourceIDs: [b], tagIDs: [t]),
+            clickedSourceID: b,
+            orderedSourceIDs: ordered,
+            modifiers: [],
+            anchorSourceID: b
+        )
+        #expect(clearCombinedAnnotated.filter == HighlightFilter(annotationScope: .annotated, sourceIDs: [], tagIDs: [t]))
+        #expect(clearCombinedAnnotated.anchorSourceID == nil)
     }
 
     @Test("Command-click toggles sources in and out preserving orthogonal dimensions and updates anchor")
@@ -70,11 +82,13 @@ struct SidebarRedesignTests {
         let t = UUID()
         let ordered = [a, b, c]
 
-        // From non-source filters (.all, .unannotated, .tag, combined) -> adds source while preserving other dimensions
+        // From non-source filters (.all, .annotated, .unannotated, .tag, combined) -> adds source while preserving other dimensions
         for prior in [
             HighlightFilter.all,
+            .annotated,
             .unannotated,
             .tag(t),
+            HighlightFilter(annotationScope: .annotated, tagIDs: [t]),
             HighlightFilter(annotationScope: .unannotated, tagIDs: [t])
         ] {
             let result = SidebarSourceClickResolver.nextFilter(
@@ -143,6 +157,38 @@ struct SidebarRedesignTests {
         )
         #expect(removeLast.filter == HighlightFilter(annotationScope: .unannotated, sourceIDs: [], tagIDs: [t]))
         #expect(removeLast.anchorSourceID == nil)
+
+        // Repeat Cmd-click add/remove under .annotated -> preserves .annotated & tagIDs
+        let annotatedStart = HighlightFilter(annotationScope: .annotated, sourceIDs: [a], tagIDs: [t])
+        let annotatedAddB = SidebarSourceClickResolver.nextFilter(
+            current: annotatedStart,
+            clickedSourceID: b,
+            orderedSourceIDs: ordered,
+            modifiers: [.command],
+            anchorSourceID: a
+        )
+        #expect(annotatedAddB.filter == HighlightFilter(annotationScope: .annotated, sourceIDs: [a, b], tagIDs: [t]))
+        #expect(annotatedAddB.anchorSourceID == b)
+
+        let annotatedRemoveA = SidebarSourceClickResolver.nextFilter(
+            current: annotatedAddB.filter,
+            clickedSourceID: a,
+            orderedSourceIDs: ordered,
+            modifiers: [.command],
+            anchorSourceID: annotatedAddB.anchorSourceID
+        )
+        #expect(annotatedRemoveA.filter == HighlightFilter(annotationScope: .annotated, sourceIDs: [b], tagIDs: [t]))
+        #expect(annotatedRemoveA.anchorSourceID == b)
+
+        let annotatedRemoveLast = SidebarSourceClickResolver.nextFilter(
+            current: annotatedRemoveA.filter,
+            clickedSourceID: b,
+            orderedSourceIDs: ordered,
+            modifiers: [.command],
+            anchorSourceID: annotatedRemoveA.anchorSourceID
+        )
+        #expect(annotatedRemoveLast.filter == HighlightFilter(annotationScope: .annotated, sourceIDs: [], tagIDs: [t]))
+        #expect(annotatedRemoveLast.anchorSourceID == nil)
     }
 
     @Test("Shift-click selects contiguous forward or reverse range preserving orthogonal dimensions and falls back cleanly when anchor is missing")
@@ -220,6 +266,51 @@ struct SidebarRedesignTests {
         )
         #expect(additiveRange.filter == HighlightFilter(sourceIDs: [a, c, d], tagIDs: [t]))
         #expect(additiveRange.anchorSourceID == c)
+
+        // Shift-click range under .annotated preserves .annotated & tagIDs
+        let annotatedForward = SidebarSourceClickResolver.nextFilter(
+            current: HighlightFilter(annotationScope: .annotated, sourceIDs: [a], tagIDs: [t]),
+            clickedSourceID: c,
+            orderedSourceIDs: ordered,
+            modifiers: [.shift],
+            anchorSourceID: a
+        )
+        #expect(annotatedForward.filter == HighlightFilter(annotationScope: .annotated, sourceIDs: [a, b, c], tagIDs: [t]))
+        #expect(annotatedForward.anchorSourceID == a)
+
+        let annotatedAdditive = SidebarSourceClickResolver.nextFilter(
+            current: HighlightFilter(annotationScope: .annotated, sourceIDs: [a, c], tagIDs: [t]),
+            clickedSourceID: d,
+            orderedSourceIDs: ordered,
+            modifiers: [.shift, .command],
+            anchorSourceID: c
+        )
+        #expect(annotatedAdditive.filter == HighlightFilter(annotationScope: .annotated, sourceIDs: [a, c, d], tagIDs: [t]))
+        #expect(annotatedAdditive.anchorSourceID == c)
+    }
+
+    @Test("Direct annotated <-> unannotated toggling preserves sourceIDs and tagIDs")
+    func directAnnotatedUnannotatedSwitchingPreservesOrthogonalDimensions() {
+        let a = UUID()
+        let b = UUID()
+        let t1 = UUID()
+        let t2 = UUID()
+
+        let base = HighlightFilter(sourceIDs: [a, b], tagIDs: [t1, t2])
+        let annotated = base.togglingAnnotated()
+        #expect(annotated == HighlightFilter(annotationScope: .annotated, sourceIDs: [a, b], tagIDs: [t1, t2]))
+
+        // Direct switch .annotated -> .unannotated preserves sourceIDs & tagIDs
+        let switchedToUnannotated = annotated.togglingUnannotated()
+        #expect(switchedToUnannotated == HighlightFilter(annotationScope: .unannotated, sourceIDs: [a, b], tagIDs: [t1, t2]))
+
+        // Direct switch .unannotated -> .annotated preserves sourceIDs & tagIDs
+        let switchedBackToAnnotated = switchedToUnannotated.togglingAnnotated()
+        #expect(switchedBackToAnnotated == HighlightFilter(annotationScope: .annotated, sourceIDs: [a, b], tagIDs: [t1, t2]))
+
+        // Re-toggling .annotated clears back to .all while preserving sourceIDs & tagIDs
+        let clearedToAllScope = switchedBackToAnnotated.togglingAnnotated()
+        #expect(clearedToAllScope == base)
     }
 
     @Test("syncedAnchorSourceID initializes anchor on fresh multi-source reopen and updates on stale or empty filters")
@@ -424,6 +515,7 @@ struct SidebarRedesignTests {
             #expect(renderedStrings.contains(L10n.Sidebar.sourcesSection(language: lang)))
             #expect(renderedStrings.contains(L10n.Sidebar.tagsSection(language: lang)))
             #expect(renderedStrings.contains(L10n.Sidebar.allHighlights(language: lang)))
+            #expect(renderedStrings.contains(L10n.Sidebar.annotated(language: lang)))
             #expect(renderedStrings.contains(L10n.Sidebar.unannotated(language: lang)))
             #expect(renderedStrings.contains(L10n.Sidebar.footerCaptureShortcut(expectedShortcut, language: lang)))
             #expect(renderedStrings.contains("⌘,"))

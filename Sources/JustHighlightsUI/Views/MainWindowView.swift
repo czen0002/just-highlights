@@ -6,6 +6,7 @@ import SwiftUI
 
 enum CollapsedTopbarChipID: Hashable, Sendable {
     case all
+    case annotated
     case unannotated
     case sources
     case tags
@@ -253,12 +254,26 @@ struct MainWindowContentView: View {
     ) -> [ExpandedActiveFilterChipItem] {
         var chips: [ExpandedActiveFilterChipItem] = []
 
-        if vm.filter.annotationScope == .unannotated {
+        switch vm.filter.annotationScope {
+        case .all:
+            break
+        case .annotated:
+            chips.append(
+                ExpandedActiveFilterChipItem(
+                    id: "annotation.annotated",
+                    title: L10n.Sidebar.annotated(language: language),
+                    systemImage: "note.text",
+                    style: .standard,
+                    maxTitleWidth: nil,
+                    action: .clearAnnotationScope
+                )
+            )
+        case .unannotated:
             chips.append(
                 ExpandedActiveFilterChipItem(
                     id: "annotation.unannotated",
                     title: L10n.Sidebar.unannotated(language: language),
-                    systemImage: "note.text",
+                    systemImage: "note",
                     style: .standard,
                     maxTitleWidth: nil,
                     action: .clearAnnotationScope
@@ -578,6 +593,18 @@ struct MainWindowContentView: View {
                 }
                 .fixedSize(horizontal: true, vertical: false)
                 .reportCollapsedChipFrame(.all)
+
+                SageFilterChip(
+                    title: L10n.Sidebar.annotated(language: language),
+                    count: vm.counts.annotated,
+                    isSelected: vm.filter.annotationScope == .annotated
+                ) {
+                    isSourcesPopoverPresented = false
+                    isTagsPopoverPresented = false
+                    vm.filter = vm.filter.togglingAnnotated()
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                .reportCollapsedChipFrame(.annotated)
 
                 SageFilterChip(
                     title: L10n.Sidebar.unannotated(language: language),

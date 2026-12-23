@@ -206,6 +206,10 @@ struct AppLocalizationIntegrationTests {
                 vm.filter = .all
                 #expect(vm.currentHeaderTitle == L10n.Sidebar.allHighlights(language: language))
 
+                vm.filter = .annotated
+                #expect(vm.currentHeaderTitle == L10n.Sidebar.annotated(language: language))
+                #expect(vm.headerTitle(language: language) == L10n.Sidebar.annotated(language: language))
+
                 vm.filter = .unannotated
                 #expect(vm.currentHeaderTitle == L10n.Sidebar.unannotated(language: language))
 
@@ -226,6 +230,28 @@ struct AppLocalizationIntegrationTests {
 
                 vm.filter = .tags([UUID(), UUID()])
                 #expect(vm.currentHeaderTitle == L10n.MainWindow.selectedTagsHeader(2, language: language))
+
+                vm.filter = HighlightFilter(annotationScope: .annotated, sourceIDs: [h1.source.id])
+                #expect(
+                    vm.currentHeaderTitle == "\(L10n.Sidebar.annotated(language: language)) · Paper One"
+                )
+                #expect(
+                    vm.headerTitle(language: language) == "\(L10n.Sidebar.annotated(language: language)) · Paper One"
+                )
+
+                vm.filter = HighlightFilter(
+                    annotationScope: .annotated,
+                    sourceIDs: [h1.source.id, h3.source.id],
+                    tagIDs: [swiftTag.id, designTag.id]
+                )
+                #expect(
+                    vm.currentHeaderTitle
+                        == "\(L10n.Sidebar.annotated(language: language)) · \(L10n.MainWindow.selectedSourcesHeader(2, language: language)) · #\(firstSelectedTagName) +1"
+                )
+                #expect(
+                    vm.headerTitle(language: language)
+                        == "\(L10n.Sidebar.annotated(language: language)) · \(L10n.MainWindow.selectedSourcesHeader(2, language: language)) · #\(firstSelectedTagName) +1"
+                )
 
                 vm.filter = HighlightFilter(annotationScope: .unannotated, sourceIDs: [h1.source.id])
                 #expect(

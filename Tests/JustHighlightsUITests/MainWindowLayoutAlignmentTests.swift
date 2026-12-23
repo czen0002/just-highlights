@@ -361,6 +361,70 @@ struct MainWindowLayoutAlignmentTests {
         )
         #expect(clearTagsTap.nextFilter == sourceAndUnannotated)
         #expect(clearTagsTap.shouldDismissPopover == true)
+
+        // Popover source & tag taps preserve annotationScope: .annotated
+        let annotatedBase = HighlightFilter(annotationScope: .annotated, tagIDs: [workflowTagID])
+        let annotatedSourceTap = MainWindowContentView.resolveSourcePopoverTap(
+            currentFilter: annotatedBase,
+            tappedSourceID: hA.source.id,
+            isCommandPressed: false
+        )
+        #expect(
+            annotatedSourceTap.nextFilter == HighlightFilter(
+                annotationScope: .annotated,
+                sourceIDs: [hA.source.id],
+                tagIDs: [workflowTagID]
+            )
+        )
+        #expect(annotatedSourceTap.shouldDismissPopover == true)
+
+        let annotatedMultiSourceTap = MainWindowContentView.resolveSourcePopoverTap(
+            currentFilter: annotatedSourceTap.nextFilter,
+            tappedSourceID: hB.source.id,
+            isCommandPressed: true
+        )
+        #expect(
+            annotatedMultiSourceTap.nextFilter == HighlightFilter(
+                annotationScope: .annotated,
+                sourceIDs: [hA.source.id, hB.source.id],
+                tagIDs: [workflowTagID]
+            )
+        )
+        #expect(annotatedMultiSourceTap.shouldDismissPopover == false)
+
+        let annotatedClearSourceTap = MainWindowContentView.resolveSourcePopoverTap(
+            currentFilter: annotatedSourceTap.nextFilter,
+            tappedSourceID: hA.source.id,
+            isCommandPressed: false
+        )
+        #expect(annotatedClearSourceTap.nextFilter == annotatedBase)
+        #expect(annotatedClearSourceTap.shouldDismissPopover == true)
+
+        let annotatedAddTagTap = MainWindowContentView.resolveTagPopoverTap(
+            currentFilter: annotatedSourceTap.nextFilter,
+            tappedTagID: typographyTagID
+        )
+        #expect(
+            annotatedAddTagTap.nextFilter == HighlightFilter(
+                annotationScope: .annotated,
+                sourceIDs: [hA.source.id],
+                tagIDs: [workflowTagID, typographyTagID]
+            )
+        )
+        #expect(annotatedAddTagTap.shouldDismissPopover == false)
+
+        let annotatedClearTagsTap = MainWindowContentView.resolveTagPopoverTap(
+            currentFilter: annotatedAddTagTap.nextFilter,
+            tappedTagID: nil
+        )
+        #expect(
+            annotatedClearTagsTap.nextFilter == HighlightFilter(
+                annotationScope: .annotated,
+                sourceIDs: [hA.source.id],
+                tagIDs: []
+            )
+        )
+        #expect(annotatedClearTagsTap.shouldDismissPopover == true)
     }
 
     @Test("Expanded active filter chips render in canonical order, dismiss orthogonally, and show Clear only for 2+ chips")
@@ -434,7 +498,7 @@ struct MainWindowLayoutAlignmentTests {
         #expect(allStrings.contains(L10n.Sidebar.allHighlights(language: .en)))
         #expect(!allStrings.contains(L10n.MainWindow.clearAllFilters(language: .en)))
 
-        // 2. Single chip (.unannotated) -> 1 chip, Clear button absent
+        // 2. Single chip (.unannotated) -> 1 chip with "note" icon, Clear button absent
         vm.filter = .unannotated
         vm.reload()
         let singleChips = MainWindowContentView.expandedActiveFilterChips(for: vm, language: .en)
@@ -442,7 +506,7 @@ struct MainWindowLayoutAlignmentTests {
             MainWindowContentView.ExpandedActiveFilterChipItem(
                 id: "annotation.unannotated",
                 title: L10n.Sidebar.unannotated(language: .en),
-                systemImage: "note.text",
+                systemImage: "note",
                 style: .standard,
                 maxTitleWidth: nil,
                 action: .clearAnnotationScope
@@ -453,6 +517,27 @@ struct MainWindowLayoutAlignmentTests {
             language: .en
         )
         #expect(!oneChipStrings.contains(L10n.MainWindow.clearAllFilters(language: .en)))
+
+        // 2b. Single chip (.annotated) -> 1 chip with "note.text" icon, Clear button absent
+        vm.filter = .annotated
+        vm.reload()
+        let singleAnnotatedChips = MainWindowContentView.expandedActiveFilterChips(for: vm, language: .en)
+        #expect(singleAnnotatedChips == [
+            MainWindowContentView.ExpandedActiveFilterChipItem(
+                id: "annotation.annotated",
+                title: L10n.Sidebar.annotated(language: .en),
+                systemImage: "note.text",
+                style: .standard,
+                maxTitleWidth: nil,
+                action: .clearAnnotationScope
+            ),
+        ])
+        let oneAnnotatedChipStrings = collectSwiftUITextStrings(
+            for: MainWindowContentView(appState: appState, vm: vm, revisionBridge: session.revisionBridge),
+            language: .en
+        )
+        #expect(oneAnnotatedChipStrings.contains(L10n.Sidebar.annotated(language: .en)))
+        #expect(!oneAnnotatedChipStrings.contains(L10n.MainWindow.clearAllFilters(language: .en)))
 
         // 3. Single source + single tag -> 2 chips (source, #tag), Clear button shown
         vm.filter = HighlightFilter(sourceIDs: [hA.source.id], tagIDs: [workflowTag.id])
@@ -502,6 +587,50 @@ struct MainWindowLayoutAlignmentTests {
             MainWindowContentView.ExpandedActiveFilterChipItem(
                 id: "annotation.unannotated",
                 title: L10n.Sidebar.unannotated(language: .en),
+                systemImage: "note",
+                style: .standard,
+                maxTitleWidth: nil,
+                action: .clearAnnotationScope
+            ),
+            MainWindowContentView.ExpandedActiveFilterChipItem(
+                id: "sources",
+                title: L10n.MainWindow.selectedSourcesHeader(2, language: .en),
+                systemImage: "folder",
+                style: .standard,
+                maxTitleWidth: nil,
+                action: .clearSources
+            ),
+            MainWindowContentView.ExpandedActiveFilterChipItem(
+                id: "tag.\(orderedTagSummaries[0].id.uuidString)",
+                title: "#\(orderedTagSummaries[0].tag.name)",
+                systemImage: nil,
+                style: .tag,
+                maxTitleWidth: 150,
+                action: .removeTag(orderedTagSummaries[0].id)
+            ),
+            MainWindowContentView.ExpandedActiveFilterChipItem(
+                id: "tag.\(orderedTagSummaries[1].id.uuidString)",
+                title: "#\(orderedTagSummaries[1].tag.name)",
+                systemImage: nil,
+                style: .tag,
+                maxTitleWidth: 150,
+                action: .removeTag(orderedTagSummaries[1].id)
+            ),
+        ])
+
+        // 4b. Annotated + 2 sources + 2 tags -> 4 chips in canonical order [annotated, aggregated sources, #tag1, #tag2]
+        let fullAnnotatedFilter = HighlightFilter(
+            annotationScope: .annotated,
+            sourceIDs: [hA.source.id, hB.source.id],
+            tagIDs: [workflowTag.id, typographyTag.id]
+        )
+        vm.filter = fullAnnotatedFilter
+        vm.reload()
+        let fourAnnotatedChips = MainWindowContentView.expandedActiveFilterChips(for: vm, language: .en)
+        #expect(fourAnnotatedChips == [
+            MainWindowContentView.ExpandedActiveFilterChipItem(
+                id: "annotation.annotated",
+                title: L10n.Sidebar.annotated(language: .en),
                 systemImage: "note.text",
                 style: .standard,
                 maxTitleWidth: nil,
@@ -532,6 +661,17 @@ struct MainWindowLayoutAlignmentTests {
                 action: .removeTag(orderedTagSummaries[1].id)
             ),
         ])
+        let afterClearAnnotatedScope = MainWindowContentView.applyExpandedFilterChipAction(
+            .clearAnnotationScope,
+            to: fullAnnotatedFilter
+        )
+        #expect(
+            afterClearAnnotatedScope == HighlightFilter(
+                annotationScope: .all,
+                sourceIDs: [hA.source.id, hB.source.id],
+                tagIDs: [workflowTag.id, typographyTag.id]
+            )
+        )
 
         // Removing aggregated sources clears ONLY sourceIDs so re-selecting another source preserves unannotated + tags
         let afterClearSources = MainWindowContentView.applyExpandedFilterChipAction(.clearSources, to: fullFilter)
@@ -768,6 +908,7 @@ struct MainWindowLayoutAlignmentTests {
         let sampleID = UUID()
         #expect(LibraryEmptyStateKind.resolve(searchQuery: "", filter: .all) == .emptyLibrary)
         #expect(LibraryEmptyStateKind.resolve(searchQuery: "   \n ", filter: .all) == .emptyLibrary)
+        #expect(LibraryEmptyStateKind.resolve(searchQuery: "", filter: .annotated) == .emptyFiltered)
         #expect(LibraryEmptyStateKind.resolve(searchQuery: "", filter: .unannotated) == .emptyFiltered)
         #expect(
             LibraryEmptyStateKind.resolve(
@@ -827,6 +968,16 @@ struct MainWindowLayoutAlignmentTests {
             tagIDs: [workflowTagID]
         )
 
+        let unannotatedOnlyRepo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        _ = try unannotatedOnlyRepo.saveCaptured(
+            CapturedPayload(quote: "Only unannotated quote", source: sourceB, capturedAt: Date(timeIntervalSince1970: 30)),
+            note: "",
+            tagNames: ["typography"]
+        )
+        let unannotatedOnlyVM = LibraryViewModel(repository: unannotatedOnlyRepo)
+        unannotatedOnlyVM.filter = .annotated
+        unannotatedOnlyVM.reload()
+
         for lang in [ResolvedLanguage.en, .zhHans, .zhHant] {
             // 1. Truly empty library
             let emptyLibStrings = collectSwiftUITextStrings(for: HighlightListView(vm: emptyLibraryVM), language: lang)
@@ -835,6 +986,15 @@ struct MainWindowLayoutAlignmentTests {
             #expect(!emptyLibStrings.contains(L10n.HighlightList.emptyFilteredTitle(language: lang)))
             #expect(!emptyLibStrings.contains(L10n.HighlightList.clearFiltersButton(language: lang)))
             #expect(!emptyLibStrings.contains(L10n.HighlightList.clearSearchButton(language: lang)))
+
+            // 1b. Pure .annotated filter yielding 0 highlights renders emptyFiltered state
+            #expect(unannotatedOnlyVM.highlights.isEmpty)
+            let emptyAnnotatedStrings = collectSwiftUITextStrings(for: HighlightListView(vm: unannotatedOnlyVM), language: lang)
+            #expect(emptyAnnotatedStrings.contains(L10n.HighlightList.emptyFilteredTitle(language: lang)))
+            #expect(emptyAnnotatedStrings.contains(L10n.HighlightList.emptyFilteredDescription(language: lang)))
+            #expect(emptyAnnotatedStrings.contains(L10n.HighlightList.clearFiltersButton(language: lang)))
+            #expect(!emptyAnnotatedStrings.contains(L10n.HighlightList.emptyTitle(language: lang)))
+            #expect(!emptyAnnotatedStrings.contains(L10n.HighlightList.clearSearchButton(language: lang)))
 
             // 2. Active orthogonal filter with 0 results (no search query)
             vm.searchQuery = ""
@@ -1133,12 +1293,18 @@ struct MainWindowLayoutAlignmentTests {
         )
         defer { window.close() }
 
-        // 1. Default state at 1240pt: Sources chip must hug its intrinsic width (NOT greedily stretch to 184pt)
+        // 1. Default state at 1240pt: all 5 chips appear in strict left-to-right order and Sources hugs intrinsic width
         relayout(window)
         let allChip = try #require(frameBox.frames[.all])
+        let annotatedChip = try #require(frameBox.frames[.annotated])
         let unannotatedChip = try #require(frameBox.frames[.unannotated])
         let sourcesChip = try #require(frameBox.frames[.sources])
         let tagsChip = try #require(frameBox.frames[.tags])
+
+        #expect(allChip.maxX < annotatedChip.minX)
+        #expect(annotatedChip.maxX < unannotatedChip.minX)
+        #expect(unannotatedChip.maxX < sourcesChip.minX)
+        #expect(sourcesChip.maxX < tagsChip.minX)
 
         #expect(
             sourcesChip.width < 150,
@@ -1179,7 +1345,7 @@ struct MainWindowLayoutAlignmentTests {
             "Long tag chip (\(longTagsChip.width)pt) must cap at <= 168pt"
         )
 
-        // 4. At minWidth (1000pt), all 4 filter chips must remain uncrushed (retain readable widths)
+        // 4. At minWidth (1000pt), all 5 filter chips must remain in strict left-to-right order and uncrushed
         session.vm.filter = .all
         window.setContentSize(
             NSSize(
@@ -1190,12 +1356,21 @@ struct MainWindowLayoutAlignmentTests {
         relayout(window)
 
         let compactAll = try #require(frameBox.frames[.all])
+        let compactAnnotated = try #require(frameBox.frames[.annotated])
         let compactUnannotated = try #require(frameBox.frames[.unannotated])
         let compactSources = try #require(frameBox.frames[.sources])
         let compactTags = try #require(frameBox.frames[.tags])
+        #expect(compactAll.maxX < compactAnnotated.minX)
+        #expect(compactAnnotated.maxX < compactUnannotated.minX)
+        #expect(compactUnannotated.maxX < compactSources.minX)
+        #expect(compactSources.maxX < compactTags.minX)
         #expect(
             compactAll.width >= allChip.width - 2,
             "All Highlights chip at minWidth (\(compactAll.width)pt) must not crush below its intrinsic width (\(allChip.width)pt)"
+        )
+        #expect(
+            compactAnnotated.width >= annotatedChip.width - 2,
+            "Annotated chip at minWidth (\(compactAnnotated.width)pt) must not crush below its intrinsic width (\(annotatedChip.width)pt)"
         )
         #expect(
             compactUnannotated.width >= unannotatedChip.width - 2,
