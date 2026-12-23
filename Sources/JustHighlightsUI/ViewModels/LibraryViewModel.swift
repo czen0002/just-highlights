@@ -97,7 +97,7 @@ public final class LibraryViewModel: ObservableObject {
     @Published public var isInspectorVisible: Bool = true
     @Published public private(set) var sources: [SourceSummary] = []
     @Published public private(set) var tags: [TagSummary] = []
-    @Published public private(set) var counts: (all: Int, unannotated: Int) = (0, 0)
+    @Published public private(set) var counts: LibraryCounts = .zero
     @Published public private(set) var highlights: [HighlightDetail] = []
     @Published public var selectedHighlightIDs: Set<UUID> = []
     @Published public private(set) var scrollRequest: HighlightScrollRequest?

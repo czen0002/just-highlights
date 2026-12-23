@@ -164,8 +164,10 @@ public final class SQLiteHighlightRepository: HighlightRepository, Sendable {
             switch filter.annotationScope {
             case .all:
                 break
+            case .annotated:
+                clauses.append("\(Self.trimmedNoteExpression(column: "h.note")) != ''")
             case .unannotated:
-                clauses.append("TRIM(h.note, ' ' || char(9) || char(10) || char(13)) = ''")
+                clauses.append("\(Self.trimmedNoteExpression(column: "h.note")) = ''")
             }
 
             if !filter.sourceIDs.isEmpty {
@@ -431,23 +433,33 @@ public final class SQLiteHighlightRepository: HighlightRepository, Sendable {
         }
     }
 
-    public func fetchCounts() throws -> (all: Int, unannotated: Int) {
+    public func fetchCounts() throws -> LibraryCounts {
         try dbWriter.read { db in
+            let trimmedNote = Self.trimmedNoteExpression(column: "note")
             let sql = """
                 SELECT
                     COUNT(*) AS all_count,
                     COALESCE(
-                        SUM(CASE WHEN TRIM(note, ' ' || char(9) || char(10) || char(13)) = '' THEN 1 ELSE 0 END),
+                        SUM(CASE WHEN \(trimmedNote) != '' THEN 1 ELSE 0 END),
+                        0
+                    ) AS annotated_count,
+                    COALESCE(
+                        SUM(CASE WHEN \(trimmedNote) = '' THEN 1 ELSE 0 END),
                         0
                     ) AS unannotated_count
                 FROM highlights
                 """
             guard let row = try Row.fetchOne(db, sql: sql) else {
-                return (all: 0, unannotated: 0)
+                return .zero
             }
             let allCount: Int = row["all_count"]
+            let annotatedCount: Int = row["annotated_count"]
             let unannotatedCount: Int = row["unannotated_count"]
-            return (all: allCount, unannotated: unannotatedCount)
+            return LibraryCounts(
+                all: allCount,
+                annotated: annotatedCount,
+                unannotated: unannotatedCount
+            )
         }
     }
 
@@ -970,6 +982,10 @@ public final class SQLiteHighlightRepository: HighlightRepository, Sendable {
     }
 
     // MARK: - Internal Helpers
+
+    private static func trimmedNoteExpression(column: String) -> String {
+        "TRIM(\(column), ' ' || char(9) || char(10) || char(13))"
+    }
 
     private static let highlightSourceColumnsSQL = """
         h.id AS h_id,

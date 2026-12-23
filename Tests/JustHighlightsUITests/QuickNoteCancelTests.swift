@@ -468,7 +468,7 @@ private final class FailingQuickNoteRepository: HighlightRepository, Sendable {
         try inner.fetchTagSummaries()
     }
 
-    func fetchCounts() throws -> (all: Int, unannotated: Int) {
+    func fetchCounts() throws -> LibraryCounts {
         try inner.fetchCounts()
     }
 

@@ -49,7 +49,7 @@ struct StorageSearchTests {
         #expect(try repo.fetchHighlights(filter: .all, searchQuery: "UpdatedSourceTitle").count == 1)
     }
 
-    @Test("Search combines cleanly with unannotated, source, and tag filters for both LIKE and FTS5")
+    @Test("Search combines cleanly with annotated, unannotated, source, and tag filters for both LIKE and FTS5")
     func searchCombinedWithFilters() throws {
         let db = try DatabaseManager.openInMemory()
         let repo = SQLiteHighlightRepository(dbWriter: db.dbWriter)
@@ -87,6 +87,9 @@ struct StorageSearchTests {
         let asyncTagID = try #require(h2.tags.first(where: { $0.normalizedName == "async" })?.id)
 
         // FTS5 (>= 3 chars) + filters
+        let annotatedFTS = try repo.fetchHighlights(filter: .annotated, searchQuery: "Swift")
+        #expect(annotatedFTS.map(\.id) == [h2.id])
+
         let unannotatedFTS = try repo.fetchHighlights(filter: .unannotated, searchQuery: "Swift")
         #expect(Set(unannotatedFTS.map(\.id)) == Set([h1.id, h3.id]))
 
@@ -97,6 +100,9 @@ struct StorageSearchTests {
         #expect(tagAsyncFTS.map(\.id) == [h2.id])
 
         // LIKE (1-2 chars) + filters (verifies OR clauses are properly parenthesized with AND)
+        let annotatedLike = try repo.fetchHighlights(filter: .annotated, searchQuery: "Sw")
+        #expect(annotatedLike.map(\.id) == [h2.id])
+
         let unannotatedLike = try repo.fetchHighlights(filter: .unannotated, searchQuery: "Sw")
         #expect(Set(unannotatedLike.map(\.id)) == Set([h1.id, h3.id]))
 

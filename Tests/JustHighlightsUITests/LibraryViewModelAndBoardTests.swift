@@ -601,7 +601,7 @@ struct LibraryViewModelAndBoardTests {
         #expect(vm.bannerNotice == nil)
         #expect(Set(vm.highlights.map(\.id)) == Set([h2.id, h4.id]))
         #expect(vm.selectedHighlightIDs == [h4.id])
-        #expect(vm.counts == (all: 2, unannotated: 1))
+        #expect(vm.counts == LibraryCounts(all: 2, annotated: 1, unannotated: 1))
         #expect(vm.sources.first(where: { $0.id == h1.source.id })?.highlightCount == 1)
         #expect(vm.sources.first(where: { $0.id == h3.source.id })?.highlightCount == 1)
     }
@@ -889,7 +889,7 @@ private struct FailingDeleteRepository: HighlightRepository, Sendable {
         try inner.fetchTagSummaries()
     }
 
-    func fetchCounts() throws -> (all: Int, unannotated: Int) {
+    func fetchCounts() throws -> LibraryCounts {
         try inner.fetchCounts()
     }
 
@@ -993,7 +993,7 @@ private struct FailingFetchHighlightRepository: HighlightRepository, Sendable {
         try inner.fetchTagSummaries()
     }
 
-    func fetchCounts() throws -> (all: Int, unannotated: Int) {
+    func fetchCounts() throws -> LibraryCounts {
         try inner.fetchCounts()
     }
 

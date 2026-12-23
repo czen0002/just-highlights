@@ -36,7 +36,9 @@ struct StorageCRUDTests {
         #expect(sources.count == 1)
         #expect(sources[0].highlightCount == 2)
         let counts = try repo.fetchCounts()
+        #expect(counts == LibraryCounts(all: 2, annotated: 1, unannotated: 1))
         #expect(counts.all == 2)
+        #expect(counts.annotated == 1)
         #expect(counts.unannotated == 1)
         let tags = try repo.fetchTagSummaries()
         #expect(tags.map(\.tag.normalizedName).sorted() == ["macos", "swift"])
@@ -139,6 +141,9 @@ struct StorageCRUDTests {
 
         let unannotated = try repo.fetchHighlights(filter: .unannotated, searchQuery: "")
         #expect(Set(unannotated.map(\.id)) == Set([h1.id, h3.id]))
+
+        let annotated = try repo.fetchHighlights(filter: .annotated, searchQuery: "")
+        #expect(annotated.map(\.id) == [h2.id])
 
         let bySource = try repo.fetchHighlights(filter: .source(h1.source.id), searchQuery: "")
         #expect(bySource.map(\.id) == [h3.id, h1.id])
@@ -295,7 +300,9 @@ struct StorageCRUDTests {
         let reopened = try DatabaseManager.openOnDisk(at: dbURL)
         let repo = SQLiteHighlightRepository(dbWriter: reopened.dbWriter)
         let counts = try repo.fetchCounts()
+        #expect(counts == LibraryCounts(all: 1, annotated: 1, unannotated: 0))
         #expect(counts.all == 1)
+        #expect(counts.annotated == 1)
         #expect(counts.unannotated == 0)
     }
 
@@ -308,7 +315,9 @@ struct StorageCRUDTests {
         let repo = SQLiteHighlightRepository(dbWriter: db.dbWriter)
 
         let counts = try repo.fetchCounts()
+        #expect(counts == .zero)
         #expect(counts.all == 0)
+        #expect(counts.annotated == 0)
         #expect(counts.unannotated == 0)
 
         let missingHighlightID = UUID()
@@ -384,7 +393,7 @@ struct StorageCRUDTests {
         #expect(try repo.fetchHighlight(id: h2.id) == nil)
         #expect(try repo.fetchHighlight(id: h3.id) == nil)
         #expect(try repo.fetchHighlight(id: h4.id)?.id == h4.id)
-        #expect(try repo.fetchCounts() == (all: 1, unannotated: 1))
+        #expect(try repo.fetchCounts() == LibraryCounts(all: 1, annotated: 0, unannotated: 1))
 
         // Both sources stay present (s1 now has highlightCount == 0)
         let sourceSummaries = try repo.fetchSourceSummaries()
@@ -558,6 +567,15 @@ struct StorageCRUDTests {
         #expect(!unannotatedFilter.isAll)
         #expect(unannotatedFilter.hasActiveFilters)
 
+        let annotatedFilter = HighlightFilter.annotated
+        #expect(annotatedFilter.annotationScope == .annotated)
+        #expect(annotatedFilter.selectedSourceIDs.isEmpty)
+        #expect(annotatedFilter.selectedTagIDs.isEmpty)
+        #expect(!annotatedFilter.isAll)
+        #expect(annotatedFilter.hasActiveFilters)
+        #expect(HighlightFilter.all.togglingAnnotated() == .annotated)
+        #expect(HighlightFilter.annotated.togglingAnnotated() == .all)
+
         #expect(HighlightFilter.sources([]) == .all)
         #expect(HighlightFilter.forSources([]) == .all)
         #expect(HighlightFilter.tags([]) == .all)
@@ -585,6 +603,31 @@ struct StorageCRUDTests {
         #expect(afterToggleUnannotatedOff.annotationScope == .all)
         #expect(afterToggleUnannotatedOff.sourceIDs == [src1, src2])
         #expect(afterToggleUnannotatedOff.tagIDs == [tag1, tag2])
+
+        // Direct .unannotated -> .annotated switch preserves sourceIDs and tagIDs
+        let switchedToAnnotated = composed.togglingAnnotated()
+        #expect(switchedToAnnotated.annotationScope == .annotated)
+        #expect(switchedToAnnotated.sourceIDs == [src1, src2])
+        #expect(switchedToAnnotated.tagIDs == [tag1, tag2])
+        #expect(!switchedToAnnotated.isAll)
+        #expect(switchedToAnnotated.hasActiveFilters)
+
+        // Toggling .annotated off returns to .all while preserving sourceIDs and tagIDs
+        let afterToggleAnnotatedOff = switchedToAnnotated.togglingAnnotated()
+        #expect(afterToggleAnnotatedOff.annotationScope == .all)
+        #expect(afterToggleAnnotatedOff.sourceIDs == [src1, src2])
+        #expect(afterToggleAnnotatedOff.tagIDs == [tag1, tag2])
+
+        // Direct .annotated -> .unannotated switch preserves sourceIDs and tagIDs
+        let switchedBackToUnannotated = switchedToAnnotated.togglingUnannotated()
+        #expect(switchedBackToUnannotated.annotationScope == .unannotated)
+        #expect(switchedBackToUnannotated.sourceIDs == [src1, src2])
+        #expect(switchedBackToUnannotated.tagIDs == [tag1, tag2])
+
+        let afterClearAnnotatedScope = switchedToAnnotated.clearingAnnotationScope()
+        #expect(afterClearAnnotatedScope.annotationScope == .all)
+        #expect(afterClearAnnotatedScope.sourceIDs == [src1, src2])
+        #expect(afterClearAnnotatedScope.tagIDs == [tag1, tag2])
 
         let afterClearScope = composed.clearingAnnotationScope()
         #expect(afterClearScope.annotationScope == .all)
@@ -1083,5 +1126,215 @@ struct StorageCRUDTests {
         // Batch deletion clears remaining highlight
         try repo.deleteHighlights(ids: [savedA2.id])
         #expect(try repo.hasDuplicateHighlight(for: sourceA, quote: "Second quote") == false)
+    }
+
+    @Test("LibraryCounts and .annotated scope treat empty and whitespace-only notes as unannotated regardless of tags")
+    func libraryCountsAndAnnotatedScopeWhitespaceAndTagSemantics() throws {
+        let db = try DatabaseManager.openInMemory()
+        let repo = SQLiteHighlightRepository(dbWriter: db.dbWriter)
+
+        #expect(try repo.fetchCounts() == .zero)
+
+        let src = CapturedSource(
+            kind: .web,
+            title: "Semantics Article",
+            url: "https://semantics.example.com",
+            filePath: nil,
+            appName: "Safari",
+            appBundleID: "com.apple.Safari",
+            canonicalKey: "web:https://semantics.example.com"
+        )
+
+        let hEmptyTagged = try repo.saveCaptured(
+            CapturedPayload(quote: "Empty note with tags", source: src, capturedAt: Date(timeIntervalSince1970: 10)),
+            note: "",
+            tagNames: ["#important", "#tagged"]
+        )
+        let hSpacesTagged = try repo.saveCaptured(
+            CapturedPayload(quote: "Spaces note with tags", source: src, capturedAt: Date(timeIntervalSince1970: 20)),
+            note: "   ",
+            tagNames: ["#spaces"]
+        )
+        let hMixedWhitespace = try repo.saveCaptured(
+            CapturedPayload(quote: "Mixed whitespace note", source: src, capturedAt: Date(timeIntervalSince1970: 30)),
+            note: "\t\n\r ",
+            tagNames: []
+        )
+        let hDirectNote = try repo.saveCaptured(
+            CapturedPayload(quote: "Direct note quote", source: src, capturedAt: Date(timeIntervalSince1970: 40)),
+            note: "Direct note",
+            tagNames: []
+        )
+        let hPaddedNote = try repo.saveCaptured(
+            CapturedPayload(quote: "Padded note quote", source: src, capturedAt: Date(timeIntervalSince1970: 50)),
+            note: "  real note\n",
+            tagNames: ["#annotated"]
+        )
+
+        let counts = try repo.fetchCounts()
+        #expect(counts == LibraryCounts(all: 5, annotated: 2, unannotated: 3))
+        #expect(counts.annotated + counts.unannotated == counts.all)
+
+        let annotated = try repo.fetchHighlights(filter: .annotated, searchQuery: "")
+        #expect(annotated.map(\.id) == [hPaddedNote.id, hDirectNote.id])
+
+        let unannotated = try repo.fetchHighlights(filter: .unannotated, searchQuery: "")
+        #expect(unannotated.map(\.id) == [hMixedWhitespace.id, hSpacesTagged.id, hEmptyTagged.id])
+
+        // Transitioning empty -> non-empty and non-empty -> whitespace-only updates counts and scope queries atomically
+        _ = try repo.updateHighlight(id: hEmptyTagged.id, quote: hEmptyTagged.highlight.quote, note: "  added note\t", tagNames: ["#important"])
+        let afterAddNote = try repo.fetchCounts()
+        #expect(afterAddNote == LibraryCounts(all: 5, annotated: 3, unannotated: 2))
+        #expect(afterAddNote.annotated + afterAddNote.unannotated == afterAddNote.all)
+        #expect(try repo.fetchHighlights(filter: .annotated, searchQuery: "").map(\.id) == [hPaddedNote.id, hDirectNote.id, hEmptyTagged.id])
+
+        _ = try repo.updateHighlight(id: hDirectNote.id, quote: hDirectNote.highlight.quote, note: "\r\n\t ", tagNames: ["#now-unannotated"])
+        let afterClearNote = try repo.fetchCounts()
+        #expect(afterClearNote == LibraryCounts(all: 5, annotated: 2, unannotated: 3))
+        #expect(afterClearNote.annotated + afterClearNote.unannotated == afterClearNote.all)
+        #expect(try repo.fetchHighlights(filter: .annotated, searchQuery: "").map(\.id) == [hPaddedNote.id, hEmptyTagged.id])
+        #expect(Set(try repo.fetchHighlights(filter: .unannotated, searchQuery: "").map(\.id)) == Set([hDirectNote.id, hMixedWhitespace.id, hSpacesTagged.id]))
+    }
+
+    @Test("SQLite 3D intersection with annotated scope, multi-source OR, multi-tag AND, and FTS5/LIKE search")
+    func annotatedScope3DIntersectionAndSearch() throws {
+        let db = try DatabaseManager.openInMemory()
+        let repo = SQLiteHighlightRepository(dbWriter: db.dbWriter)
+
+        let sA = CapturedSource(
+            kind: .web,
+            title: "Annotated Source A",
+            url: "https://a.annotated3d.example.com",
+            filePath: nil,
+            appName: "Safari",
+            appBundleID: "com.apple.Safari",
+            canonicalKey: "web:https://a.annotated3d.example.com"
+        )
+        let sB = CapturedSource(
+            kind: .pdf,
+            title: "Annotated Source B",
+            url: nil,
+            filePath: "/tmp/b-annotated3d.pdf",
+            appName: "Preview",
+            appBundleID: "com.apple.Preview",
+            canonicalKey: "file:/tmp/b-annotated3d.pdf"
+        )
+        let sC = CapturedSource(
+            kind: .app,
+            title: "Annotated Source C",
+            url: nil,
+            filePath: nil,
+            appName: "Notes",
+            appBundleID: "com.apple.Notes",
+            canonicalKey: "app:com.apple.Notes:Annotated Source C"
+        )
+
+        let hA_both_annotated = try repo.saveCaptured(
+            CapturedPayload(quote: "Transformer 人工智能 architecture", source: sA, capturedAt: Date(timeIntervalSince1970: 100)),
+            note: "Core architecture insight",
+            tagNames: ["#AI", "#paper"]
+        )
+        let hA_onlyAI_annotated = try repo.saveCaptured(
+            CapturedPayload(quote: "Transformer 人工智能 partial AI", source: sA, capturedAt: Date(timeIntervalSince1970: 110)),
+            note: "Missing paper tag",
+            tagNames: ["#AI"]
+        )
+        let hA_onlyPaper_annotated = try repo.saveCaptured(
+            CapturedPayload(quote: "Transformer 人工智能 partial paper", source: sA, capturedAt: Date(timeIntervalSince1970: 120)),
+            note: "Missing AI tag",
+            tagNames: ["#paper"]
+        )
+        let hA_both_unannotated = try repo.saveCaptured(
+            CapturedPayload(quote: "Transformer 人工智能 unannotated", source: sA, capturedAt: Date(timeIntervalSince1970: 130)),
+            note: "",
+            tagNames: ["#AI", "#paper"]
+        )
+        let hB_both_annotated_en = try repo.saveCaptured(
+            CapturedPayload(quote: "Transformer attention paper notes", source: sB, capturedAt: Date(timeIntervalSince1970: 200)),
+            note: "  padded note\n",
+            tagNames: ["#AI", "#paper", "#swift"]
+        )
+        let hB_both_annotated_cjk = try repo.saveCaptured(
+            CapturedPayload(quote: "智能检索系统设计", source: sB, capturedAt: Date(timeIntervalSince1970: 210)),
+            note: "中文批注",
+            tagNames: ["#AI", "#paper"]
+        )
+        let hB_both_whitespace = try repo.saveCaptured(
+            CapturedPayload(quote: "Transformer 智能 whitespace", source: sB, capturedAt: Date(timeIntervalSince1970: 220)),
+            note: " \t\n\r ",
+            tagNames: ["#AI", "#paper"]
+        )
+        let hC_both_annotated = try repo.saveCaptured(
+            CapturedPayload(quote: "Transformer 人工智能 from source C", source: sC, capturedAt: Date(timeIntervalSince1970: 300)),
+            note: "Source C insight",
+            tagNames: ["#AI", "#paper"]
+        )
+
+        let aID = hA_both_annotated.source.id
+        let bID = hB_both_annotated_en.source.id
+        let cID = hC_both_annotated.source.id
+
+        let tagSummaries = try repo.fetchTagSummaries()
+        let aiTagID = try #require(tagSummaries.first(where: { $0.tag.normalizedName == "ai" })?.id)
+        let paperTagID = try #require(tagSummaries.first(where: { $0.tag.normalizedName == "paper" })?.id)
+
+        let counts = try repo.fetchCounts()
+        #expect(counts == LibraryCounts(all: 8, annotated: 6, unannotated: 2))
+
+        let full3DAnnotatedFilter = HighlightFilter(
+            annotationScope: .annotated,
+            sourceIDs: [aID, bID],
+            tagIDs: [aiTagID, paperTagID]
+        )
+
+        // 3D intersection: annotated + (sA OR sB) + (#AI AND #paper)
+        let full3D = try repo.fetchHighlights(filter: full3DAnnotatedFilter, searchQuery: "")
+        #expect(full3D.map(\.id) == [
+            hB_both_annotated_cjk.id,
+            hB_both_annotated_en.id,
+            hA_both_annotated.id
+        ])
+        #expect(!full3D.map(\.id).contains(hA_both_unannotated.id))
+        #expect(!full3D.map(\.id).contains(hB_both_whitespace.id))
+        #expect(!full3D.map(\.id).contains(hA_onlyAI_annotated.id))
+        #expect(!full3D.map(\.id).contains(hA_onlyPaper_annotated.id))
+        #expect(!full3D.map(\.id).contains(hC_both_annotated.id))
+
+        // FTS5 English (>=3 chars)
+        let ftsEnglish = try repo.fetchHighlights(filter: full3DAnnotatedFilter, searchQuery: "Transformer")
+        #expect(ftsEnglish.map(\.id) == [
+            hB_both_annotated_en.id,
+            hA_both_annotated.id
+        ])
+
+        // FTS5 CJK (>=3 chars)
+        let ftsCJK = try repo.fetchHighlights(filter: full3DAnnotatedFilter, searchQuery: "人工智能")
+        #expect(ftsCJK.map(\.id) == [hA_both_annotated.id])
+
+        // LIKE CJK (2 chars)
+        let likeCJK = try repo.fetchHighlights(filter: full3DAnnotatedFilter, searchQuery: "智能")
+        #expect(likeCJK.map(\.id) == [
+            hB_both_annotated_cjk.id,
+            hA_both_annotated.id
+        ])
+
+        // LIKE short English (2 chars)
+        let likeShortEn = try repo.fetchHighlights(filter: full3DAnnotatedFilter, searchQuery: "Tr")
+        #expect(likeShortEn.map(\.id) == [
+            hB_both_annotated_en.id,
+            hA_both_annotated.id
+        ])
+
+        // Combined FTS5 + LIKE
+        let combined = try repo.fetchHighlights(filter: full3DAnnotatedFilter, searchQuery: "Transformer 智能")
+        #expect(combined.map(\.id) == [hA_both_annotated.id])
+
+        // Source C selected instead
+        let sourceCAnnotatedFilter = HighlightFilter(
+            annotationScope: .annotated,
+            sourceIDs: [cID],
+            tagIDs: [aiTagID, paperTagID]
+        )
+        #expect(try repo.fetchHighlights(filter: sourceCAnnotatedFilter, searchQuery: "智能").map(\.id) == [hC_both_annotated.id])
     }
 }

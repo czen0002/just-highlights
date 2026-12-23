@@ -26,8 +26,23 @@ public struct TagSummary: Identifiable, Hashable, Sendable {
     }
 }
 
+public struct LibraryCounts: Equatable, Hashable, Sendable {
+    public var all: Int
+    public var annotated: Int
+    public var unannotated: Int
+
+    public static let zero = LibraryCounts(all: 0, annotated: 0, unannotated: 0)
+
+    public init(all: Int, annotated: Int, unannotated: Int) {
+        self.all = all
+        self.annotated = annotated
+        self.unannotated = unannotated
+    }
+}
+
 public enum AnnotationScope: Hashable, Sendable {
     case all
+    case annotated
     case unannotated
 }
 
@@ -63,6 +78,7 @@ public struct HighlightFilter: Hashable, Sendable {
     }
 
     public static let all = HighlightFilter()
+    public static let annotated = HighlightFilter(annotationScope: .annotated)
     public static let unannotated = HighlightFilter(annotationScope: .unannotated)
 
     public static func source(_ id: UUID) -> HighlightFilter {
@@ -83,6 +99,12 @@ public struct HighlightFilter: Hashable, Sendable {
 
     public static func tags(_ ids: Set<UUID>) -> HighlightFilter {
         HighlightFilter(tagIDs: ids)
+    }
+
+    public func togglingAnnotated() -> HighlightFilter {
+        var copy = self
+        copy.annotationScope = (annotationScope == .annotated) ? .all : .annotated
+        return copy
     }
 
     public func togglingUnannotated() -> HighlightFilter {
@@ -174,7 +196,7 @@ public protocol HighlightRepository: Sendable {
     func deleteHighlightAndPruneEmptySource(id: UUID) throws
     func fetchSourceSummaries() throws -> [SourceSummary]
     func fetchTagSummaries() throws -> [TagSummary]
-    func fetchCounts() throws -> (all: Int, unannotated: Int)
+    func fetchCounts() throws -> LibraryCounts
     func renameSource(id: UUID, newTitle: String) throws
     func updateSourceMetadata(id: UUID, title: String, url: String?, filePath: String?) throws
     func resolveLocalFile(sourceID: UUID) throws -> LocalFileResolution
