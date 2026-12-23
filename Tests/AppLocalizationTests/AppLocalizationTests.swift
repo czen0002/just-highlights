@@ -131,8 +131,12 @@ struct AppLocalizationTests {
         #expect(L10n.Sidebar.allHighlights(language: .zhHant) == "全部高亮")
         #expect(L10n.Sidebar.allHighlights(language: .en) == "All Highlights")
 
-        #expect(L10n.Sidebar.unannotated(language: .zhHans) == "无批注")
-        #expect(L10n.Sidebar.unannotated(language: .zhHant) == "無批註")
+        #expect(L10n.Sidebar.annotated(language: .zhHans) == "已批注")
+        #expect(L10n.Sidebar.annotated(language: .zhHant) == "已批註")
+        #expect(L10n.Sidebar.annotated(language: .en) == "Annotated")
+
+        #expect(L10n.Sidebar.unannotated(language: .zhHans) == "未批注")
+        #expect(L10n.Sidebar.unannotated(language: .zhHant) == "未批註")
         #expect(L10n.Sidebar.unannotated(language: .en) == "Unannotated")
 
         // Inspector
@@ -464,15 +468,15 @@ struct AppLocalizationTests {
 
         #expect(
             L10n.HighlightList.emptyFilteredDescription(language: .en)
-                == "Try removing a source, tag, or unannotated filter to see more highlights."
+                == "Try removing a source, tag, or annotation filter to see more highlights."
         )
         #expect(
             L10n.HighlightList.emptyFilteredDescription(language: .zhHans)
-                == "尝试移除部分来源、标签或未批注筛选条件以查看更多高亮。"
+                == "尝试移除部分来源、标签或批注筛选条件以查看更多高亮。"
         )
         #expect(
             L10n.HighlightList.emptyFilteredDescription(language: .zhHant)
-                == "請嘗試移除部分來源、標籤或未批註篩選條件以檢視更多高亮。"
+                == "請嘗試移除部分來源、標籤或批註篩選條件以檢視更多高亮。"
         )
 
         #expect(L10n.HighlightList.clearFiltersButton(language: .en) == "Clear Filters")

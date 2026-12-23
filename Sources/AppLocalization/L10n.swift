@@ -415,6 +415,10 @@ public enum L10n {
             AppLocalization.string("sidebar.all_highlights", language: language)
         }
 
+        public static func annotated(language: ResolvedLanguage? = nil) -> String {
+            AppLocalization.string("sidebar.annotated", language: language)
+        }
+
         public static func unannotated(language: ResolvedLanguage? = nil) -> String {
             AppLocalization.string("sidebar.unannotated", language: language)
         }

@@ -108,7 +108,8 @@
 "sidebar.footer.capture_shortcut" = "擷取 %@";
 "sidebar.source_actions.help" = "來源操作";
 "sidebar.all_highlights" = "全部高亮";
-"sidebar.unannotated" = "無批註";
+"sidebar.annotated" = "已批註";
+"sidebar.unannotated" = "未批註";
 "sidebar.section.sources" = "來源";
 "sidebar.section.tags" = "標籤";
 "sidebar.empty.sources" = "尚無來源";
@@ -156,7 +157,7 @@
 "highlight_list.empty.description" = "在其他應用程式中選取文字後，按 ⌥⇧H 靜默儲存，或按 ⌥⇧N 擷取並新增批註。";
 "highlight_list.empty.clear_search" = "清除搜尋";
 "highlight_list.empty.filtered_title" = "沒有符合篩選條件的高亮";
-"highlight_list.empty.filtered_description" = "請嘗試移除部分來源、標籤或未批註篩選條件以檢視更多高亮。";
+"highlight_list.empty.filtered_description" = "請嘗試移除部分來源、標籤或批註篩選條件以檢視更多高亮。";
 "highlight_list.empty.clear_filters" = "清除篩選條件";
 
 /* 聚焦看板 */

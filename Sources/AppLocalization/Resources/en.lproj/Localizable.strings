@@ -108,6 +108,7 @@
 "sidebar.footer.capture_shortcut" = "Capture %@";
 "sidebar.source_actions.help" = "Source Actions";
 "sidebar.all_highlights" = "All Highlights";
+"sidebar.annotated" = "Annotated";
 "sidebar.unannotated" = "Unannotated";
 "sidebar.section.sources" = "SOURCES";
 "sidebar.section.tags" = "TAGS";
@@ -156,7 +157,7 @@
 "highlight_list.empty.description" = "Select text in any app and press ⌥⇧H to quick save, or ⌥⇧N to capture with a note.";
 "highlight_list.empty.clear_search" = "Clear Search";
 "highlight_list.empty.filtered_title" = "No Matching Highlights";
-"highlight_list.empty.filtered_description" = "Try removing a source, tag, or unannotated filter to see more highlights.";
+"highlight_list.empty.filtered_description" = "Try removing a source, tag, or annotation filter to see more highlights.";
 "highlight_list.empty.clear_filters" = "Clear Filters";
 
 /* Board */

@@ -108,7 +108,8 @@
 "sidebar.footer.capture_shortcut" = "捕获 %@";
 "sidebar.source_actions.help" = "来源操作";
 "sidebar.all_highlights" = "全部高亮";
-"sidebar.unannotated" = "无批注";
+"sidebar.annotated" = "已批注";
+"sidebar.unannotated" = "未批注";
 "sidebar.section.sources" = "来源";
 "sidebar.section.tags" = "标签";
 "sidebar.empty.sources" = "暂无来源";
@@ -156,7 +157,7 @@
 "highlight_list.empty.description" = "在其他应用中选中文本后，按 ⌥⇧H 静默保存，或按 ⌥⇧N 捕获并添加批注。";
 "highlight_list.empty.clear_search" = "清除搜索";
 "highlight_list.empty.filtered_title" = "没有符合筛选条件的高亮";
-"highlight_list.empty.filtered_description" = "尝试移除部分来源、标签或未批注筛选条件以查看更多高亮。";
+"highlight_list.empty.filtered_description" = "尝试移除部分来源、标签或批注筛选条件以查看更多高亮。";
 "highlight_list.empty.clear_filters" = "清除筛选条件";
 
 /* 聚焦看板 */
