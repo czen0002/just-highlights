@@ -332,7 +332,475 @@ struct ListSplitViewAndInspectorLayoutTests {
         )
     }
 
+    // MARK: - Task 2: Inspector Full-Width & 5:3:2 Adaptive Vertical Layout
+
+    @Test("resolvedVerticalSectionLayout enforces strict 5:3:2 ratio, 400pt floor, non-finite clamping, and source-card threshold shifts")
+    func resolvedVerticalSectionLayoutComputesStrict532AndWholePageScrollThreshold() {
+        #expect(InspectorVerticalLayoutMetrics.baseSectionsTotalHeight == 400)
+        #expect(InspectorVerticalLayoutMetrics.quoteWeight == 5)
+        #expect(InspectorVerticalLayoutMetrics.noteWeight == 3)
+        #expect(InspectorVerticalLayoutMetrics.tagsWeight == 2)
+        #expect(InspectorVerticalLayoutMetrics.totalWeight == 10)
+        #expect(InspectorVerticalLayoutMetrics.verticalPadding == SageSpacing.section)
+        #expect(InspectorVerticalLayoutMetrics.sectionSpacing == SageSpacing.section)
+        #expect(InspectorVerticalLayoutMetrics.scrollVerticalChrome == 160)
+
+        let expectedBaseCompact = InspectorVerticalSectionLayout(
+            totalSectionsHeight: 400,
+            quoteHeight: 200,
+            noteHeight: 120,
+            tagsHeight: 80,
+            isCompactWholePageScroll: true
+        )
+
+        // 1. Non-finite, zero, and negative viewport heights clamp cleanly to 400 / 200 / 120 / 80 (compact)
+        let invalidInputs: [CGFloat] = [.nan, .infinity, -.infinity, -100, 0]
+        for badViewport in invalidInputs {
+            let layout = HighlightInspectorView.resolvedVerticalSectionLayout(
+                availableViewportHeight: badViewport,
+                sourceCardHeight: 108
+            )
+            #expect(layout == expectedBaseCompact)
+            #expect(layout.quoteHeight + layout.noteHeight + layout.tagsHeight == layout.totalSectionsHeight)
+        }
+
+        // 2. Non-finite, zero, and negative sourceCardHeight sanitize to 0
+        for badSourceHeight in invalidInputs {
+            let compactLayout = HighlightInspectorView.resolvedVerticalSectionLayout(
+                availableViewportHeight: 486,
+                sourceCardHeight: badSourceHeight
+            )
+            #expect(compactLayout == expectedBaseCompact)
+            #expect(compactLayout.quoteHeight + compactLayout.noteHeight + compactLayout.tagsHeight == compactLayout.totalSectionsHeight)
+
+            let expandedLayout = HighlightInspectorView.resolvedVerticalSectionLayout(
+                availableViewportHeight: 786,
+                sourceCardHeight: badSourceHeight
+            )
+            #expect(expandedLayout.isCompactWholePageScroll == false)
+            #expect(expandedLayout.totalSectionsHeight == 626)
+            #expect(abs(expandedLayout.quoteHeight - 313) <= 0.001)
+            #expect(abs(expandedLayout.noteHeight - 187.8) <= 0.001)
+            #expect(abs(expandedLayout.tagsHeight - 125.2) <= 0.001)
+            #expect(expandedLayout.quoteHeight + expandedLayout.noteHeight + expandedLayout.tagsHeight == expandedLayout.totalSectionsHeight)
+        }
+
+        // 3. Compact viewport (486pt with 108pt source card) -> compact whole-page scroll at 400pt floor
+        let compactWeb = HighlightInspectorView.resolvedVerticalSectionLayout(
+            availableViewportHeight: 486,
+            sourceCardHeight: 108
+        )
+        #expect(compactWeb == expectedBaseCompact)
+
+        // 4. Exact threshold (668pt with 108pt source card) -> 400 / 200 / 120 / 80 and NOT compact
+        let exactThreshold = HighlightInspectorView.resolvedVerticalSectionLayout(
+            availableViewportHeight: 668,
+            sourceCardHeight: 108
+        )
+        #expect(
+            exactThreshold == InspectorVerticalSectionLayout(
+                totalSectionsHeight: 400,
+                quoteHeight: 200,
+                noteHeight: 120,
+                tagsHeight: 80,
+                isCompactWholePageScroll: false
+            )
+        )
+
+        // 5. Expanded viewports (786pt & 1286pt with 108pt source card) -> strict 5:3:2
+        let macBookExpanded = HighlightInspectorView.resolvedVerticalSectionLayout(
+            availableViewportHeight: 786,
+            sourceCardHeight: 108
+        )
+        #expect(macBookExpanded.isCompactWholePageScroll == false)
+        #expect(macBookExpanded.totalSectionsHeight == 518)
+        #expect(abs(macBookExpanded.quoteHeight - 259.0) <= 0.001)
+        #expect(abs(macBookExpanded.noteHeight - 155.4) <= 0.001)
+        #expect(abs(macBookExpanded.tagsHeight - 103.6) <= 0.001)
+        #expect(macBookExpanded.quoteHeight + macBookExpanded.noteHeight + macBookExpanded.tagsHeight == macBookExpanded.totalSectionsHeight)
+
+        let largeExpanded = HighlightInspectorView.resolvedVerticalSectionLayout(
+            availableViewportHeight: 1286,
+            sourceCardHeight: 108
+        )
+        #expect(largeExpanded.isCompactWholePageScroll == false)
+        #expect(largeExpanded.totalSectionsHeight == 1018)
+        #expect(abs(largeExpanded.quoteHeight - 509.0) <= 0.001)
+        #expect(abs(largeExpanded.noteHeight - 305.4) <= 0.001)
+        #expect(abs(largeExpanded.tagsHeight - 203.6) <= 0.001)
+        #expect(largeExpanded.quoteHeight + largeExpanded.noteHeight + largeExpanded.tagsHeight == largeExpanded.totalSectionsHeight)
+
+        // 6. Source-card height variants (App 58pt, Web/PDF 108pt, Missing-PDF 175pt) shift exact threshold
+        let sourceVariants: [(sourceHeight: CGFloat, expectedBoundary: CGFloat)] = [
+            (58, 618),
+            (108, 668),
+            (175, 735),
+        ]
+        for variant in sourceVariants {
+            let below = HighlightInspectorView.resolvedVerticalSectionLayout(
+                availableViewportHeight: variant.expectedBoundary - 1,
+                sourceCardHeight: variant.sourceHeight
+            )
+            #expect(below.isCompactWholePageScroll == true)
+            #expect(below.totalSectionsHeight == 400)
+
+            let atBoundary = HighlightInspectorView.resolvedVerticalSectionLayout(
+                availableViewportHeight: variant.expectedBoundary,
+                sourceCardHeight: variant.sourceHeight
+            )
+            #expect(atBoundary.isCompactWholePageScroll == false)
+            #expect(atBoundary.totalSectionsHeight == 400)
+
+            let above = HighlightInspectorView.resolvedVerticalSectionLayout(
+                availableViewportHeight: variant.expectedBoundary + 100,
+                sourceCardHeight: variant.sourceHeight
+            )
+            #expect(above.isCompactWholePageScroll == false)
+            #expect(above.totalSectionsHeight == 500)
+            #expect(above.quoteHeight == 250)
+            #expect(above.noteHeight == 150)
+            #expect(above.tagsHeight == 100)
+        }
+    }
+
+    @Test("Wide & tall inspector viewport fills full width, allocates strict 5:3:2 heights, and aligns source card to bottom")
+    func inspectorWideAndTallViewportFillsWidthAllocates532AndAlignsSourceCardToBottom() throws {
+        let (appState, detail, cleanup) = try makeAppStateAndDetail()
+        defer { cleanup() }
+
+        let vm = LibraryViewModel(repository: appState.repository)
+        vm.reload()
+        vm.selectedHighlightIDs = [detail.id]
+
+        let regionBox = InspectorRegionFrameBox()
+        let windowSize = NSSize(width: 1100, height: 1100)
+        let window = makeHostedWindow(
+            rootView: HighlightInspectorView(vm: vm)
+                .environment(\.appLanguage, .en)
+                .onPreferenceChange(InspectorLayoutRegionFramesKey.self) { frames in
+                    regionBox.frames = frames
+                },
+            size: windowSize,
+            styleMask: [.borderless]
+        )
+        defer { window.close() }
+        relayout(window)
+        relayout(window)
+
+        let quoteFrame = try #require(regionBox.frames[.quoteSection], "Expected .quoteSection frame")
+        let noteFrame = try #require(regionBox.frames[.noteSection], "Expected .noteSection frame")
+        let tagsFrame = try #require(regionBox.frames[.tagsSection], "Expected .tagsSection frame")
+        let sourceFrame = try #require(regionBox.frames[.sourceMetadataCard], "Expected .sourceMetadataCard frame")
+
+        // 1. All 4 regions span full width (1100 - 32 * 2 = 1036pt, strictly > 900pt) with aligned horizontal edges
+        let expectedWidth = windowSize.width - SageSpacing.section * 2
+        for (name, frame) in [
+            ("quote", quoteFrame),
+            ("note", noteFrame),
+            ("tags", tagsFrame),
+            ("source", sourceFrame),
+        ] {
+            #expect(
+                abs(frame.width - expectedWidth) <= 3,
+                "Expected \(name) width ≈ \(expectedWidth)pt, got \(frame.width)pt"
+            )
+            #expect(
+                frame.width > 900,
+                "Expected \(name) width > 900pt (unlocked from 640pt cap), got \(frame.width)pt"
+            )
+            #expect(
+                abs(frame.minX - quoteFrame.minX) <= 2,
+                "Expected \(name) minX (\(frame.minX)pt) aligned with quote minX (\(quoteFrame.minX)pt)"
+            )
+            #expect(
+                abs(frame.maxX - quoteFrame.maxX) <= 2,
+                "Expected \(name) maxX (\(frame.maxX)pt) aligned with quote maxX (\(quoteFrame.maxX)pt)"
+            )
+        }
+
+        // 2. Quote / Note / Tags expand above base floor and strictly satisfy 5:3:2
+        #expect(quoteFrame.height > 250, "Expected quote height > 250pt, got \(quoteFrame.height)pt")
+        #expect(noteFrame.height > 150, "Expected note height > 150pt, got \(noteFrame.height)pt")
+        #expect(tagsFrame.height > 100, "Expected tags height > 100pt, got \(tagsFrame.height)pt")
+
+        let totalSectionsHeight = quoteFrame.height + noteFrame.height + tagsFrame.height
+        #expect(
+            abs(quoteFrame.height / totalSectionsHeight - 0.5) <= 0.01,
+            "Expected quote ratio ≈ 0.5, got \(quoteFrame.height / totalSectionsHeight)"
+        )
+        #expect(
+            abs(noteFrame.height / totalSectionsHeight - 0.3) <= 0.01,
+            "Expected note ratio ≈ 0.3, got \(noteFrame.height / totalSectionsHeight)"
+        )
+        #expect(
+            abs(tagsFrame.height / totalSectionsHeight - 0.2) <= 0.01,
+            "Expected tags ratio ≈ 0.2, got \(tagsFrame.height / totalSectionsHeight)"
+        )
+
+        // 3. Source metadata card sits cleanly at the bottom (32pt above bottom edge)
+        let bottomInset = windowSize.height - sourceFrame.maxY
+        #expect(
+            abs(bottomInset - SageSpacing.section) <= 3,
+            "Expected sourceMetadataCard bottom inset ≈ \(SageSpacing.section)pt, got \(bottomInset)pt (sourceFrame=\(sourceFrame))"
+        )
+    }
+
+    @Test("Compact viewport degrades to whole-page scroll while holding 400pt base 5:3:2 and bounding overflow tags")
+    func inspectorCompactViewportDegradesToWholePageScrollWhileHolding400ptBase532AndBoundingOverflowTags() throws {
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let source = CapturedSource(
+            kind: .web,
+            title: "Dense Tag Taxonomy Reference",
+            url: "https://example.com/tag-taxonomy",
+            filePath: nil,
+            appName: "Safari",
+            appBundleID: "com.apple.Safari",
+            canonicalKey: "web:https://example.com/tag-taxonomy"
+        )
+        let assignedTags = (1...12).map { String(format: "assigned-tag-%02d", $0) }
+        let suggestionTags = (1...8).map { String(format: "suggested-topic-%02d", $0) }
+
+        let primary = try repo.saveCaptured(
+            CapturedPayload(
+                quote: "Compact viewports preserve readable section floors and scroll seamlessly as one page.",
+                source: source,
+                capturedAt: Date(timeIntervalSince1970: 1_700_000_000)
+            ),
+            note: "Compact scroll and overflow tag containment test",
+            tagNames: assignedTags
+        )
+        _ = try repo.saveCaptured(
+            CapturedPayload(
+                quote: "Secondary highlight seeding suggestion tags.",
+                source: source,
+                capturedAt: Date(timeIntervalSince1970: 1_700_000_100)
+            ),
+            note: "",
+            tagNames: suggestionTags
+        )
+
+        // Part A: Standalone HighlightInspectorView at compact 700 × 520
+        let vm = LibraryViewModel(repository: repo)
+        vm.reload()
+        vm.selectedHighlightIDs = [primary.id]
+
+        let standaloneRegionBox = InspectorRegionFrameBox()
+        let compactWindow = makeHostedWindow(
+            rootView: HighlightInspectorView(vm: vm)
+                .environment(\.appLanguage, .en)
+                .onPreferenceChange(InspectorLayoutRegionFramesKey.self) { frames in
+                    standaloneRegionBox.frames = frames
+                },
+            size: NSSize(width: 700, height: 520),
+            styleMask: [.borderless]
+        )
+        defer { compactWindow.close() }
+        relayout(compactWindow)
+        relayout(compactWindow)
+
+        let quoteFrame = try #require(standaloneRegionBox.frames[.quoteSection])
+        let noteFrame = try #require(standaloneRegionBox.frames[.noteSection])
+        let tagsFrame = try #require(standaloneRegionBox.frames[.tagsSection])
+        let sourceFrame = try #require(standaloneRegionBox.frames[.sourceMetadataCard])
+
+        #expect(abs(quoteFrame.height - 200) <= 2, "Expected compact quote height ≈ 200pt, got \(quoteFrame.height)pt")
+        #expect(abs(noteFrame.height - 120) <= 2, "Expected compact note height ≈ 120pt, got \(noteFrame.height)pt")
+        #expect(
+            abs(tagsFrame.height - 80) <= 2,
+            "Expected overflowing tags section bounded at ≈ 80pt, got \(tagsFrame.height)pt"
+        )
+        let tagsToSourceGap = sourceFrame.minY - tagsFrame.maxY
+        #expect(
+            abs(tagsToSourceGap - SageSpacing.section) <= 3,
+            "Expected source card \(SageSpacing.section)pt below tags section, got \(tagsToSourceGap)pt"
+        )
+
+        let compactContentView = try #require(compactWindow.contentView)
+        let outerScrollView = try #require(
+            locateInspectorOuterScrollView(in: compactContentView),
+            "Expected outer inspector NSScrollView at 700 × 520"
+        )
+        let outerDocHeight = try #require(outerScrollView.documentView?.bounds.height)
+        let outerClipHeight = outerScrollView.contentView.bounds.height
+        #expect(
+            outerDocHeight > outerClipHeight + 20,
+            "Expected whole-page scroll active at 700 × 520 (docHeight=\(outerDocHeight)pt <= clipHeight=\(outerClipHeight)pt)"
+        )
+
+        // Part B: Hosted inside MainWindowContentView at minimum window size 1000 × 600
+        let suiteName = "justhighlights.tests.compactinspector.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let settings = AppSettings(defaults: defaults)
+        let stubAX = SplitInspectorStubAccessibilityClient()
+        let coordinator = CaptureCoordinator(
+            repository: repo,
+            accessibility: stubAX,
+            frontmostAppProvider: SplitInspectorStubFrontmostAppProvider(),
+            textExtractor: SplitInspectorStubTextExtractor(),
+            sourceResolver: SplitInspectorStubSourceResolver(),
+            settings: settings
+        )
+        let appState = AppState(
+            repository: repo,
+            coordinator: coordinator,
+            settings: settings,
+            databaseURL: URL(fileURLWithPath: "/tmp/compact-inspector-layout-test.sqlite"),
+            accessibility: stubAX,
+            hotkeyService: SplitInspectorStubHotkeyService()
+        )
+        let session = MainWindowSession(appState: appState)
+        session.vm.reload()
+        session.vm.selectedHighlightIDs = [primary.id]
+
+        let mainRegionBox = InspectorRegionFrameBox()
+        let minSize = NSSize(
+            width: MainWindowView.minimumWindowWidth,
+            height: MainWindowView.minimumWindowHeight
+        )
+        let mainWindow = makeHostedWindow(
+            rootView: MainWindowContentView(
+                appState: appState,
+                vm: session.vm,
+                revisionBridge: session.revisionBridge
+            )
+            .environment(\.appLanguage, .en)
+            .onPreferenceChange(InspectorLayoutRegionFramesKey.self) { frames in
+                mainRegionBox.frames = frames
+            },
+            size: minSize
+        )
+        defer { mainWindow.close() }
+        mainWindow.setContentSize(minSize)
+        relayout(mainWindow)
+        relayout(mainWindow)
+
+        let mainQuote = try #require(mainRegionBox.frames[.quoteSection])
+        let mainNote = try #require(mainRegionBox.frames[.noteSection])
+        let mainTags = try #require(mainRegionBox.frames[.tagsSection])
+        let mainSource = try #require(mainRegionBox.frames[.sourceMetadataCard])
+
+        #expect(abs(mainQuote.height - 200) <= 2, "Expected 1000×600 quote height ≈ 200pt, got \(mainQuote.height)pt")
+        #expect(abs(mainNote.height - 120) <= 2, "Expected 1000×600 note height ≈ 120pt, got \(mainNote.height)pt")
+        #expect(abs(mainTags.height - 80) <= 2, "Expected 1000×600 tags height ≈ 80pt, got \(mainTags.height)pt")
+        #expect(abs((mainSource.minY - mainTags.maxY) - SageSpacing.section) <= 3)
+
+        let splitView = try #require(locateMasterDetailSplitView(in: mainWindow))
+        let inspectorPane = splitView.arrangedSubviews[1]
+        let mainOuterScroll = try #require(locateInspectorOuterScrollView(in: inspectorPane))
+        let mainDocHeight = try #require(mainOuterScroll.documentView?.bounds.height)
+        let mainClipHeight = mainOuterScroll.contentView.bounds.height
+        #expect(
+            mainDocHeight > mainClipHeight + 20,
+            "Expected whole-page scroll active in MainWindow 1000×600 (docHeight=\(mainDocHeight)pt <= clipHeight=\(mainClipHeight)pt)"
+        )
+    }
+
+    @Test("Missing-PDF warning card dynamically recomputes 5:3:2 allocation, bottom alignment, and compact scroll threshold")
+    func inspectorMissingPDFWarningDynamicallyRecomputes532AndBottomAlignment() throws {
+        let repo = SQLiteHighlightRepository(dbWriter: try DatabaseManager.openInMemory().dbWriter)
+        let missingPath = "/tmp/justhighlights-missing-pdf-\(UUID().uuidString).pdf"
+        let pdfSource = CapturedSource(
+            kind: .pdf,
+            title: "Relocated Monograph.pdf",
+            url: nil,
+            filePath: missingPath,
+            appName: "Preview",
+            appBundleID: "com.apple.Preview",
+            canonicalKey: "file:\(missingPath)"
+        )
+        let saved = try repo.saveCaptured(
+            CapturedPayload(
+                quote: "Live source-card height measurement keeps missing-file warnings cleanly anchored.",
+                source: pdfSource,
+                capturedAt: Date(timeIntervalSince1970: 1_700_000_000)
+            ),
+            note: "Missing PDF layout check",
+            tagNames: ["pdf", "archive"]
+        )
+
+        let vm = LibraryViewModel(repository: repo)
+        vm.reload()
+        vm.selectedHighlightIDs = [saved.id]
+        vm.refreshLocalFileStatus(for: saved.source.id)
+
+        let regionBox = InspectorRegionFrameBox()
+        let tallSize = NSSize(width: 900, height: 1100)
+        let window = makeHostedWindow(
+            rootView: HighlightInspectorView(vm: vm)
+                .environment(\.appLanguage, .en)
+                .onPreferenceChange(InspectorLayoutRegionFramesKey.self) { frames in
+                    regionBox.frames = frames
+                },
+            size: tallSize,
+            styleMask: [.borderless]
+        )
+        defer { window.close() }
+        relayout(window)
+        relayout(window)
+
+        // 1. Tall viewport (900 × 1100): taller Missing-PDF card stays bottom-aligned and 5:3:2 recalculates above it
+        let tallQuote = try #require(regionBox.frames[.quoteSection])
+        let tallNote = try #require(regionBox.frames[.noteSection])
+        let tallTags = try #require(regionBox.frames[.tagsSection])
+        let tallSource = try #require(regionBox.frames[.sourceMetadataCard])
+
+        #expect(
+            tallSource.height > 140,
+            "Expected taller Missing-PDF warning card (> 140pt), got \(tallSource.height)pt"
+        )
+        let tallBottomInset = tallSize.height - tallSource.maxY
+        #expect(
+            abs(tallBottomInset - SageSpacing.section) <= 3,
+            "Expected Missing-PDF source card bottom inset ≈ \(SageSpacing.section)pt at 900×1100, got \(tallBottomInset)pt"
+        )
+        let tallTotal = tallQuote.height + tallNote.height + tallTags.height
+        #expect(tallTotal > 400, "Expected expanded sections total > 400pt at 900×1100, got \(tallTotal)pt")
+        #expect(abs(tallQuote.height / tallTotal - 0.5) <= 0.01)
+        #expect(abs(tallNote.height / tallTotal - 0.3) <= 0.01)
+        #expect(abs(tallTags.height / tallTotal - 0.2) <= 0.01)
+
+        // 2. Resize to 900 × 700 (below the taller Missing-PDF threshold): clamps to 200/120/80 and scrolls whole page
+        let compactSize = NSSize(width: 900, height: 700)
+        window.setContentSize(compactSize)
+        relayout(window)
+        relayout(window)
+
+        let compactQuote = try #require(regionBox.frames[.quoteSection])
+        let compactNote = try #require(regionBox.frames[.noteSection])
+        let compactTags = try #require(regionBox.frames[.tagsSection])
+        let compactSource = try #require(regionBox.frames[.sourceMetadataCard])
+
+        #expect(abs(compactQuote.height - 200) <= 2, "Expected clamped quote ≈ 200pt at 900×700, got \(compactQuote.height)pt")
+        #expect(abs(compactNote.height - 120) <= 2, "Expected clamped note ≈ 120pt at 900×700, got \(compactNote.height)pt")
+        #expect(abs(compactTags.height - 80) <= 2, "Expected clamped tags ≈ 80pt at 900×700, got \(compactTags.height)pt")
+        #expect(abs((compactSource.minY - compactTags.maxY) - SageSpacing.section) <= 3)
+
+        let missingPDFContentView = try #require(window.contentView)
+        let outerScrollView = try #require(
+            locateInspectorOuterScrollView(in: missingPDFContentView),
+            "Expected outer inspector NSScrollView at 900 × 700"
+        )
+        let docHeight = try #require(outerScrollView.documentView?.bounds.height)
+        let clipHeight = outerScrollView.contentView.bounds.height
+        #expect(
+            docHeight > clipHeight + 20,
+            "Expected whole-page scroll active for Missing-PDF at 900×700 (docHeight=\(docHeight)pt <= clipHeight=\(clipHeight)pt)"
+        )
+    }
+
     // MARK: - Reusable Hosting & Measurement Helpers
+
+    @MainActor
+    private final class InspectorRegionFrameBox {
+        var frames: [InspectorLayoutRegionID: CGRect] = [:]
+    }
+
+    private func locateInspectorOuterScrollView(in rootView: NSView) -> NSScrollView? {
+        descendants(of: rootView, matching: NSScrollView.self).max { lhs, rhs in
+            lhs.convert(lhs.bounds, to: nil).maxY < rhs.convert(rhs.bounds, to: nil).maxY
+        }
+    }
 
     private func makeHostedWindow<Content: View>(
         rootView: Content,

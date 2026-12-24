@@ -4,6 +4,79 @@ import CoreModel
 import Storage
 import SwiftUI
 
+internal struct InspectorVerticalSectionLayout: Equatable, Sendable {
+    let totalSectionsHeight: CGFloat
+    let quoteHeight: CGFloat
+    let noteHeight: CGFloat
+    let tagsHeight: CGFloat
+    let isCompactWholePageScroll: Bool
+}
+
+internal enum InspectorVerticalLayoutMetrics {
+    static let baseSectionsTotalHeight: CGFloat = 400
+    static let quoteWeight: CGFloat = 5
+    static let noteWeight: CGFloat = 3
+    static let tagsWeight: CGFloat = 2
+    static let totalWeight: CGFloat = quoteWeight + noteWeight + tagsWeight // 10
+
+    static let verticalPadding: CGFloat = SageSpacing.section // 32
+    static let sectionSpacing: CGFloat = SageSpacing.section // 32
+    static let scrollVerticalChrome: CGFloat = verticalPadding * 2 + sectionSpacing * 3 // 160
+}
+
+internal enum InspectorLayoutRegionID: Hashable, Sendable {
+    case quoteSection
+    case noteSection
+    case tagsSection
+    case sourceMetadataCard
+}
+
+internal struct InspectorLayoutRegionFramesKey: PreferenceKey {
+    static let defaultValue: [InspectorLayoutRegionID: CGRect] = [:]
+
+    static func reduce(
+        value: inout [InspectorLayoutRegionID: CGRect],
+        nextValue: () -> [InspectorLayoutRegionID: CGRect]
+    ) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
+private struct InspectorBodyViewportHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        let next = nextValue()
+        if next > 0 {
+            value = next
+        }
+    }
+}
+
+private struct InspectorSourceCardHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        let next = nextValue()
+        if next > 0 {
+            value = next
+        }
+    }
+}
+
+private extension View {
+    func reportInspectorLayoutRegionFrame(_ id: InspectorLayoutRegionID) -> some View {
+        background(
+            GeometryReader { proxy in
+                Color.clear.preference(
+                    key: InspectorLayoutRegionFramesKey.self,
+                    value: [id: proxy.frame(in: .global)]
+                )
+            }
+        )
+    }
+}
+
 public struct HighlightInspectorView: View {
     private enum FocusField: Hashable {
         case quote
@@ -38,9 +111,41 @@ public struct HighlightInspectorView: View {
     @State private var copiedFeedback: Bool = false
     @State private var isConfirmingDelete: Bool = false
     @State private var pendingBatchDeleteIDs: Set<UUID>?
+    @State private var measuredViewportHeight: CGFloat = 0
+    @State private var measuredSourceCardHeight: CGFloat = 0
 
     public init(vm: LibraryViewModel) {
         self.vm = vm
+    }
+
+    internal static func resolvedVerticalSectionLayout(
+        availableViewportHeight: CGFloat,
+        sourceCardHeight: CGFloat
+    ) -> InspectorVerticalSectionLayout {
+        let sanitizedViewportHeight = (availableViewportHeight.isFinite && availableViewportHeight > 0)
+            ? availableViewportHeight
+            : 0
+        let sanitizedSourceCardHeight = (sourceCardHeight.isFinite && sourceCardHeight > 0)
+            ? sourceCardHeight
+            : 0
+
+        let availableSectionsHeight = max(
+            0,
+            sanitizedViewportHeight - InspectorVerticalLayoutMetrics.scrollVerticalChrome - sanitizedSourceCardHeight
+        )
+        let isCompactWholePageScroll = availableSectionsHeight < InspectorVerticalLayoutMetrics.baseSectionsTotalHeight
+        let effectiveTotal = max(InspectorVerticalLayoutMetrics.baseSectionsTotalHeight, availableSectionsHeight)
+        let quoteHeight = effectiveTotal * (InspectorVerticalLayoutMetrics.quoteWeight / InspectorVerticalLayoutMetrics.totalWeight)
+        let noteHeight = effectiveTotal * (InspectorVerticalLayoutMetrics.noteWeight / InspectorVerticalLayoutMetrics.totalWeight)
+        let tagsHeight = effectiveTotal - quoteHeight - noteHeight
+
+        return InspectorVerticalSectionLayout(
+            totalSectionsHeight: effectiveTotal,
+            quoteHeight: quoteHeight,
+            noteHeight: noteHeight,
+            tagsHeight: tagsHeight,
+            isCompactWholePageScroll: isCompactWholePageScroll
+        )
     }
 
     public var body: some View {
@@ -218,7 +323,12 @@ public struct HighlightInspectorView: View {
     // MARK: - Detail Inspector
 
     private func detailInspector(_ detail: HighlightDetail) -> some View {
-        VStack(spacing: 0) {
+        let sectionLayout = Self.resolvedVerticalSectionLayout(
+            availableViewportHeight: measuredViewportHeight,
+            sourceCardHeight: measuredSourceCardHeight
+        )
+
+        return VStack(spacing: 0) {
             actionToolbar(for: detail)
                 .reportWorkspacePaneHeaderFrame(.inspectorToolbar)
 
@@ -229,14 +339,35 @@ public struct HighlightInspectorView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: SageSpacing.section) {
-                    quoteSection(for: detail)
-                    noteSection(for: detail)
-                    tagsSection(for: detail)
+                    quoteSection(for: detail, sectionHeight: sectionLayout.quoteHeight)
+                    noteSection(for: detail, sectionHeight: sectionLayout.noteHeight)
+                    tagsSection(for: detail, sectionHeight: sectionLayout.tagsHeight)
                     sourceMetadataCard(for: detail)
                 }
-                .frame(maxWidth: 640, alignment: .leading)
                 .padding(SageSpacing.section)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(
+                GeometryReader { bodyProxy in
+                    Color.clear.preference(
+                        key: InspectorBodyViewportHeightKey.self,
+                        value: bodyProxy.size.height
+                    )
+                }
+            )
+            .onPreferenceChange(InspectorBodyViewportHeightKey.self) { newHeight in
+                guard newHeight.isFinite, newHeight > 0 else { return }
+                if abs(measuredViewportHeight - newHeight) > 0.5 {
+                    measuredViewportHeight = newHeight
+                }
+            }
+            .onPreferenceChange(InspectorSourceCardHeightKey.self) { newHeight in
+                guard newHeight.isFinite, newHeight > 0 else { return }
+                if abs(measuredSourceCardHeight - newHeight) > 0.5 {
+                    measuredSourceCardHeight = newHeight
+                }
             }
         }
         .alert(L10n.HighlightList.deleteHighlight(language: language), isPresented: $isConfirmingDelete) {
@@ -322,7 +453,7 @@ public struct HighlightInspectorView: View {
         .background(SageColors.surface)
     }
 
-    private func quoteSection(for detail: HighlightDetail) -> some View {
+    private func quoteSection(for detail: HighlightDetail, sectionHeight: CGFloat) -> some View {
         let shape = RoundedRectangle(cornerRadius: SageRadius.md, style: .continuous)
         let isFocused = focusedField == .quote
         let verticalInset = SageTextStyle.quoteLg.cjkTopOverflowInset
@@ -345,7 +476,7 @@ public struct HighlightInspectorView: View {
                 .lineSpacing(SageTextStyle.quoteLg.lineSpacing)
                 .scrollContentBackground(.hidden)
                 .focused($focusedField, equals: .quote)
-                .frame(minHeight: 96 + verticalInset * 2, maxHeight: 240 + verticalInset * 2)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .sageTextEditorVerticalInset(verticalInset)
                 .padding(.horizontal, 20)
                 .padding(.vertical, max(0, 18 - verticalInset))
@@ -361,9 +492,12 @@ public struct HighlightInspectorView: View {
                     scheduleHighlightSaveIfNeeded(for: detail)
                 }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: sectionHeight, alignment: .top)
+        .reportInspectorLayoutRegionFrame(.quoteSection)
     }
 
-    private func noteSection(for detail: HighlightDetail) -> some View {
+    private func noteSection(for detail: HighlightDetail, sectionHeight: CGFloat) -> some View {
         let shape = RoundedRectangle(cornerRadius: SageRadius.md, style: .continuous)
         let isFocused = focusedField == .note
 
@@ -386,7 +520,7 @@ public struct HighlightInspectorView: View {
                     .lineSpacing(SageTextStyle.bodyMd.lineSpacing)
                     .scrollContentBackground(.hidden)
                     .focused($focusedField, equals: .note)
-                    .frame(minHeight: 84, maxHeight: 180)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 12)
                     .onChange(of: noteDraft) { _, _ in
@@ -401,6 +535,7 @@ public struct HighlightInspectorView: View {
                         .allowsHitTesting(false)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(shape.fill(SageColors.surfaceContainerLowest))
             .overlay(
                 shape.strokeBorder(
@@ -410,102 +545,116 @@ public struct HighlightInspectorView: View {
             )
             .animation(SageMotion.stateChange, value: isFocused)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: sectionHeight, alignment: .top)
+        .reportInspectorLayoutRegionFrame(.noteSection)
     }
 
-    private func tagsSection(for detail: HighlightDetail) -> some View {
+    private func tagsSection(for detail: HighlightDetail, sectionHeight: CGFloat) -> some View {
         let selectedNormalized = Set(tagNamesDraft.compactMap { Tag.normalize($0)?.normalized })
         let suggestions = vm.tags.filter { !selectedNormalized.contains($0.tag.normalizedName) }
 
         return VStack(alignment: .leading, spacing: SageSpacing.gutterSM) {
             SageSectionHeader(L10n.Inspector.tagsTitle(language: language))
 
-            SageFlowLayout(
-                horizontalSpacing: SageSpacing.gutterSM,
-                verticalSpacing: SageSpacing.gutterSM
-            ) {
-                ForEach(tagNamesDraft, id: \.self) { tagName in
-                    SageTagChip(
-                        name: tagName,
-                        onRemove: {
-                            removeTag(tagName, for: detail)
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: SageSpacing.gutterSM) {
+                    SageFlowLayout(
+                        horizontalSpacing: SageSpacing.gutterSM,
+                        verticalSpacing: SageSpacing.gutterSM
+                    ) {
+                        ForEach(tagNamesDraft, id: \.self) { tagName in
+                            SageTagChip(
+                                name: tagName,
+                                onRemove: {
+                                    removeTag(tagName, for: detail)
+                                }
+                            )
                         }
-                    )
-                }
 
-                if isAddingTag {
-                    HStack(spacing: SageSpacing.gutterXS) {
-                        Image(systemName: "plus")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(SageColors.primary)
+                        if isAddingTag {
+                            HStack(spacing: SageSpacing.gutterXS) {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(SageColors.primary)
 
-                        TextField(
-                            L10n.Inspector.addTagPlaceholder(language: language),
-                            text: $newTagInput
-                        )
-                        .textFieldStyle(.plain)
-                        .sageText(.labelMd, color: SageColors.onSurface)
-                        .focused($focusedField, equals: .newTag)
-                        .frame(minWidth: 96, maxWidth: 160)
-                        .onSubmit {
-                            commitTagInput(for: detail)
-                            isAddingTag = false
-                            focusedField = nil
-                        }
-                        .onExitCommand {
-                            newTagInput = ""
-                            isAddingTag = false
-                            focusedField = nil
-                        }
-                        .onChange(of: newTagInput) { _, newValue in
-                            if newValue.contains(",") || newValue.contains("，") {
-                                commitTagInput(for: detail)
+                                TextField(
+                                    L10n.Inspector.addTagPlaceholder(language: language),
+                                    text: $newTagInput
+                                )
+                                .textFieldStyle(.plain)
+                                .sageText(.labelMd, color: SageColors.onSurface)
+                                .focused($focusedField, equals: .newTag)
+                                .frame(minWidth: 96, maxWidth: 160)
+                                .onSubmit {
+                                    commitTagInput(for: detail)
+                                    isAddingTag = false
+                                    focusedField = nil
+                                }
+                                .onExitCommand {
+                                    newTagInput = ""
+                                    isAddingTag = false
+                                    focusedField = nil
+                                }
+                                .onChange(of: newTagInput) { _, newValue in
+                                    if newValue.contains(",") || newValue.contains("，") {
+                                        commitTagInput(for: detail)
+                                    }
+                                }
                             }
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(Capsule().fill(SageColors.surfaceContainerLowest))
-                    .overlay(Capsule().strokeBorder(SageColors.primary, lineWidth: SageBorder.hairline))
-                } else {
-                    Button {
-                        let targetID = detail.id
-                        isAddingTag = true
-                        DispatchQueue.main.async {
-                            guard isAddingTag, editingHighlightID == targetID else { return }
-                            focusedField = .newTag
-                        }
-                    } label: {
-                        Label(L10n.Inspector.addTagButton(language: language), systemImage: "plus")
-                            .sageText(.labelMd, color: SageColors.onSurfaceVariant)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
-                            .background(Capsule().fill(SageColors.surfaceContainerLow))
-                            .overlay(
-                                Capsule().strokeBorder(
-                                    SageColors.outlineVariant,
-                                    lineWidth: SageBorder.hairline
-                                )
-                            )
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-
-            if !suggestions.isEmpty {
-                SageFlowLayout(
-                    horizontalSpacing: SageSpacing.gutterXS,
-                    verticalSpacing: SageSpacing.gutterXS
-                ) {
-                    ForEach(suggestions.prefix(8)) { summary in
-                        SageSuggestionChip(name: summary.tag.name) {
-                            addTag(summary.tag.name, for: detail)
+                            .background(Capsule().fill(SageColors.surfaceContainerLowest))
+                            .overlay(Capsule().strokeBorder(SageColors.primary, lineWidth: SageBorder.hairline))
+                        } else {
+                            Button {
+                                let targetID = detail.id
+                                isAddingTag = true
+                                DispatchQueue.main.async {
+                                    guard isAddingTag, editingHighlightID == targetID else { return }
+                                    focusedField = .newTag
+                                }
+                            } label: {
+                                Label(L10n.Inspector.addTagButton(language: language), systemImage: "plus")
+                                    .sageText(.labelMd, color: SageColors.onSurfaceVariant)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4)
+                                    .background(Capsule().fill(SageColors.surfaceContainerLow))
+                                    .overlay(
+                                        Capsule().strokeBorder(
+                                            SageColors.outlineVariant,
+                                            lineWidth: SageBorder.hairline
+                                        )
+                                    )
+                                    .contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .focusable(false)
                         }
                     }
+
+                    if !suggestions.isEmpty {
+                        SageFlowLayout(
+                            horizontalSpacing: SageSpacing.gutterXS,
+                            verticalSpacing: SageSpacing.gutterXS
+                        ) {
+                            ForEach(suggestions.prefix(8)) { summary in
+                                SageSuggestionChip(name: summary.tag.name) {
+                                    addTag(summary.tag.name, for: detail)
+                                }
+                            }
+                        }
+                        .padding(.top, SageSpacing.gutterXS)
+                    }
                 }
-                .padding(.top, SageSpacing.gutterXS)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
             }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: sectionHeight, alignment: .top)
+        .reportInspectorLayoutRegionFrame(.tagsSection)
     }
 
     private func sourceMetadataCard(for detail: HighlightDetail) -> some View {
@@ -752,8 +901,18 @@ public struct HighlightInspectorView: View {
             }
         }
         .padding(SageSpacing.gutterLG)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(cardShape.fill(SageColors.surfaceContainerLow))
         .overlay(cardShape.strokeBorder(SageColors.outlineVariant, lineWidth: SageBorder.hairline))
+        .background(
+            GeometryReader { proxy in
+                Color.clear.preference(
+                    key: InspectorSourceCardHeightKey.self,
+                    value: proxy.size.height
+                )
+            }
+        )
+        .reportInspectorLayoutRegionFrame(.sourceMetadataCard)
     }
 
     // MARK: - Tag Helpers
