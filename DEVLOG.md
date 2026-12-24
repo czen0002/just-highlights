@@ -669,3 +669,28 @@
   * 按项目规范在独立 worktree（`.worktrees/annotated-library-filter`，分支 `feat/annotated-library-filter`）严格串行完成 Task 1 → Task 3 双独立 Subagent（Implementer + Task Reviewer）闭环审查；随后经全新独立 **Final Whole-Branch Reviewer** 对整条分支（`359259f..149d932`）做端到端审查通过（`APPROVED_FOR_INTEGRATION`，0 Critical / 0 Important / 0 Minor），快进合入 `main` 并清理临时 worktree 与分支。
   * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**304 / 304 全部通过**（`CoreModelTests` 18、`StorageTests` 51、`CaptureEngineTests` 33、`CaptureCoordinatorTests` 31、`JustHighlightsUITests` 156、`AppLocalizationTests` 15），零项目 Swift 编译警告。
   * `plutil -lint AppSupport/Info.plist` 通过；`./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.13.0` build `23`），并通过 `codesign --verify --deep --strict`。
+
+
+---
+
+## v1.14.0 列表视图分栏宽度与右侧详情栏自适应布局记录（2026-12-24）
+
+### 变更：解除列表视图中栏宽度上限并重构右侧详情栏全宽与 5:3:2 纵向自适应布局（`64ecd59`、`e7bdd26`、`5f6a792`、`068511c`、`529e984`、`747c8b8`、`d09c709`）
+
+* **设计规格与计划**：
+  * `docs/superpowers/specs/2026-12-24-list-splitview-and-inspector-layout-design.md`、`docs/superpowers/plans/2026-12-24-list-splitview-and-inspector-layout.md`
+  * 解决列表视图中栏受 `maxWidth: 560` 锁死导致的大屏比例失衡与分割线无法向右拖动问题，同时移除右侧详情栏 `maxWidth: 640` 宽度限制，并将右侧纵向空间重构为「来源卡片固有高度实时测量 + 上方摘录/批注/标签 `400pt` 保底 `5:3:2` 严格比例自适应 + 矮窗无缝退化为整页一体滚动」。
+* **核心实现**：
+  * **Task 1 — 解除列表视图 `HSplitView` 中栏 `560pt` 宽度上限（`529e984`）**：
+    * `Sources/JustHighlightsUI/Views/MainWindowView.swift` 将 `HighlightListView(vm: vm)` 的 `maxWidth` 从 `560` 调整为 `.infinity`，保留中栏 `minWidth: 320`、右栏 `minWidth: 420` 与最小窗口 `1000 × 600` 全部 `MainWindowLayout` 不变量；在 MacBook 小屏（`1440pt`）与外接大屏（`2560pt`）无论侧栏展开或收起均默认 `50% / 50%` 均衡分布且分割线支持左右双向自由拖动。
+    * 新增 `Tests/JustHighlightsUITests/ListSplitViewAndInspectorLayoutTests.swift`（含 `UnconstrainedTestWindow` 消除宿主物理屏幕宽度对宽屏用例的截断），覆盖 `2560 × 780`、`1440 × 780`、`1000 × 600` 双向拖动极限与侧栏展开/收起切换回归测试。
+  * **Task 2 & 审查修复 — 右侧详情栏全宽铺满与单一 `ScrollView` 5:3:2 纵向自适应（`747c8b8`、`d09c709`）**：
+    * `Sources/JustHighlightsUI/Views/HighlightInspectorView.swift` 新增 `InspectorVerticalSectionLayout`、`InspectorVerticalLayoutMetrics`（`baseSectionsTotalHeight = 400`、`5:3:2`、`scrollVerticalChrome = 160`）、`InspectorLayoutRegionID`、`InspectorLayoutRegionFramesKey` 及 `resolvedVerticalSectionLayout(availableViewportHeight:sourceCardHeight:)` 纯函数算法（含非有限值/负值归零防护与 `isCompactWholePageScroll` 双态判定）。
+    * 移除 `maxWidth: 640` 限制，正文四区块以 `.padding(SageSpacing.section)`（`32pt`）横向铺满右栏并与顶栏 `actionToolbar` 左右对齐；采用单一 `ScrollView` + `.background(GeometryReader)` 实时测量视口高度与 `sourceMetadataCard` 真实固有高度（纯应用 `~58pt` / 普通网页或 PDF `~108pt` / PDF 缺失警告态 `~175pt`，`> 0.5pt` 防抖），跨阈值调整窗口大小时不重建视图树、不丢失编辑焦点。
+    * 摘录与批注移除旧 `240pt` / `180pt` 上限并铺满各自分配高度（继续保留摘录 CJK 顶部防裁剪与批注 `0` 隔离）；标签区保持标题固定、内容区包裹在 `.scrollBounceBehavior(.basedOnSize)` 纵向 `ScrollView` 内实现三区各自区域内滚动；高度不足时无缝退化为整页一体滚动。
+    * 审查阶段捕获并修复了 `+ 添加标签` 按钮误加 `.focusable(false)` 导致的键盘无障碍焦点回归，并将 `Tests/JustHighlightsUITests/InspectorGoToSourceTests.swift` 的 `hostedToolbarButtonViews(in:)` 修正为窗口顶下坐标系判定；同步补齐同窗来源切换重算与标签溢出内部滚动断言。
+  * **版本升级**：`AppSupport/Info.plist` 版本号升级至 `1.14.0`（`CFBundleVersion` 升至 `24`）。
+* **审查与验证状态**：
+  * 按项目规范在独立 worktree（`.worktrees/list-splitview-inspector-layout`，分支 `feat/list-splitview-inspector-layout`）严格串行完成 Task 1 → Task 2 双独立 Subagent（Implementer + Task Reviewer）闭环审查；随后经全新独立 **Final Branch Reviewer** 对整条分支（`068511c..d09c709`）做端到端审查通过（`APPROVED`，0 Critical / 0 Important / 0 Minor），快进合入 `main` 并清理临时 worktree 与分支。
+  * `main` 主目录复跑全量 `swift test -Xswiftc -strict-concurrency=complete`：**310 / 310 全部通过**（`CoreModelTests` 18、`StorageTests` 51、`CaptureEngineTests` 33、`CaptureCoordinatorTests` 31、`JustHighlightsUITests` 162、`AppLocalizationTests` 15），零项目 Swift 编译警告。
+  * `plutil -lint AppSupport/Info.plist` 通过；`./scripts/bundle-app.sh` 重建 `build/JustHighlights.app`（`1.14.0` build `24`），并通过 `codesign --verify --deep --strict`。
