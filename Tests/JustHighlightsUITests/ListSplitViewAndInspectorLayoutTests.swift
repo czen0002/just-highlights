@@ -627,6 +627,21 @@ struct ListSplitViewAndInspectorLayoutTests {
             "Expected whole-page scroll active at 700 × 520 (docHeight=\(outerDocHeight)pt <= clipHeight=\(outerClipHeight)pt)"
         )
 
+        let innerTagsScrollView = try #require(
+            locateInnerTagsScrollView(
+                in: compactContentView,
+                excluding: outerScrollView,
+                tagsFrame: tagsFrame
+            ),
+            "Expected inner tags NSScrollView bounded inside tagsSection"
+        )
+        let innerTagsDocHeight = try #require(innerTagsScrollView.documentView?.bounds.height)
+        let innerTagsClipHeight = innerTagsScrollView.contentView.bounds.height
+        #expect(
+            innerTagsDocHeight > innerTagsClipHeight,
+            "Expected internal tags ScrollView overflow scrolling active (docHeight=\(innerTagsDocHeight)pt <= clipHeight=\(innerTagsClipHeight)pt)"
+        )
+
         // Part B: Hosted inside MainWindowContentView at minimum window size 1000 × 600
         let suiteName = "justhighlights.tests.compactinspector.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
@@ -709,6 +724,15 @@ struct ListSplitViewAndInspectorLayoutTests {
             appBundleID: "com.apple.Preview",
             canonicalKey: "file:\(missingPath)"
         )
+        let appSource = CapturedSource(
+            kind: .app,
+            title: "Standalone Notes Scratchpad",
+            url: nil,
+            filePath: nil,
+            appName: "Notes",
+            appBundleID: "com.apple.Notes",
+            canonicalKey: "app:com.apple.Notes:Standalone Notes Scratchpad"
+        )
         let saved = try repo.saveCaptured(
             CapturedPayload(
                 quote: "Live source-card height measurement keeps missing-file warnings cleanly anchored.",
@@ -717,6 +741,15 @@ struct ListSplitViewAndInspectorLayoutTests {
             ),
             note: "Missing PDF layout check",
             tagNames: ["pdf", "archive"]
+        )
+        let savedApp = try repo.saveCaptured(
+            CapturedPayload(
+                quote: "Switching to a compact app-only source shrinks measuredSourceCardHeight and expands sections.",
+                source: appSource,
+                capturedAt: Date(timeIntervalSince1970: 1_700_000_100)
+            ),
+            note: "App-only source card shrink check",
+            tagNames: ["notes"]
         )
 
         let vm = LibraryViewModel(repository: repo)
@@ -760,7 +793,38 @@ struct ListSplitViewAndInspectorLayoutTests {
         #expect(abs(tallNote.height / tallTotal - 0.3) <= 0.01)
         #expect(abs(tallTags.height / tallTotal - 0.2) <= 0.01)
 
-        // 2. Resize to 900 × 700 (below the taller Missing-PDF threshold): clamps to 200/120/80 and scrolls whole page
+        // 2. Live selection switch at 900 × 1100 from Missing-PDF (~175pt) to App-only (~58pt):
+        // measuredSourceCardHeight shrinks cleanly without stale height, expanding 5:3:2 sections & staying bottom-aligned
+        vm.selectedHighlightIDs = [savedApp.id]
+        relayout(window)
+        relayout(window)
+
+        let tallAppQuote = try #require(regionBox.frames[.quoteSection])
+        let tallAppNote = try #require(regionBox.frames[.noteSection])
+        let tallAppTags = try #require(regionBox.frames[.tagsSection])
+        let tallAppSource = try #require(regionBox.frames[.sourceMetadataCard])
+
+        #expect(
+            tallAppSource.height < tallSource.height - 50,
+            "Expected App-only source card to shrink significantly below Missing-PDF (\(tallSource.height)pt), got \(tallAppSource.height)pt"
+        )
+        let tallAppTotal = tallAppQuote.height + tallAppNote.height + tallAppTags.height
+        #expect(
+            tallAppTotal > tallTotal + 40,
+            "Expected sections total to reclaim height after shrinking source card (\(tallTotal)pt -> \(tallAppTotal)pt)"
+        )
+        #expect(abs(tallAppQuote.height / tallAppTotal - 0.5) <= 0.01)
+        #expect(abs(tallAppNote.height / tallAppTotal - 0.3) <= 0.01)
+        #expect(abs(tallAppTags.height / tallAppTotal - 0.2) <= 0.01)
+        let tallAppBottomInset = tallSize.height - tallAppSource.maxY
+        #expect(
+            abs(tallAppBottomInset - SageSpacing.section) <= 3,
+            "Expected App-only source card bottom inset ≈ \(SageSpacing.section)pt at 900×1100, got \(tallAppBottomInset)pt"
+        )
+
+        // 3. Switch back to Missing-PDF and resize to 900 × 700 (below the taller Missing-PDF threshold):
+        // clamps to 200/120/80 and scrolls whole page
+        vm.selectedHighlightIDs = [saved.id]
         let compactSize = NSSize(width: 900, height: 700)
         window.setContentSize(compactSize)
         relayout(window)
@@ -787,6 +851,30 @@ struct ListSplitViewAndInspectorLayoutTests {
             docHeight > clipHeight + 20,
             "Expected whole-page scroll active for Missing-PDF at 900×700 (docHeight=\(docHeight)pt <= clipHeight=\(clipHeight)pt)"
         )
+
+        // 4. At 900 × 700, switching live to App-only (~58pt) dynamically exits compact mode into bottom-aligned 5:3:2
+        vm.selectedHighlightIDs = [savedApp.id]
+        relayout(window)
+        relayout(window)
+
+        let compactAppQuote = try #require(regionBox.frames[.quoteSection])
+        let compactAppNote = try #require(regionBox.frames[.noteSection])
+        let compactAppTags = try #require(regionBox.frames[.tagsSection])
+        let compactAppSource = try #require(regionBox.frames[.sourceMetadataCard])
+
+        let compactAppTotal = compactAppQuote.height + compactAppNote.height + compactAppTags.height
+        #expect(
+            compactAppTotal > 400,
+            "Expected App-only source at 900×700 to exit compact floor (> 400pt), got \(compactAppTotal)pt"
+        )
+        #expect(abs(compactAppQuote.height / compactAppTotal - 0.5) <= 0.01)
+        #expect(abs(compactAppNote.height / compactAppTotal - 0.3) <= 0.01)
+        #expect(abs(compactAppTags.height / compactAppTotal - 0.2) <= 0.01)
+        let compactAppBottomInset = compactSize.height - compactAppSource.maxY
+        #expect(
+            abs(compactAppBottomInset - SageSpacing.section) <= 3,
+            "Expected App-only source card bottom inset ≈ \(SageSpacing.section)pt at 900×700, got \(compactAppBottomInset)pt"
+        )
     }
 
     // MARK: - Reusable Hosting & Measurement Helpers
@@ -799,6 +887,28 @@ struct ListSplitViewAndInspectorLayoutTests {
     private func locateInspectorOuterScrollView(in rootView: NSView) -> NSScrollView? {
         descendants(of: rootView, matching: NSScrollView.self).max { lhs, rhs in
             lhs.convert(lhs.bounds, to: nil).maxY < rhs.convert(rhs.bounds, to: nil).maxY
+        }
+    }
+
+    private func locateInnerTagsScrollView(
+        in rootView: NSView,
+        excluding outerScrollView: NSScrollView,
+        tagsFrame: CGRect
+    ) -> NSScrollView? {
+        let rootHeight = rootView.bounds.height
+        return descendants(of: rootView, matching: NSScrollView.self).first { scrollView in
+            guard scrollView !== outerScrollView,
+                  !(scrollView.documentView is NSTextView) else {
+                return false
+            }
+            let windowRect = scrollView.convert(scrollView.bounds, to: nil)
+            let topDownRect = CGRect(
+                x: windowRect.minX,
+                y: rootHeight - windowRect.maxY,
+                width: windowRect.width,
+                height: windowRect.height
+            )
+            return topDownRect.intersects(tagsFrame)
         }
     }
 

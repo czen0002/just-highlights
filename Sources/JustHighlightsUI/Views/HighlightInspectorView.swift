@@ -629,7 +629,6 @@ public struct HighlightInspectorView: View {
                                     .contentShape(Capsule())
                             }
                             .buttonStyle(.plain)
-                            .focusable(false)
                         }
                     }
 

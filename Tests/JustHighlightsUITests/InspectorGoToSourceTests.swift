@@ -599,13 +599,16 @@ struct InspectorGoToSourceTests {
     /// Returns enabled toolbar button proxies in left-to-right order inside `HighlightInspectorView`'s header bar.
     private func hostedToolbarButtonViews(in window: NSWindow) -> [NSView] {
         guard let rootView = window.contentView else { return [] }
+        let rootHeight = rootView.bounds.height
         return descendants(of: rootView, matching: NSView.self)
             .filter { view in
                 let typeName = String(describing: type(of: view))
-                return typeName.contains("KeyViewProxy")
-                    && view.frame.minY < MainWindowLayout.paneHeaderHeight
+                guard typeName.contains("KeyViewProxy") else { return false }
+                let windowRect = view.convert(view.bounds, to: nil)
+                let topDownMinY = rootHeight - windowRect.maxY
+                return topDownMinY >= 0 && topDownMinY < MainWindowLayout.paneHeaderHeight
             }
-            .sorted { $0.frame.minX < $1.frame.minX }
+            .sorted { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }
     }
 
     /// Returns rendered `.buttonStyle(.link)` AppKit buttons inside the hosted inspector view.
