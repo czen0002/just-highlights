@@ -5,7 +5,7 @@
 - **目标范围**：
   1. 解除列表视图中栏（`HighlightListView`）在 `HSplitView` 中的 `maxWidth: 560` 硬上限，使小屏与大屏下默认分配均衡且分割线可自由向左右双向拖动；
   2. 移除右侧详情栏（`HighlightInspectorView`）正文区 `maxWidth: 640` 宽度限制，使其横向铺满右栏并与顶栏操作条对齐；
-  3. 重构右侧详情栏纵向布局：来源元数据卡片始终固定沉底可见，上方剩余视口高度由「捕获摘录 : 批注 : 标签」严格按 `5 : 3 : 2` 分配，并以 `400pt` 作为基础保底总高度（保底分配 `200 / 120 / 80`）。
+  3. 重构右侧详情栏纵向布局：运行时实时测量右侧视口可用高度与来源元数据卡片真实高度；当高度充裕（`>= 400pt + 来源卡片 + 间距`）时，来源卡片稳居视口底部、上方剩余空间由「捕获摘录 : 批注 : 标签」按严格 `5 : 3 : 2` 撑满；当高度不足时，三区块保持 `400pt`（`200 / 120 / 80`）并与来源卡片一起无缝退化为整页一体滚动。
 
 ---
 
@@ -27,10 +27,10 @@
 
 1. **分栏宽度均衡且双向可拖**：列表视图 `HSplitView` 在各尺寸屏幕下默认约 `50% / 50%` 均衡分布，分割线可自由向左缩至中栏最小宽（`320pt`）、向右扩至右栏最小宽（`420pt`）。
 2. **右侧栏横向全宽对齐**：详情页四个区块均铺满右栏可用宽度（水平内边距 `SageSpacing.section = 32pt`），左右边缘与顶栏 `actionToolbar` 按钮组对齐。
-3. **右侧栏纵向来源沉底 + 5:3:2 比例自适应**：
-   - 来源元数据卡片始终固定在右侧视口底部可见，不随正文滚动消失，也不在底部留下大片空白；
-   - 来源卡片上方剩余空间由「捕获摘录 : 批注 : 标签」严格按 `5 : 3 : 2` 分配；
-   - 基础保底总高度设为 **`400pt`**（按 `5 : 3 : 2` 保底分配为 `200pt / 120pt / 80pt`）：当视口剩余高度大于 `400pt` 时，三区块同步放大并严格保持 `5 : 3 : 2` 填满视口；当视口高度较小（如 `600pt` 最小窗口）时，三区块保持 `400pt`（`200 / 120 / 80`）并在上半区滚动，来源卡片依然固定在底部完整可见。
+3. **右侧栏纵向双态自适应（宽裕沉底 + 矮窗整页滚动）**：
+   - 运行时实时判定右栏正文视口高度是否小于「基础保底 `400pt` + 当前来源卡片真实高度 + 固定纵向间距（`160pt`）」：
+     - **高度充裕态**（`availableSectionsHeight >= 400pt`）：来源元数据卡片精确停靠在视口底部，上方剩余空间由「捕获摘录 : 批注 : 标签」按严格 `5 : 3 : 2` 铺满，无底部留白、无需外层滚动；
+     - **矮窗口紧凑态**（`availableSectionsHeight < 400pt`，例如 `600pt` 最小窗口或缺失文件警告态）：三区块维持基础保底总高度 `400pt`（`200 / 120 / 80`），并与来源元数据卡片共同在单一 `ScrollView` 内**整页一体滚动**，避免固定底栏挤占矮窗口阅读视野。
 
 ---
 
@@ -88,45 +88,48 @@ HSplitView {
 ### 4.1 横向铺满规则
 
 - 移除 `detailInspector(_ detail:)` 内的 `.frame(maxWidth: 640, alignment: .leading)` 限制。
-- 上半区滚动内容与底部来源卡片容器均采用：
-  - `.padding(.horizontal, SageSpacing.section)`（`32pt`）
+- 滚动正文容器（包含摘录、批注、标签与来源卡片四区块）采用：
+  - `.padding(SageSpacing.section)`（四边 `32pt`）
   - `.frame(maxWidth: .infinity, alignment: .leading)`
 - 与 `actionToolbar(for:)`（同样为 `.padding(.horizontal, SageSpacing.section)`）共享完全一致的左右边距，确保卡片右缘与删除图标按钮右缘垂直对齐。
 
-### 4.2 整体纵向架构（来源卡片固定沉底）
+### 4.2 整体纵向架构（单一 `ScrollView` 实现双态无缝切换）
 
-将 `detailInspector(_ detail:)` 组织为四层 `VStack(spacing: 0)`：
+将 `detailInspector(_ detail:)` 组织为三层 `VStack(spacing: 0)`，正文采用**单一 `ScrollView`** 包裹全部四个区块：
 
 ```text
 ┌──────────────────────────────────────────────────────────┐
 │ actionToolbar (56pt, horizontal padding 32pt)            │
 ├──────────────────────────────────────────────────────────┤ ← hairline (1pt)
-│ GeometryReader (maxWidth: .infinity, maxHeight: .infinity)│
-│  └─ ScrollView (顶部紧贴 hairline，尺寸 = upperProxy)      │
+│ GeometryReader (bodyProxy: 占满右栏剩余全部视口高度)       │
+│  └─ ScrollView (顶部紧贴 hairline，尺寸 = bodyProxy)       │
 │      └─ VStack(alignment: .leading, spacing: 32pt)       │
-│          ├─ quoteSection  (height = layout.quoteHeight)  │ ← 5/10
-│          ├─ noteSection   (height = layout.noteHeight)   │ ← 3/10
-│          └─ tagsSection   (height = layout.tagsHeight)   │ ← 2/10
-│         padding: top 32pt, bottom 16pt, horizontal 32pt  │
-├ ─ ─ ─ ─ ─ ─ ─ ─ ─ (无额外分隔线，总视觉间距 16+16=32pt) ─ ─┤
-│ sourceMetadataFooter (固定在视口底部，始终可见)             │
-│  └─ sourceMetadataCard (intrinsic height, full width)    │
-│     padding: top 16pt, bottom 32pt, horizontal 32pt      │
+│          ├─ quoteSection       (height = layout.quoteHeight) │ ← 5/10
+│          ├─ noteSection        (height = layout.noteHeight)  │ ← 3/10
+│          ├─ tagsSection        (height = layout.tagsHeight)  │ ← 2/10
+│          └─ sourceMetadataCard (固有高度，实时测量上报)        │
+│         padding: all edges SageSpacing.section (32pt)    │
 └──────────────────────────────────────────────────────────┘
 ```
 
 设计要点：
 
-1. **零估算、零布局回环**：`sourceMetadataFooter` 作为 `GeometryReader` 的直接兄弟节点位于外层 `VStack` 底部。无论当前来源是纯应用（约 `58pt`）、普通网页/PDF（约 `108pt`）还是 PDF 文件缺失警告态（约 `175pt`），SwiftUI 都会先给 `sourceMetadataFooter` 分配其真实固有高度，再将精确剩余视口高度交给 `GeometryReader`。
-2. **始终沉底可见**：即使窗口缩小至 `600pt` 最小高度，来源卡片仍固定停留在右栏底部可见区域内，不会被挤出视口，也不会在滚动摘录/批注/标签时移出视野。
-3. **视觉间距统一**：上半区 `ScrollView` 底部内边距 `SageSpacing.gutterLG`（`16pt`）+ 底部 `sourceMetadataFooter` 顶部内边距 `SageSpacing.gutterLG`（`16pt`）= `32pt == SageSpacing.section`，与「摘录 → 批注」「批注 → 标签」的 `32pt` 节间距完全一致。
-4. **顶栏对齐测试兼容**：上半区 `ScrollView` 位于 `GeometryReader` 顶部 `y = 0` 处、紧贴 `inspectorDivider` 下方，完全满足既有 `MainWindowLayoutAlignmentTests` 对最顶部 `NSScrollView` 顶边与 `inspectorDividerFrame.maxY` 对齐的断言。
+1. **实时动态判定且零写死来源卡片高度**：
+   - `sourceMetadataCard` 按来源类型与文件状态保留固有高度（纯应用约 `58pt`、普通网页/PDF 约 `108pt`、PDF 文件缺失警告态约 `175pt`），通过内部 `PreferenceKey` 将其真实渲染高度实时回传到 `@State private var measuredSourceCardHeight: CGFloat`（带 `> 0.5pt` 变化阈值防抖，避免亚像素抖动）。
+   - 因 `sourceMetadataCard` 的固有高度仅取决于右栏宽度与来源数据，完全独立于上方三区块的高度，不存在布局反馈振荡环路。
+2. **单一视图树无缝切换两种状态（不丢失输入焦点）**：
+   - **当视口高度充裕**（`viewportHeight >= 400 + 160 + sourceCardHeight`）：`effectiveTotal = viewportHeight - 160 - sourceCardHeight`，四个区块加间距总高**精确等于 `viewportHeight`**。此时无需外层滚动，`sourceMetadataCard` 自然贴齐视口底部（距底边 `32pt`），上方三区块严格按 `5 : 3 : 2` 铺满无留白。
+   - **当视口高度不足**（`viewportHeight < 400 + 160 + sourceCardHeight`）：`effectiveTotal` 锁定在 `400pt`（`200 / 120 / 80`），四区块加间距总高大于 `viewportHeight`，同一个 `ScrollView` 自动退化为**整页一体滚动**。用户在拖拽窗口跨过临界高度时，SwiftUI 不发生 `if/else` 视图重建，`TextEditor` 的焦点与光标位置完全保留。
+3. **视觉间距完全统一**：
+   - 四区块外围统一 `.padding(SageSpacing.section)`（`32pt`），任意相邻区块间距统一 `SageSpacing.section`（`32pt`）。
+4. **顶栏对齐测试兼容**：
+   - 外层 `ScrollView` 位于 `GeometryReader` 顶部 `y = 0`、紧贴 `inspectorDivider` 下方，完全满足既有 `MainWindowLayoutAlignmentTests` 对最顶部 `NSScrollView` 顶边与 `inspectorDividerFrame.maxY` 对齐的断言。
 
 ### 4.3 5:3:2 纵向高度分配算法与基础保底总高度
 
 #### 基础保底总高度（`400pt`）
 
-参考当前三区块基础高度（摘录 `~156pt` + 批注 `~132pt` + 标签 `~84pt` ≈ `372pt`），并按用户确认取整设定基础保底总高度为 **`400pt`**，使 `5 : 3 : 2` 在保底态下恰好得到整洁的整数高度：
+基础保底总高度确定为 **`400pt`**，按 `5 : 3 : 2` 在保底态下得到整洁的整数高度：
 
 | 区块 | 权重 | 保底高度（`total = 400pt`） |
 | --- | --- | --- |
@@ -145,6 +148,9 @@ internal struct InspectorVerticalSectionLayout: Equatable, Sendable {
     let quoteHeight: CGFloat
     let noteHeight: CGFloat
     let tagsHeight: CGFloat
+    /// `true` 表示当前视口高度不足以在免滚状态下容纳 `400pt + 来源卡片 + 固定间距`，
+    /// 正文自动退化为整页一体滚动。
+    let isCompactWholePageScroll: Bool
 }
 
 internal enum InspectorVerticalLayoutMetrics {
@@ -154,39 +160,39 @@ internal enum InspectorVerticalLayoutMetrics {
     static let tagsWeight: CGFloat = 2
     static let totalWeight: CGFloat = quoteWeight + noteWeight + tagsWeight // 10
 
-    static let upperScrollTopPadding: CGFloat = SageSpacing.section      // 32
-    static let upperScrollBottomPadding: CGFloat = SageSpacing.gutterLG  // 16
-    static let footerTopPadding: CGFloat = SageSpacing.gutterLG          // 16
-    static let footerBottomPadding: CGFloat = SageSpacing.section        // 32
-    static let sectionSpacing: CGFloat = SageSpacing.section             // 32
+    static let verticalPadding: CGFloat = SageSpacing.section   // top 32 + bottom 32
+    static let sectionSpacing: CGFloat = SageSpacing.section    // 3 处间隔 × 32 = 96
 
-    static let upperScrollVerticalChrome: CGFloat =
-        upperScrollTopPadding + upperScrollBottomPadding + sectionSpacing * 2 // 112
+    /// 单一 ScrollView 内除「三区块 + 来源卡片」之外的固定纵向开销：`32 + 32 + 3 * 32 = 160pt`
+    static let scrollVerticalChrome: CGFloat = verticalPadding * 2 + sectionSpacing * 3 // 160
 }
 ```
 
-算法 `HighlightInspectorView.resolvedVerticalSectionLayout(availableScrollHeight: CGFloat) -> InspectorVerticalSectionLayout`：
+算法 `HighlightInspectorView.resolvedVerticalSectionLayout(availableViewportHeight: CGFloat, sourceCardHeight: CGFloat) -> InspectorVerticalSectionLayout`：
 
-1. 输入防护：若 `!availableScrollHeight.isFinite || availableScrollHeight <= 0`，按 `0` 处理。
+1. 输入防护：对 `availableViewportHeight` 与 `sourceCardHeight` 分别处理——若 `!value.isFinite || value <= 0`，按 `0` 处理。
 2. 计算三区块可用净高度：
-   `availableSectionsHeight = max(0, sanitizedHeight - upperScrollVerticalChrome)`
-3. 与保底总高度取较大值：
+   `availableSectionsHeight = max(0, sanitizedViewportHeight - scrollVerticalChrome - sanitizedSourceCardHeight)`
+3. 实时判定是否进入整页一体滚动模式：
+   `isCompactWholePageScroll = availableSectionsHeight < baseSectionsTotalHeight`
+4. 计算实际分配总高度：
    `effectiveTotal = max(baseSectionsTotalHeight, availableSectionsHeight)`
-4. 严格按 `5 : 3 : 2` 分配（用减法计算 `tagsHeight` 避免浮点累积误差，保证三者和精确等于 `effectiveTotal`）：
+5. 严格按 `5 : 3 : 2` 分配（用减法计算 `tagsHeight` 避免浮点累积误差，保证三者和精确等于 `effectiveTotal`）：
    - `quoteHeight = effectiveTotal * (quoteWeight / totalWeight)`（`0.5`）
    - `noteHeight = effectiveTotal * (noteWeight / totalWeight)`（`0.3`）
    - `tagsHeight = effectiveTotal - quoteHeight - noteHeight`（精确 `0.2`）
 
-#### 各窗口高度数值验证（以普通 PDF/Web 来源卡片固有高度 `~108pt` 为例）
+#### 各窗口高度数值验证（以普通 PDF/Web 来源卡片固有高度 `~108pt` 为例，阈值视口高 `400 + 160 + 108 = 668pt`，对应主窗高 `~782pt`）
 
-| 窗口总高度 | 上半区视口高度 (`upperProxy`) | `effectiveTotal` | 摘录 (`50%`) | 批注 (`30%`) | 标签 (`20%`) | 上半区行为 |
-| --- | --- | --- | --- | --- | --- | --- |
-| `600pt`（最小窗口） | `~330pt` | `400.0pt`（保底） | `200.0pt` | `120.0pt` | `80.0pt` | 上半区可平滑滚动，来源卡片固定沉底可见 |
-| `780pt`（默认窗口） | `~510pt` | `400.0pt`（保底） | `200.0pt` | `120.0pt` | `80.0pt` | 仅约 `2pt` 溢出（几乎免滚），来源卡片沉底 |
-| `900pt`（MacBook 屏幕） | `~630pt` | `518.0pt` | `259.0pt` | `155.4pt` | `103.6pt` | 等比放大铺满无下部留白 |
-| `1400pt`（外接大屏） | `~1130pt` | `1018.0pt` | `509.0pt` | `305.4pt` | `203.6pt` | 等比放大铺满无下部留白 |
+| 窗口总高度 | 右栏正文视口高 (`bodyProxy`) | 判定模式 (`isCompactWholePageScroll`) | `effectiveTotal` | 摘录 (`50%`) | 批注 (`30%`) | 标签 (`20%`) | 视觉行为 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `600pt`（最小窗口） | `486pt` | `true`（矮窗紧凑） | `400.0pt` | `200.0pt` | `120.0pt` | `80.0pt` | 整页一体滚动（总内容高 `~668pt`） |
+| `780pt`（默认窗口） | `666pt` | `true`（仅差 `2pt`） | `400.0pt` | `200.0pt` | `120.0pt` | `80.0pt` | 几乎刚好一屏（仅 `~2pt` 余量） |
+| `900pt`（MacBook 屏幕） | `786pt` | `false`（高度充裕） | `518.0pt` | `259.0pt` | `155.4pt` | `103.6pt` | 无滚动，来源卡片精确沉底，无下部留白 |
+| `1400pt`（外接大屏） | `1286pt` | `false`（高度充裕） | `1018.0pt` | `509.0pt` | `305.4pt` | `203.6pt` | 无滚动，来源卡片精确沉底，无下部留白 |
 
-> 当 PDF 进入「文件缺失」警告态（卡片增高约 `67pt`）时，`upperProxy.size.height` 自动减少 `67pt`，三区块按 `5:3:2` 实时重算，不遮挡缺失警告与「重新定位」操作按钮。
+> - 切换至**纯应用来源**（卡片约 `58pt`）时，阈值视口高自动降为 `618pt`（主窗高 `~732pt`），默认 `780pt` 窗口即直接进入高度充裕态并按 `5:3:2` 铺满。
+> - 切换至**PDF 文件缺失警告态**（卡片约 `175pt`）时，阈值视口高自动升为 `735pt`（主窗高 `~849pt`），在矮窗下自动退化为整页一体滚动，在大屏下三区块按新剩余高度重新严格保持 `5:3:2` 并将警告卡片贴齐底部。
 
 ### 4.4 各子区内部拉伸与溢出行为
 
@@ -203,8 +209,8 @@ internal enum InspectorVerticalLayoutMetrics {
    - `SageSectionHeader("标签")` 固定在区块顶部。
    - 已选标签/添加标签输入框与建议标签列表放入 `ScrollView(.vertical, showsIndicators: true)`（配合 `.scrollBounceBehavior(.basedOnSize)`）并设置 `.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)`。
    - 标签较少时静默停靠在区块顶部，无多余滚动条；标签或建议较多超出 `20%` 分配高度时，在标签区块内垂直滚动，绝不溢出遮挡或撑破 `5:3:2` 比例。
-4. **`sourceMetadataFooter(for:)`**：
-   - 包裹 `sourceMetadataCard(for: detail)`，设置 `.padding(.horizontal, SageSpacing.section)`、`.padding(.top, InspectorVerticalLayoutMetrics.footerTopPadding)`、`.padding(.bottom, InspectorVerticalLayoutMetrics.footerBottomPadding)`、`.frame(maxWidth: .infinity, alignment: .leading)` 与 `.background(SageColors.surface)`。
+4. **`sourceMetadataCard(for:)`**：
+   - 保持按来源类型自适应固有高度，横向铺满 `.frame(maxWidth: .infinity, alignment: .leading)`，通过隐藏 `GeometryReader` + `PreferenceKey` 上报真实高度供 `resolvedVerticalSectionLayout(availableViewportHeight:sourceCardHeight:)` 实时计算。
 
 ---
 
@@ -233,17 +239,17 @@ internal struct InspectorLayoutRegionFramesKey: PreferenceKey { ... }
    - `2560pt` 大屏窗口：初始中栏宽度超过 `560pt`（约占分栏 `50%`），向右拖动分割线可继续加宽（受右栏 `420pt` 最小宽度约束），向左拖动可缩至 `320pt`。
    - `1440pt` MacBook 窗口：从初始位置向左右两个方向均可有效拖动分割线。
    - `1000pt` 最小窗口：中栏与右栏各自守住最小宽度，展开/收起侧栏不撑宽窗口。
-2. **5:3:2 分配算法单元测试**：
-   - 覆盖 `NaN`、`-infinity`、`0`、负值、紧凑高度（`< 512pt`，锁定保底 `400pt` → `200 / 120 / 80`）、精确临界点（`512pt`）、扩展高度（`630pt`、`1130pt`），断言严格满足 `5:3:2` 且三者之和等于 `totalSectionsHeight`。
+2. **5:3:2 分配与双态判定算法单元测试**：
+   - 覆盖 `NaN`、`-infinity`、`0`、负值、矮窗紧凑态（如 `viewport = 486, sourceCard = 108` → `isCompactWholePageScroll == true`, `total = 400`, `200 / 120 / 80`）、精确临界点（`viewport = 668, sourceCard = 108` → `isCompactWholePageScroll == false`, `total = 400`）、高屏扩展态（`viewport = 786` / `1286` → `isCompactWholePageScroll == false`, 精确 `5:3:2`）以及不同来源卡片高度（`58pt` / `108pt` / `175pt`）切换。
 3. **右侧详情栏托管 `NSWindow` 几何测试**：
    - **宽且高窗口**（如 `1100 × 1100`）：
      - 四区块宽度均铺满右栏（`width ≈ 1100 - 64 = 1036pt`，显著大于旧 `640pt` 上限），左右边缘与顶栏对齐；
      - 摘录、批注、标签实测渲染高度均高于保底值，且严格满足 `5 : 3 : 2`（容差 `≤ 2pt`）；
-     - 来源卡片底边停靠在窗口底部上方 `32pt`（`SageSpacing.section`）处且完全在视口内可见。
-   - **紧凑矮窗口**（如 `700 × 600` 或 `MainWindowContentView` `1000 × 600`）：
-     - 来源卡片依然完整停靠在窗口底部可见（`maxY <= windowHeight`）；
-     - 上半区摘录、批注、标签保持保底高度 `200 / 120 / 80`（容差 `≤ 2pt`）不被压扁。
-   - **PDF 缺失警告态**：来源卡片增高后仍完整停靠在窗口底部可见，且上方三区块按剩余高度重新保持 `5 : 3 : 2`。
+     - 来源卡片底边精确停靠在窗口底部上方 `32pt`（`SageSpacing.section`）处，整页无多余留白。
+   - **紧凑矮窗口**（如 `MainWindowContentView` `1000 × 600` 或 `HighlightInspectorView` `700 × 520`）：
+     - 退化为整页一体滚动：摘录、批注、标签保持保底高度 `200 / 120 / 80`（容差 `≤ 2pt`）不被压扁；
+     - 来源卡片紧随标签下方（间距 `32pt`）位于同一 `ScrollView` 内，整个内容文档高度大于视口高度，支持整页滚动查看。
+   - **PDF 缺失警告态**：高屏下来源卡片增高后仍精确贴齐视口底部，且上方三区块按新剩余高度重新保持 `5 : 3 : 2`；矮窗下自动退化为整页一体滚动。
 4. **全量回归与打包验证**：
    - `swift test` 全套测试（重点确认 `MainWindowLayoutAlignmentTests`、`CJKQuoteTopClippingTests`、`InspectorGoToSourceTests` 全部通过）。
    - `./scripts/bundle-app.sh` 构建验证成功。
