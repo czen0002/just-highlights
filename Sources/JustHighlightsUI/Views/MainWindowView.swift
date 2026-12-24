@@ -731,7 +731,7 @@ struct MainWindowContentView: View {
                     .frame(
                         minWidth: MainWindowLayout.highlightListMinWidth,
                         idealWidth: 420,
-                        maxWidth: 560,
+                        maxWidth: .infinity,
                         maxHeight: .infinity
                     )
                 HighlightInspectorView(vm: vm)
