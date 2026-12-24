@@ -5,7 +5,7 @@
 - **目标范围**：
   1. 解除列表视图中栏（`HighlightListView`）在 `HSplitView` 中的 `maxWidth: 560` 硬上限，使小屏与大屏下默认分配均衡且分割线可自由向左右双向拖动；
   2. 移除右侧详情栏（`HighlightInspectorView`）正文区 `maxWidth: 640` 宽度限制，使其横向铺满右栏并与顶栏操作条对齐；
-  3. 重构右侧详情栏纵向布局：来源元数据卡片始终固定沉底可见，上方剩余视口高度由「捕获摘录 : 批注 : 标签」严格按 `5 : 3 : 2` 分配，并以当前三区块总高度（`372pt`）作为保底最小高度。
+  3. 重构右侧详情栏纵向布局：来源元数据卡片始终固定沉底可见，上方剩余视口高度由「捕获摘录 : 批注 : 标签」严格按 `5 : 3 : 2` 分配，并以 `400pt` 作为基础保底总高度（保底分配 `200 / 120 / 80`）。
 
 ---
 
@@ -30,7 +30,7 @@
 3. **右侧栏纵向来源沉底 + 5:3:2 比例自适应**：
    - 来源元数据卡片始终固定在右侧视口底部可见，不随正文滚动消失，也不在底部留下大片空白；
    - 来源卡片上方剩余空间由「捕获摘录 : 批注 : 标签」严格按 `5 : 3 : 2` 分配；
-   - 保底总高度采用当前三区块总高度（`372pt`）：当视口剩余高度大于保底值时，三区块同步放大并严格保持 `5 : 3 : 2` 填满视口；当视口高度较小（如 `600pt` 最小窗口）时，三区块保持 `372pt`（`5 : 3 : 2`）并在上半区滚动，来源卡片依然固定在底部完整可见。
+   - 基础保底总高度设为 **`400pt`**（按 `5 : 3 : 2` 保底分配为 `200pt / 120pt / 80pt`）：当视口剩余高度大于 `400pt` 时，三区块同步放大并严格保持 `5 : 3 : 2` 填满视口；当视口高度较小（如 `600pt` 最小窗口）时，三区块保持 `400pt`（`200 / 120 / 80`）并在上半区滚动，来源卡片依然固定在底部完整可见。
 
 ---
 
@@ -122,18 +122,18 @@ HSplitView {
 3. **视觉间距统一**：上半区 `ScrollView` 底部内边距 `SageSpacing.gutterLG`（`16pt`）+ 底部 `sourceMetadataFooter` 顶部内边距 `SageSpacing.gutterLG`（`16pt`）= `32pt == SageSpacing.section`，与「摘录 → 批注」「批注 → 标签」的 `32pt` 节间距完全一致。
 4. **顶栏对齐测试兼容**：上半区 `ScrollView` 位于 `GeometryReader` 顶部 `y = 0` 处、紧贴 `inspectorDivider` 下方，完全满足既有 `MainWindowLayoutAlignmentTests` 对最顶部 `NSScrollView` 顶边与 `inspectorDividerFrame.maxY` 对齐的断言。
 
-### 4.3 5:3:2 纵向高度分配算法与保底总高度
+### 4.3 5:3:2 纵向高度分配算法与基础保底总高度
 
-#### 保底总高度推导（等于当前摘录 + 批注 + 标签总高度）
+#### 基础保底总高度（`400pt`）
 
-逐项核对当前 `HighlightInspectorView.swift` 与 `SageArchiveTheme.swift` 渲染高度：
+参考当前三区块基础高度（摘录 `~156pt` + 批注 `~132pt` + 标签 `~84pt` ≈ `372pt`），并按用户确认取整设定基础保底总高度为 **`400pt`**，使 `5 : 3 : 2` 在保底态下恰好得到整洁的整数高度：
 
-| 区块 | 当前结构与高度计算 | 当前总高度 |
+| 区块 | 权重 | 保底高度（`total = 400pt`） |
 | --- | --- | --- |
-| 捕获摘录 (`quoteSection`) | 标题行 + `gutterSM` (`~24pt`) + `TextEditor` (`minHeight: 96 + 2*inset`) + 纵向内边距 (`2*(18 - inset)`) = `24 + 132` | `156pt` |
-| 批注 (`noteSection`) | 标题行 + `gutterSM` (`~24pt`) + `TextEditor` (`minHeight: 84`) + 纵向内边距 (`12 * 2`) = `24 + 108` | `132pt` |
-| 标签 (`tagsSection`) | 标题行 + `gutterSM` (`~24pt`) + 标签/添加行 (`~24pt`) + 建议标签行 (`gutterSM 8 + top 4 + chip 24 = 36pt`) | `84pt` |
-| **合计（保底总高度）** | `156 + 132 + 84` | **`372pt`** |
+| 捕获摘录 (`quoteSection`) | `5`（`50%`） | `200.0pt` |
+| 批注 (`noteSection`) | `3`（`30%`） | `120.0pt` |
+| 标签 (`tagsSection`) | `2`（`20%`） | `80.0pt` |
+| **合计（基础保底总高度）** | **`10`** | **`400.0pt`** |
 
 #### 纯函数计算契约
 
@@ -148,7 +148,7 @@ internal struct InspectorVerticalSectionLayout: Equatable, Sendable {
 }
 
 internal enum InspectorVerticalLayoutMetrics {
-    static let baseSectionsTotalHeight: CGFloat = 372
+    static let baseSectionsTotalHeight: CGFloat = 400
     static let quoteWeight: CGFloat = 5
     static let noteWeight: CGFloat = 3
     static let tagsWeight: CGFloat = 2
@@ -177,12 +177,12 @@ internal enum InspectorVerticalLayoutMetrics {
    - `noteHeight = effectiveTotal * (noteWeight / totalWeight)`（`0.3`）
    - `tagsHeight = effectiveTotal - quoteHeight - noteHeight`（精确 `0.2`）
 
-#### 各窗口高度数值验证（以普通 PDF/Web 来源卡片 `~108pt` 为例）
+#### 各窗口高度数值验证（以普通 PDF/Web 来源卡片固有高度 `~108pt` 为例）
 
 | 窗口总高度 | 上半区视口高度 (`upperProxy`) | `effectiveTotal` | 摘录 (`50%`) | 批注 (`30%`) | 标签 (`20%`) | 上半区行为 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `600pt`（最小窗口） | `~330pt` | `372.0pt`（保底） | `186.0pt` | `111.6pt` | `74.4pt` | 上半区可平滑滚动，来源卡片固定沉底可见 |
-| `780pt`（默认窗口） | `~510pt` | `398.0pt` | `199.0pt` | `119.4pt` | `79.6pt` | 刚好铺满无需外层滚动，来源卡片沉底 |
+| `600pt`（最小窗口） | `~330pt` | `400.0pt`（保底） | `200.0pt` | `120.0pt` | `80.0pt` | 上半区可平滑滚动，来源卡片固定沉底可见 |
+| `780pt`（默认窗口） | `~510pt` | `400.0pt`（保底） | `200.0pt` | `120.0pt` | `80.0pt` | 仅约 `2pt` 溢出（几乎免滚），来源卡片沉底 |
 | `900pt`（MacBook 屏幕） | `~630pt` | `518.0pt` | `259.0pt` | `155.4pt` | `103.6pt` | 等比放大铺满无下部留白 |
 | `1400pt`（外接大屏） | `~1130pt` | `1018.0pt` | `509.0pt` | `305.4pt` | `203.6pt` | 等比放大铺满无下部留白 |
 
@@ -234,7 +234,7 @@ internal struct InspectorLayoutRegionFramesKey: PreferenceKey { ... }
    - `1440pt` MacBook 窗口：从初始位置向左右两个方向均可有效拖动分割线。
    - `1000pt` 最小窗口：中栏与右栏各自守住最小宽度，展开/收起侧栏不撑宽窗口。
 2. **5:3:2 分配算法单元测试**：
-   - 覆盖 `NaN`、`-infinity`、`0`、负值、紧凑高度（`< 484pt`，锁定保底 `372pt` → `186 / 111.6 / 74.4`）、精确临界点（`484pt`）、默认窗口高度（`510pt`）、大屏高度（`1130pt`），断言严格满足 `5:3:2` 且三者之和等于 `totalSectionsHeight`。
+   - 覆盖 `NaN`、`-infinity`、`0`、负值、紧凑高度（`< 512pt`，锁定保底 `400pt` → `200 / 120 / 80`）、精确临界点（`512pt`）、扩展高度（`630pt`、`1130pt`），断言严格满足 `5:3:2` 且三者之和等于 `totalSectionsHeight`。
 3. **右侧详情栏托管 `NSWindow` 几何测试**：
    - **宽且高窗口**（如 `1100 × 1100`）：
      - 四区块宽度均铺满右栏（`width ≈ 1100 - 64 = 1036pt`，显著大于旧 `640pt` 上限），左右边缘与顶栏对齐；
@@ -242,7 +242,7 @@ internal struct InspectorLayoutRegionFramesKey: PreferenceKey { ... }
      - 来源卡片底边停靠在窗口底部上方 `32pt`（`SageSpacing.section`）处且完全在视口内可见。
    - **紧凑矮窗口**（如 `700 × 600` 或 `MainWindowContentView` `1000 × 600`）：
      - 来源卡片依然完整停靠在窗口底部可见（`maxY <= windowHeight`）；
-     - 上半区摘录、批注、标签保持保底高度 `186 / 111.6 / 74.4`（容差 `≤ 2pt`）不被压扁。
+     - 上半区摘录、批注、标签保持保底高度 `200 / 120 / 80`（容差 `≤ 2pt`）不被压扁。
    - **PDF 缺失警告态**：来源卡片增高后仍完整停靠在窗口底部可见，且上方三区块按剩余高度重新保持 `5 : 3 : 2`。
 4. **全量回归与打包验证**：
    - `swift test` 全套测试（重点确认 `MainWindowLayoutAlignmentTests`、`CJKQuoteTopClippingTests`、`InspectorGoToSourceTests` 全部通过）。
